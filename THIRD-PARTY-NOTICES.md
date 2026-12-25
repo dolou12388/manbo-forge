@@ -15,7 +15,8 @@
 | `react-dom` | 18.3.1 | MIT | runtime | [LICENSE](third_party/react-dom-18.3.1/LICENSE) |
 | `react-markdown` | 10.1.0 | MIT | runtime | [license](third_party/react-markdown-10.1.0/license) |
 | `remark-gfm` | 4.0.1 | MIT | runtime | [license](third_party/remark-gfm-4.0.1/license) |
-| `pdfjs-dist` | 6.5.438 | Apache-2.0 + bundled Adobe CMap notices | isolated PDF text worker | [LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE), [CMap LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE_CMAPS) |
+| `pdfjs-dist` | 6.5.438 | Apache-2.0 + bundled Adobe CMap notices | isolated PDF text worker | [LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE), [CMap LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE_CMAPS) , [Mozilla copyright](third_party/pdfjs-dist-6.5.438/LICENSE_MOZILLA_NOTICE) |
+| core-js（由 PDF.js legacy 预打包） | 3.51.0 | MIT | legacy JS polyfills | [LICENSE](third_party/core-js-3.51.0/LICENSE) |
 | `sax` | 1.8.1 | BlueOak-1.0.0 | strict Office XML parsing | [LICENSE.md](third_party/sax-1.8.1/LICENSE.md) |
 | `@types/bun` | 1.4.0 | MIT | build | [LICENSE](third_party/types--bun-1.4.0/LICENSE) |
 | `@types/react` | 18.3.33 | MIT | build | [LICENSE](third_party/types--react-18.3.33/LICENSE) |
@@ -32,7 +33,7 @@
 - **Electron、Chromium、Node 和媒体组件**：核对并保留对应官方 Electron 发行包自带的 `LICENSE`、`LICENSES.chromium.html` 及各自要求的署名。Windows 打包工具可能将前者命名为 `LICENSE.electron.txt`。HTML 通知以实际安装包的同版 distribution 为准，不用其他版本的通知替代。[Electron 上游](https://github.com/electron/electron)。
 - **安装器**：工程使用 electron-builder；NSIS 本身、压缩模块和可能加入的插件采用各自条款，参看[上游说明](https://nsis.sourceforge.io/Docs/AppendixI.html)。本版构建工具中 NSIS 的原始 [COPYING](third_party/electron-builder-nsis-3.0.4.1/COPYING) 一并保留。不要将完整工具或运行时归入项目 MIT。
 - **间接依赖**：直接依赖会拉取传递依赖；完整 npm 依赖树不等于发布文件列表。应保留实际被复制、打包或静态链接的包（包括 Windows 原生库、模板与插件）所要求的 LICENSE、NOTICE、署名和源码说明。若产物包含 `@opentui/core-win32-x64` 及原生组件，应保留其 FFmpeg/LGPL 等对应通知与源代码获取说明。单纯源码发布不包含预构建的 vendor 模块。
-- **PDF 与 Office 文字提取**：`document-worker.cjs` 仅打包锁定的 PDF.js 6.5.438 文字解析器、其 168 个预定义 CMap（保留 Adobe 许可原文）及 sax 1.8.1。CMap 音形映射资料作为原始字节内嵌；不分发 PDF.js 可选 Canvas 原生模块、标准字体（包括 Liberation/Foxit）、WASM 或 viewer。解析器无 PDF 渲染/脚本执行，原生 Canvas 不属于该产物依赖闭包。
+- **PDF 与 Office 文字提取**：worker 将固定 PDF.js 6.5.438 的 legacy JS 及 168 个预定义 CMap（原始字节）与 sax 1.8.1 打包、压缩为独立 document-worker.cjs，不代表上游原文件未被构建处理。保留 PDF.js 的原始 [Copyright 2024 Mozilla Foundation 许可头](third_party/pdfjs-dist-6.5.438/LICENSE_MOZILLA_NOTICE)、Apache-2.0 与 Adobe CMap 许可。PDF.js legacy JS 自带 core-js 3.51.0（MIT）、Brotli JavaScript decoder（MIT）和 OpenJPEG、JBIG2/PDFium、QCMS 的 JavaScript glue/modules。即使这些模块并非文字提取的正常路径，仍保留上游原文：[Brotli](third_party/pdfjs-dist-6.5.438/LICENSE_BROTLI)、[OpenJPEG BSD-2-Clause](third_party/pdfjs-dist-6.5.438/LICENSE_OPENJPEG) 及 [PDF.js wrapper](third_party/pdfjs-dist-6.5.438/LICENSE_PDFJS_OPENJPEG)、[JBIG2/PDFium BSD 与 Apache](third_party/pdfjs-dist-6.5.438/LICENSE_JBIG2) 及 [PDF.js wrapper Apache-2.0](third_party/pdfjs-dist-6.5.438/LICENSE_PDFJS_JBIG2)、[QCMS MIT](third_party/pdfjs-dist-6.5.438/LICENSE_QCMS) 及 [PDF.js wrapper MIT](third_party/pdfjs-dist-6.5.438/LICENSE_PDFJS_QCMS)。不复制 PDF.js 可选 Canvas 原生模块、标准字体（包括 Liberation/Foxit）、独立 WASM 资源、viewer 或未使用的 fallback 资源；构建代码中仍可能保留未启用的 JavaScript glue 和资源文件名。解析器无 PDF 页面渲染或脚本执行。
 - **品牌/服务**：Manbo Forge 品牌不代表第三方项目背书；私有托管的 ManboAPI 服务不随本源码仓库分发。
 
 ## 二进制发行检查
@@ -44,6 +45,6 @@
 
 ## 可复查的运行依赖许可索引
 
-[包与原文件 SHA-256 索引](third_party/installed-runtime-notices/index.json) 和[通知汇编](third_party/installed-runtime-notices/notices.txt) 汇总本版 Windows x64 锁定安装中从运行依赖可达的 **448 个包版本**，共 211 份按内容去重的文本；包括一些不一定进入最终产物的可选和 peer 依赖。40 个包在各自 npm 包根目录未找到相应文本（其中部分 OpenCode 模块共享上游许可）；不能把缺失当成授权。发行端需用实际 bundle 归属清单逐项补对，特别是工作进程的嵌入式运行时、必需的对应源码、最终安装器和图标。
+[包与原文件 SHA-256 索引](third_party/installed-runtime-notices/index.json) 和[通知汇编](third_party/installed-runtime-notices/notices.txt) 汇总 0.18.4 初始发布 Windows x64 锁定安装中从运行依赖可达的 **448 个包版本**，共 211 份按内容去重的文本；包括一些不一定进入最终产物的可选和 peer 依赖。该索引是原发布基线，0.22.2 新增 PDF.js/sax 及 PDF.js 内嵌 JS 组件的许可另见本文件，不将新旧依赖数量混用。40 个原基线包在各自 npm 包根目录未找到相应文本（其中部分 OpenCode 模块共享上游许可）；不能把缺失当成授权。发行端需用实际 bundle 归属清单逐项补对，特别是工作进程的嵌入式运行时、必需的对应源码、最终安装器和图标。
 
 可在干净锁定安装中运行 [离线收集脚本](third_party/rebuild-dependency-notices.py)，把结果输出到一个**新目录**核对。工具不访问网络，不替代合规判断。公开的源代码本身不含这些包的预构建程序。

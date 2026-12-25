@@ -89,6 +89,42 @@
     "sax-1.8.1/LICENSE.md": {
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
       "source": "npm:sax@1.8.1/LICENSE.md"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_MOZILLA_NOTICE": {
+      "sha256": "5c92d35eba0851bcd15be77041e3c47ca84dc48ce0cfcdcbc9ce1dcec54eac54",
+      "source": "npm:pdfjs-dist@6.5.438/legacy/build/pdf.mjs (original license header; identical pdf.worker.mjs)"
+    },
+    "core-js-3.51.0/LICENSE": {
+      "sha256": "b87653fff2d44426ab5cd4723cee3b1364dc8d35a0acdf098c54689543123bf8",
+      "source": "npm:core-js@3.51.0/LICENSE"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_OPENJPEG": {
+      "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/openjpeg/LICENSE_OPENJPEG"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_PDFJS_OPENJPEG": {
+      "sha256": "717fc62da03292dbb4dd0c8280bd4ce7bb8550dcf31d772bc93455fb50313425",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/openjpeg/LICENSE_PDFJS_OPENJPEG"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_JBIG2": {
+      "sha256": "9e66b7f1b934a28b37f3bc4dac97915de1674271e79a0a88182a18ed9731b4d1",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/jbig2/LICENSE_JBIG2"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_PDFJS_JBIG2": {
+      "sha256": "aad3cce09842e00e9e11ad5e8fef8cc02fbc3a3768fe2f007443b9cee37aaee5",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/jbig2/LICENSE_PDFJS_JBIG2"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_QCMS": {
+      "sha256": "36d847ae882f6574ebc72f56a4f354e4f104fde4a584373496482e97d52d31bc",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/qcms/LICENSE_QCMS"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_PDFJS_QCMS": {
+      "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/qcms/LICENSE_PDFJS_QCMS"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_BROTLI": {
+      "sha256": "2a57418d6b10947fe0dfbec3a600269e2745136c125cbf15b256e5ae18af23cb",
+      "source": "https://raw.githubusercontent.com/mozilla/pdf.js/0a4153349dc473ba950fc17941c5ca7eda43c1de/external/brotli/LICENSE_BROTLI"
     }
   }
 }
