@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Reply,CornerUpLeft,RotateCcw,X,AlertCircle,ChevronRight,FileText,LoaderCircle} from 'lucide-react'
+import {messageTime} from './message-time.mjs'
 import {referenceBinding} from './prompt-references.mjs'
 
 const roleLabel=role=>role==='assistant'?'Manbo':'你'
@@ -49,10 +50,12 @@ export function HistoryReply({value,jump,reselect,canReselect=false}){
     {value.available&&canReselect&&<button type="button" className="reply-reselect" title="重新引用这条消息，不会发送" aria-label="重新引用原消息" onClick={()=>reselect(value.index)}><CornerUpLeft/></button>}
   </div>
 }
-export function MessageActions({index,target,onReply,retraction,onRetract,locked}){
-  if(!target&&!retraction)return null
+export function MessageActions({message,index,target,onReply,retraction,onRetract,locked}){
+  const time=messageTime(message)
+  if(!target&&!retraction&&!time)return null
   const reason=retraction?.reason||'当前不可撤回'
   return <div className="message-actions">
+    {time&&<time dateTime={time.iso}>{time.label}</time>}
     {target&&<button type="button" aria-label="回复此消息" title="回复此消息" data-message-reply={index} onClick={()=>onReply(index)}><Reply/></button>}
     {retraction&&<button type="button" aria-label="撤回本轮消息" title={retraction.available&&!locked?'撤回本轮消息并检查文件变更':reason} data-retract-turn={retraction.turnId} disabled={!retraction.available||locked||retraction.busy} onClick={()=>onRetract(retraction.turnId)}><RotateCcw/></button>}
   </div>

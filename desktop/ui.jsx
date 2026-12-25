@@ -207,7 +207,7 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     {!!m.documents?.length&&<HistoryDocuments refs={m.documents} sessionId={sessionId} turnId={m.turnId} reuse={reuseDocument} preview={previewDocument} blocked={attachmentBlocked}/>}
     <HistoryReferences refs={m.references}/>
 
-    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div><MessageActions index={messageIndex} target={replyTarget} onReply={onReply}/></div>
+    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div><MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply}/></div>
   const items=m.tools||[]
   return <section className="answer" data-run={m.turnId} data-message-index={messageIndex} tabIndex={-1}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
@@ -219,7 +219,7 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     {!locked&&<ChangeSummary items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
     {working&&<div className="working"><LoaderCircle className="spin"/><span>正在处理</span></div>}
     {m.error&&<p className="message-error"><AlertCircle/>{m.error}</p>}
-    <MessageActions index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked}/>
+    <MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked}/>
   </section>
 }
 

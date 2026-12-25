@@ -1136,7 +1136,16 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 /* Reply actions stay secondary to message content; preview is always inert text. */
 .user-wrap:has(.message-actions){flex-direction:column;align-items:flex-end;justify-content:flex-start;margin-bottom:16px}
 .answer:has(.message-actions){margin-bottom:24px}
-.message-actions{display:flex;gap:3px;min-height:26px;align-items:center;margin-top:3px;color:#899187}
+.message-actions{display:flex;gap:3px;min-height:27px;align-items:center;margin-top:3px;color:#687268}
+.message-actions time{font-size:12px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap;margin-inline-end:4px}
+@media (hover:hover) and (pointer:fine){
+  [data-message-index]>.message-actions{opacity:0;pointer-events:none}
+  [data-message-index]:is(:hover,:focus-visible,:has(:focus-visible))>.message-actions{opacity:1;pointer-events:auto}
+}
+@media (hover:none),(pointer:coarse){
+  .message-actions{min-height:36px;gap:6px}
+  .message-actions button[data-message-reply],.message-actions button[data-retract-turn]{height:36px;width:36px}
+}
 .message-actions button,.reply-strip>button:last-child,.reply-reselect{display:grid;place-items:center;flex:none;width:27px;height:27px;border:0;border-radius:6px;background:none;color:#798478;padding:0}
 .message-actions button:disabled{opacity:.35}
 .message-actions button:not(:disabled):hover,.message-actions button:focus-visible,.reply-strip>button:last-child:hover,.reply-reselect:hover{background:#edf0eb;color:#34483a}

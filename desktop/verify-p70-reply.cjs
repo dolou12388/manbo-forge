@@ -40,6 +40,10 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   function write(){assert.equal(forbiddenNetwork,0);assert.equal(titleCalls,0);const encrypted=fs.readFileSync(path.join(store,'sessions.dat'));assert.ok(!encrypted.includes(Buffer.from('P70_REPLY_LONG_SOURCE'))&&!encrypted.includes(Buffer.from(key)));fs.writeFileSync(path.join(evidence,phase+'.json'),JSON.stringify({checks,titleCalls,forbiddenNetwork},null,2))}
   if(phase==='p70-reply-reopen'){
     const old=JSON.parse(fs.readFileSync(path.join(evidence,'resume.json'),'utf8'))
+    assert.deepEqual(active().messages.map(m=>m.createdAt??m.startedAt),old.stamps)
+    await until(async()=>await js('document.querySelectorAll("[data-message-index] time").length')===old.stamps.length,'timestamp count after encrypted restart')
+    assert.deepEqual(await js('Array.from(document.querySelectorAll("[data-message-index] time"),t=>Date.parse(t.dateTime))'),old.stamps)
+    pass('reopened renderer timestamps match the original per-message values before restart')
     assert.equal(db.profile,old.owner);assert.equal(db.active,old.id)
     assert.equal(active().native.data.info.id,old.nativeID);checkpoint()
     assert.ok(state().sessions.find(s=>s.id===old.id).messages.some(m=>m.reply?.available))
@@ -51,9 +55,10 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   assert.equal(db.key,'')
   fs.mkdirSync(root,{recursive:true})
   await act('login',key);await act('folder');await act('model',model);await act('autoSessionTitles',false)
-  const id=db.active,owner=db.profile
+  const id=db.active,owner=db.profile,wallStart=Date.now()
   await send('P70_REPLY_SEED first');await send('P70_REPLY_SEED second')
   assert.equal(target(1).truncated,true);assert.equal(target(3).redacted,true)
+  for(const m of active().messages){const t=m.createdAt??m.startedAt;assert.ok(Number.isSafeInteger(t)&&t>=wallStart&&t<=Date.now());if(m.role==='user')assert.ok(Object.hasOwn(m,'createdAt'))}
   const oldToken=target(1).token
   assert.equal(active().messages.length,4);assert.ok(target(0)?.token)
   await act('autoSessionTitles',true)
@@ -105,6 +110,6 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await until(()=>state().schedules.find(x=>x.id===row.id)?.history?.at(-1)?.outcome==='succeeded','scheduled quote isolation')
   assert.equal(answer().text,'P70_REPLY_NO_QUOTE_OK');checkpoint();assert.ok(await js('!!document.querySelector(".reply-draft")'))
   pass('next plain/scheduled request does not carry quote; cross-session, account and returned-scope stale tokens fail closed')
-  fs.writeFileSync(path.join(evidence,'resume.json'),JSON.stringify({owner,id,nativeID:active().native.data.info.id,token}));write()
+  fs.writeFileSync(path.join(evidence,'resume.json'),JSON.stringify({owner,id,stamps:active().messages.map(m=>m.createdAt??m.startedAt),nativeID:active().native.data.info.id,token}));write()
   console.log('P70 REPLY ACCEPTANCE OK');app.quit()
 }
