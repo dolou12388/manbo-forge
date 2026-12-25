@@ -25,7 +25,8 @@ describe('image composition (renderer decisions, main validation is separate)',(
     const ok={count:1,capability:'supported',command:null,working:false,failed:false}
     expect(imageSendIssue(ok)).toBe('')
     for(const cmd of ['/github','/search','/bing','/ddg'])expect(imageSendIssue({...ok,command:[cmd]})).toMatch(/搜索引擎/)
-    for(const capability of ['unknown',undefined,'unsupported'])expect(imageSendIssue({...ok,capability})).not.toBe('')
+    for(const capability of ['unknown',undefined])expect(imageSendIssue({...ok,capability})).toBe('')
+    expect(imageSendIssue({...ok,capability:'unsupported'})).not.toBe('')
     expect(imageSendIssue({...ok,count:0,capability:'unknown'})).toBe('')
     expect(imageSendIssue({...ok,count:0,working:true})).not.toBe('')
     expect(imageSendIssue({...ok,count:0,failed:true})).not.toBe('')

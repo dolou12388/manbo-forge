@@ -7,7 +7,7 @@ const safeError=(result,fallback)=>result?.error?String(result.error).slice(0,16
 const blank={working:false,note:'',failed:false}
 
 // A transaction captures the displayed session, never a mutable global active ID.
-export function useImageComposer(sessionId,refs){
+export function useImageComposer(sessionId,refs,intake){
   const [local,setLocal]=useState({}),inFlight=useRef(new Set()),[over,drag]=useState(null),depth=useRef(0),picker=useRef(null)
   const mounted=useRef(true)
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
@@ -42,25 +42,24 @@ export function useImageComposer(sessionId,refs){
   const items=nextImageIds(refs)
   function change(ids){return run(async()=>checked(await api().draft(sessionId,ids),'未能更改图片顺序。'))}
   function reuse(turnId,id){return run(async()=>checked(await api().reuse(sessionId,turnId,id),'未能引用这张图片。'))}
-  function capability(model,status){return run(async()=>checked(await api().capability(sessionId,model,status),'未能保存模型能力。'))}
   function paste(e){
     const files=transferFiles(e.clipboardData)
     if(!files.length)return // Native, including IME, ordinary text and replacement selection.
     e.preventDefault()
     // A file paste may contain a private absolute path or HTML URL as text/plain.
     // Only import the selected pixels; leave the existing typed draft untouched.
-    void ingest(files)
+    void (intake||ingest)(files)
   }
   function fileDrag(e){return Array.from(e.dataTransfer?.types||[]).includes('Files')}
-  return {view,picker,items,ingest,paste,reuse,capability,clear:()=>tell(sessionId,{note:'',failed:false}),
-    notice:note=>tell(sessionId,{note,failed:false}),isBusy:()=>inFlight.current.has(sessionId),
+  return {view,picker,items,ingest,paste,reuse,clear:()=>tell(sessionId,{note:'',failed:false}),
+    notice:note=>tell(sessionId,{note,failed:false}),fail:note=>tell(sessionId,{note,failed:true}),isBusy:()=>inFlight.current.has(sessionId),
     move:(index,delta)=>{const next=reordered(items,index,index+delta);if(next!==items)return change(next)},
     remove:index=>change(items.filter((_,i)=>i!==index)),
     over:over===sessionId&&!!sessionId,dropProps:{
       onDragEnter:e=>{if(fileDrag(e)){e.preventDefault();depth.current++;drag(sessionId)}},
       onDragOver:e=>{if(fileDrag(e)){e.preventDefault();e.dataTransfer.dropEffect='copy'}},
       onDragLeave:e=>{if(fileDrag(e)){depth.current=Math.max(0,depth.current-1);if(!depth.current)drag(null)}},
-      onDrop:e=>{if(!fileDrag(e))return;e.preventDefault();depth.current=0;drag(null);const files=transferFiles(e.dataTransfer);if(files.length)void ingest(files)}
+      onDrop:e=>{if(!fileDrag(e))return;e.preventDefault();depth.current=0;drag(null);const files=transferFiles(e.dataTransfer);if(files.length)void (intake||ingest)(files)}
     }}
 }
 
@@ -108,37 +107,34 @@ function LocalImage({sessionId,id,full=false,label}){
     {status==='missing'&&<span className="mf-missing"><ImageOff/>图片不可用</span>}</span>
 }
 
-export function ImagePicker({images}){
-  return <><input ref={images.picker} id="image-picker" type="file" tabIndex={-1} hidden multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void images.ingest(files)}}/>
-    <button type="button" className="mf-add-image" title="添加图片（也可粘贴或拖入）" aria-label="添加图片" disabled={images.view.working} onClick={()=>images.picker.current?.click()}><ImagePlus/></button></>
+export function ImagePicker({images,blocked,intake=images.ingest}){
+  return <><input ref={images.picker} id="image-picker" type="file" tabIndex={-1} hidden multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
+    <button type="button" className="mf-add-image" title="添加图片（也可粘贴或拖入）" aria-label="添加图片" disabled={blocked||images.view.working} onClick={()=>images.picker.current?.click()}><ImagePlus/></button></>
 }
-export function ImageDraft({refs,sessionId,images,preview,capability,model,command,team}){
-  const [confirm,setConfirm]=useState(false)
-  useEffect(()=>setConfirm(false),[model,sessionId,capability?.status,refs.length])
+export function ImageDraft({refs,sessionId,images,preview,capability,command,team,blocked}){
   return <>
-    {images.over&&<div className="mf-drop-hint" role="status"><ImagePlus/>松开以添加图片</div>}
+    {images.over&&<div className="mf-drop-hint" role="status"><ImagePlus/>松开以添加附件</div>}
     {refs.length>0&&<>
       <div className="mf-draft-images" aria-label="待发送图片">{refs.map((r,i)=><div key={r.id} className="mf-draft-tile" data-image-id={r.id}>
         <button className="mf-thumb" aria-label={'查看图 '+(i+1)} title="本地预览 · Alt + 左右键排序，Delete 移除" onClick={()=>preview(r,i)} onKeyDown={e=>{
-          if(e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();images.move(i,e.key==='ArrowLeft'?-1:1)}
-          else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();images.remove(i)}
+          if(e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();if(!blocked)images.move(i,e.key==='ArrowLeft'?-1:1)}
+          else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();if(!blocked)images.remove(i)}
         }}><LocalImage sessionId={sessionId} id={r.id} label={'图 '+(i+1)}/><span className="mf-image-index">{i+1}</span></button>
-        <button className="mf-remove" aria-label={'移除图 '+(i+1)} title="移除图片" disabled={images.view.working} onClick={()=>images.remove(i)}><X/></button>
-        {refs.length>1&&<div className="mf-arrange"><button aria-label={'将图 '+(i+1)+' 前移'} disabled={!i||images.view.working} onClick={()=>images.move(i,-1)}><ArrowLeft/></button><button aria-label={'将图 '+(i+1)+' 后移'} disabled={i===refs.length-1||images.view.working} onClick={()=>images.move(i,1)}><ArrowRight/></button></div>}
+        <button className="mf-remove" aria-label={'移除图 '+(i+1)} title="移除图片" disabled={blocked||images.view.working} onClick={()=>images.remove(i)}><X/></button>
+        {refs.length>1&&<div className="mf-arrange"><button aria-label={'将图 '+(i+1)+' 前移'} disabled={!i||blocked||images.view.working} onClick={()=>images.move(i,-1)}><ArrowLeft/></button><button aria-label={'将图 '+(i+1)+' 后移'} disabled={i===refs.length-1||blocked||images.view.working} onClick={()=>images.move(i,1)}><ArrowRight/></button></div>}
       </div>)}</div>
       {command?<p className="mf-image-note warn">图片不会发给搜索引擎。请移除图片，或改为普通对话。</p>:
        <div className={'mf-image-note '+(capability?.status==='supported'?'':'warn')}>
-         {capability?.status==='supported'?<>{team?'仅主模型接收本轮图片，助手只接收文字任务。':'本轮图片仅发送给当前模型。'}{capability?.source==='manual'&&<button disabled={images.view.working} onClick={()=>images.capability(model,'unknown')}>撤销手动标记</button>}</>:
-          capability?.status==='unsupported'?<>当前模型不支持图片，请切换模型或移除图片。{capability?.source==='manual'&&<button disabled={images.view.working} onClick={()=>images.capability(model,'unknown')}>撤销手动标记</button>}</>:
-          <>{confirm?<><span>仅将当前账号的 {model} 标记为支持图片，不会发送测试请求。</span><button disabled={images.view.working} onClick={()=>images.capability(model,'supported')}>确认此模型支持图片</button><button onClick={()=>setConfirm(false)}>取消</button></>:
-          <><span>视觉能力未确认，请切换模型。</span>{model&&<button onClick={()=>setConfirm(true)}>标记为支持视觉</button>}</>}</>}
+         {capability?.status==='supported'?(team?'仅主模型接收本轮图片，助手只接收文字任务。':'本轮图片仅发送给当前模型。'):
+          capability?.status==='unsupported'?'当前模型不支持图片，请切换模型或移除图片。':
+          '当前模型视觉能力未知。可主动发送，失败保留草稿，不自动探测、换模型或重试。'}
        </div>}
     </>}
     {images.view.note&&<div className={'mf-image-note '+(images.view.working?'':'warn')} role="status">{images.view.working&&<LoaderCircle className="spin"/>}{images.view.note}{!images.view.working&&<button aria-label="关闭图片提示" onClick={images.clear}>知道了</button>}</div>}
   </>
 }
 
-export function HistoryImages({refs=[],sessionId,turnId,reuse,preview}){
+export function HistoryImages({refs=[],sessionId,turnId,reuse,preview,blocked}){
   const [open,setOpen]=useState(false),[pending,wait]=useState(false),[note,tell]=useState('')
   if(!refs.length)return null
   async function add(id){wait(true);const ok=await reuse(turnId,id);wait(false);tell(ok?'已加入当前草稿，尚未发送。':'未能加入草稿，请查看输入框提示。')}
@@ -146,7 +142,7 @@ export function HistoryImages({refs=[],sessionId,turnId,reuse,preview}){
     <summary><ImageIcon/>{refs.length} 张图片<ChevronDown/></summary>
     {open&&<div className="mf-history-grid">{refs.map((r,i)=><div key={r.id} className="mf-history-tile">
       <button className="mf-thumb" aria-label={'查看图 '+(i+1)} onClick={()=>preview(r,i)}><LocalImage sessionId={sessionId} id={r.id} label={'历史图 '+(i+1)}/><span className="mf-image-index">{i+1}</span></button>
-      <button disabled={pending} aria-label={'再次引用图 '+(i+1)} title="加入当前草稿，不会立即发送" onClick={()=>add(r.id)}><RotateCcw/>再次引用</button>
+      <button disabled={blocked||pending} aria-label={'再次引用图 '+(i+1)} title="加入当前草稿，不会立即发送" onClick={()=>add(r.id)}><RotateCcw/>再次引用</button>
     </div>)}{note&&<small role="status">{note}</small>}</div>}
   </details>
 }

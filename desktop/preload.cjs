@@ -8,8 +8,16 @@ contextBridge.exposeInMainWorld('manbo',{
       ipcRenderer.invoke('user-images','import',s,{mime:v.mime,bytes:v.bytes}):Promise.resolve({error:'图片格式或大小不支持'}),
     preview:(s,id,full=false)=>ipcRenderer.invoke('user-images','preview',s,{id,full}),
     draft:(s,ids)=>ipcRenderer.invoke('user-images','draft',s,ids),
-    reuse:(s,turnId,id)=>ipcRenderer.invoke('user-images','reuse',s,{turnId,id}),
-    capability:(s,model,status)=>ipcRenderer.invoke('user-images','capability',s,{model,status})
+    reuse:(s,turnId,id)=>ipcRenderer.invoke('user-images','reuse',s,{turnId,id})
+  },
+  // Byte-only document intake and scoped encrypted extracts. Never accept a
+  // renderer-supplied filesystem path, URL, script or unbounded buffer.
+  documents:{
+    import:(s,v)=>v?.bytes instanceof Uint8Array&&v.bytes.byteLength>0&&v.bytes.byteLength<=16*1024*1024&&typeof v.name==='string'&&v.name.length<=160&&Object.keys(v).every(k=>k==='bytes'||k==='name')?
+      ipcRenderer.invoke('user-documents','import',s,{name:v.name,bytes:v.bytes}):Promise.resolve({error:'文件格式或大小不支持'}),
+    preview:(s,id)=>ipcRenderer.invoke('user-documents','preview',s,{id}),
+    draft:(s,ids)=>ipcRenderer.invoke('user-documents','draft',s,ids),
+    reuse:(s,turnId,id)=>ipcRenderer.invoke('user-documents','reuse',s,{turnId,id})
   },
   subscribe:fn=>{
     const handler=(_,data)=>fn(data)

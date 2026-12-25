@@ -1,5 +1,5 @@
-import {getCapability,setManualCapability} from './models/image-policy.mjs'
 import {validateImageTurn} from './attachments/vault.mjs'
+import {validateDocumentTurn} from './document-vault.mjs'
 
 const idOk=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)
 export const imageScope=(owner,s)=>JSON.stringify([owner,s.projectId||'',s.id,s.root||''])
@@ -50,15 +50,11 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
     if(busy.has(s)||busy.size>=2)throw Error('正在处理附件，请稍后再试')
     busy.add(s)
     let before=s.imageDraft||[]
-    const oldFacts=db.manualImageFacts
-    let created,newDraft,writeAttempt=false
+    let created,newDraft
     try{
-      if(op==='capability'){
-        if(payload?.model!==s.model||typeof payload.model!=='string')throw Error('当前模型已变化')
-        setManualCapability(db,payload.model,payload.status)
-      }else if(op==='import'){
+      if(op==='import'){
         if(before.length>=8)throw Error('每条消息最多 8 张图片')
-        if(!payload||Object.keys(payload).some(k=>!['bytes','mime'].includes(k))||!(payload.bytes instanceof Uint8Array)||!payload.bytes.byteLength||payload.bytes.byteLength>20*1024*1024||before.reduce((a,r)=>a+(r.rawBytes||0),0)+payload.bytes.byteLength>32*1024*1024)throw Error('单图最多 20 MiB，每轮原始图片合计最多 32 MiB；只接受本地图片字节')
+        if(!payload||Object.keys(payload).some(k=>!['bytes','mime'].includes(k))||!(payload.bytes instanceof Uint8Array)||!payload.bytes.byteLength||payload.bytes.byteLength>20*1024*1024||[...before,...(s.documentDraft||[])].reduce((a,r)=>a+(r.rawBytes||0),0)+payload.bytes.byteLength>32*1024*1024)throw Error('单图最多 20 MiB，每轮原始文件和图片合计最多 32 MiB；只接受本地图片字节')
         created=await vault.import(scope,payload)
         if(!stillValid())throw Error('原图片会话已失效，已取消导入')
         before=s.imageDraft||[] // an in-flight task may have restored its draft
@@ -80,10 +76,9 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
         newDraft=[...before,ref]
       }else throw Error('附件操作无效')
       if(newDraft){
-        validateImageTurn(newDraft);s.imageDraft=newDraft
+        validateImageTurn(newDraft);validateDocumentTurn(s.documentDraft||[],newDraft);s.imageDraft=newDraft
         if(newDraft.length&&!(db.imageScopeLedger||[]).includes(scope))db.imageScopeLedger=[...(db.imageScopeLedger||[]),scope]
       }
-      writeAttempt=true
       if(!await save())throw Error('保存附件状态失败，草稿未更新')
       if(!stillValid())return {}
       // Only ciphertext which isn't referenced by a draft or any historical/
@@ -96,7 +91,6 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
       return {}
     }catch(e){
       if(newDraft&&s.imageDraft===newDraft)s.imageDraft=before
-      if(op==='capability'&&writeAttempt)db.manualImageFacts=oldFacts
       if(created&&!imageRefs(s).some(r=>r.id===created.id))await vault.discard(scope,[created]).catch(()=>{})
       throw e
     }finally{busy.delete(s)}

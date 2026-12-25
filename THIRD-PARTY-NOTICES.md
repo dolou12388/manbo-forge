@@ -15,6 +15,8 @@
 | `react-dom` | 18.3.1 | MIT | runtime | [LICENSE](third_party/react-dom-18.3.1/LICENSE) |
 | `react-markdown` | 10.1.0 | MIT | runtime | [license](third_party/react-markdown-10.1.0/license) |
 | `remark-gfm` | 4.0.1 | MIT | runtime | [license](third_party/remark-gfm-4.0.1/license) |
+| `pdfjs-dist` | 6.5.438 | Apache-2.0 + bundled Adobe CMap notices | isolated PDF text worker | [LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE), [CMap LICENSE](third_party/pdfjs-dist-6.5.438/LICENSE_CMAPS) |
+| `sax` | 1.8.1 | BlueOak-1.0.0 | strict Office XML parsing | [LICENSE.md](third_party/sax-1.8.1/LICENSE.md) |
 | `@types/bun` | 1.4.0 | MIT | build | [LICENSE](third_party/types--bun-1.4.0/LICENSE) |
 | `@types/react` | 18.3.33 | MIT | build | [LICENSE](third_party/types--react-18.3.33/LICENSE) |
 | `@types/react-dom` | 18.3.7 | MIT | build | [LICENSE](third_party/types--react-dom-18.3.7/LICENSE) |
@@ -30,6 +32,7 @@
 - **Electron、Chromium、Node 和媒体组件**：核对并保留对应官方 Electron 发行包自带的 `LICENSE`、`LICENSES.chromium.html` 及各自要求的署名。Windows 打包工具可能将前者命名为 `LICENSE.electron.txt`。HTML 通知以实际安装包的同版 distribution 为准，不用其他版本的通知替代。[Electron 上游](https://github.com/electron/electron)。
 - **安装器**：工程使用 electron-builder；NSIS 本身、压缩模块和可能加入的插件采用各自条款，参看[上游说明](https://nsis.sourceforge.io/Docs/AppendixI.html)。本版构建工具中 NSIS 的原始 [COPYING](third_party/electron-builder-nsis-3.0.4.1/COPYING) 一并保留。不要将完整工具或运行时归入项目 MIT。
 - **间接依赖**：直接依赖会拉取传递依赖；完整 npm 依赖树不等于发布文件列表。应保留实际被复制、打包或静态链接的包（包括 Windows 原生库、模板与插件）所要求的 LICENSE、NOTICE、署名和源码说明。若产物包含 `@opentui/core-win32-x64` 及原生组件，应保留其 FFmpeg/LGPL 等对应通知与源代码获取说明。单纯源码发布不包含预构建的 vendor 模块。
+- **PDF 与 Office 文字提取**：`document-worker.cjs` 仅打包锁定的 PDF.js 6.5.438 文字解析器、其 168 个预定义 CMap（保留 Adobe 许可原文）及 sax 1.8.1。CMap 音形映射资料作为原始字节内嵌；不分发 PDF.js 可选 Canvas 原生模块、标准字体（包括 Liberation/Foxit）、WASM 或 viewer。解析器无 PDF 渲染/脚本执行，原生 Canvas 不属于该产物依赖闭包。
 - **品牌/服务**：Manbo Forge 品牌不代表第三方项目背书；私有托管的 ManboAPI 服务不随本源码仓库分发。
 
 ## 二进制发行检查

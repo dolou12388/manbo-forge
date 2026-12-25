@@ -9,7 +9,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   const phase=process.env.MANBO_V6_TEST_PHASE
   assert.ok(['p681','p681-reopen'].includes(phase))
   const key='offline-fixture-key',account='mba_'+('71'.repeat(26))
-  const model='fixture-vision-p681-main',other='fixture-vision-p681-helper',rejected='fixture-vision-p681-reject'
+  const model='fixture-vision-p681-main',other='fixture-vision-p681-helper',rejected='fixture-vision-p681-reject',unsupported='fixture-vision-p681-textonly'
   const issued={access_token:account,refresh_token:'72'.repeat(26),expires_in:1800,user_id:71,username:'fixture-71'}
   const root=path.join(path.dirname(store),path.basename(store)+'-workspace')
   const modelRequests=[],external=[]
@@ -21,7 +21,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
     const auth=opt.headers.Authorization
     if(u.pathname==='/v1/models'){
       assert.ok(auth==='Bearer '+key||auth==='Bearer '+account)
-      return Response.json({success:true,data:[model,other,rejected].map(id=>({id}))})
+      return Response.json({success:true,data:[{id:model},{id:other,input_modalities:['text','image']},{id:rejected,input_modalities:['text','image']},{id:unsupported,input_modalities:['text']}]})
     }
     if(u.pathname==='/api/agent/device')return Response.json({device_code:'D'.repeat(52),user_code:'ABCDE23456',expires_in:600,interval:5})
     if(u.pathname==='/api/agent/exchange')return Response.json(issued)
@@ -50,9 +50,6 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   async function ok(r){assert.ok(!r?.error,r?.error||'image action failed');return r}
   const draft=()=>state().imageDraft||[]
   const ids=()=>draft().map(x=>x.id)
-  async function cap(status='supported'){
-    await ok(await call('capability',db.active,session().model,status));await until(()=>state().imageCapability?.status===status,'stored model capability')
-  }
   async function submitText(text){
     const count=session().messages.length
     await textValue(text);await ui('#send')
@@ -109,11 +106,15 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await js('document.querySelector("textarea").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true,cancelable:true}))')
   assert.equal(session().messages.length,0)
   assert.equal(state().imageCapability.status,'unknown')
-  const before=ids();await assert.rejects(action('send',{text:'P681_UNSUPPORTED',attachmentIds:before}))
-  assert.deepEqual(ids(),before);assert.ok(!state().busy)
-  await cap('unsupported')
+  const before=ids()
+  await apply('model',unsupported)
+  await until(()=>state().imageCapability?.status==='unsupported','authorization metadata text-only')
   await assert.rejects(action('send',{text:'P681_UNSUPPORTED',attachmentIds:before}))
-  await cap()
+  assert.deepEqual(ids(),before);assert.ok(!state().busy)
+  await apply('model',model)
+  assert.equal(state().imageCapability.status,'unknown')
+  // Unknown + explicit normal send attempts the real selected model once.
+  assert.equal(await js('typeof window.manbo.images.capability'),'undefined','no manual capability grant exposed')
   await assert.rejects(action('send',{text:'/search do-not-contact',attachmentIds:before}))
   assert.deepEqual(ids(),before)
   await until(()=>js('!!document.querySelector(\'[aria-label="查看图 1"]\')'),'thumbnail')
@@ -130,7 +131,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await ui('[aria-label="将图 1 后移"]');await until(()=>ids()[0]===before[1],'reorder')
   const ordered=ids(),hashes=await Promise.all(ordered.map(async id=>sha(await bytesFor(id))))
   assert.notEqual(hashes[0],hashes[1]);assert.deepEqual(ordered,[before[1],before[0]])
-  pass('synthetic paste and file picker, ordered distinct images, preview, Esc, IME, unknown/text model blocking')
+  pass('synthetic paste and file picker, ordered distinct images, preview, Esc, IME, unknown model direct send and known text-only blocking')
   const snap=async(name)=>{await wait(200);const out=await win.webContents.capturePage();assert.ok(!out.isEmpty());fs.writeFileSync(path.join(evidence,name+'.png'),out.toPNG())}
   await snap('composer-2-images')
   win.setSize(800,720);await wait(200);await snap('composer-narrow')
@@ -179,7 +180,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
     await ui('.history-images > summary')
   }finally{fs.renameSync(hold,thumb)}
   await ui('.history-images > summary');await ui('[aria-label="再次引用图 1"]');await until(()=>draft().some(i=>i.id===ordered[0]),'explicit reuse')
-  await apply('model',rejected);await cap()
+  await apply('model',rejected);assert.equal(state().imageCapability.status,'supported')
   await submitText('P681_REJECT do not silently fall back');await until(()=>!state().busy,'rejected turn ends')
   assert.equal(answer().runState,'failed');assert.deepEqual(ids(),[ordered[0]],'draft available for retry')
   await apply('model',model)
@@ -201,8 +202,8 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   pass('automatic and manual helper flows use actual SDK read-only member requests without original images')
   await ok(await call('reuse',a,intent,ordered[1]));const pending=ids()
   await apply('logout');await apply('browser');assert.equal(db.profile,'user-71');assert.equal(external.length,1)
-  await apply('model',model);assert.equal(state().imageCapability.status,'unknown','manual exact override belongs to first identity')
-  await cap();const cross=await call('preview',db.active,ordered[0],true);assert.ok(cross.error,'foreign account cannot resolve old id')
+  await apply('model',model);assert.equal(state().imageCapability.status,'unknown','unknown model may be tried directly')
+  const cross=await call('preview',db.active,ordered[0],true);assert.ok(cross.error,'foreign account cannot resolve old id')
   await drops('drop',[pair[1]]);await until(()=>draft().length===1,'signed-in account drop')
   await textValue('');await ui('#send');await until(()=>session().messages.length>0,'account turn admitted');await settled('P681_IMAGE_ONLY_OK')
   pass('account device auth and API-key separate synthetic identities use true SDK image sends')

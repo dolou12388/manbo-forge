@@ -29,6 +29,7 @@ try{
   if(!result.success)throw new AggregateError(result.logs)
   if(production){
     const binary=readFileSync('build/agent.exe')
+    if(binary.includes(Buffer.from('fixture-doc-p682-')))throw Error('Document acceptance fixture leaked into production worker')
     for(const marker of ['fixture-vision-p681-','P681_EDIT_VERIFIED','P62_BROWSER_','P62_DYNAMIC_FIXTURE','P62_DYNAMIC_OK','V6_LIVE_UPGRADE','V6_LIVE_DOWNGRADE','P60_SYNTHETIC_EDIT_FIELD','P60_COMPUTER_OK','P60_INTERACTION_','P60_PUBLIC_FIXTURE_CONTENT','P60_HAPPY_OK','P58_PEER_CONTRACT_CHECK','P58_PEER_CANCEL_CHECK','P58_PEER_MERGED','P58_ROUTE_FRONT_BACK','P58_ROUTE_MERGED','P58_ROSTER_POLICY','PUBLIC_LOOKUP_CHECK','P55_COMPLEX','P55_MERGED','P53_CHECK','P52_CHECK','P51_MANUAL_OK','P51_PROHIBITED_OK','P51_NESTED_OK','P51_ROOT_A_SENTINEL','V61_MANY','V6_DEFAULT_EDIT','V6_FULL_FILE','P4_MID_COMMIT','P4_SEARCH_OK','P3_CRASH_AFTER_TOOL','offline-fixture-key'])
       if(binary.includes(Buffer.from(marker)))throw Error('Development fixture remains in compiled worker: '+marker)
   }

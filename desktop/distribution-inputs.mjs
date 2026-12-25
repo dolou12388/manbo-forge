@@ -18,7 +18,7 @@ export function copyNotices(root,dest){
   }
 }
 // Strip products from earlier partial/dev builds: file names are explicit.
-export const appFiles=['agent.exe','main.cjs','ui.js','index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css','computer-uia.ps1','package.json']
+export const appFiles=['agent.exe','main.cjs','document-worker.cjs','ui.js','index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css','computer-uia.ps1','package.json']
 export const appAssets=['forge-icon.ico','forge-icon.png','forge-icon-256.png','forge-icon.svg','forge-mark.svg']
 export function copyClientApp(root,dest){
   fs.mkdirSync(path.join(dest,'assets'),{recursive:true})

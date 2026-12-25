@@ -8,18 +8,21 @@ app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('d
 const Sessions=['a','b'].map(id=>({id,title:'合成会话 '+id,model:'合成模型',messages:[],messageCount:0}))
 const state={logged:true,revision:0,account:'UI fixture',active:'a',sessions:Sessions,projects:[],models:['合成模型'],agentProfiles:[],permission:{mode:'default',available:false},tasks:[],recentTasks:[],taskLimit:3,skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',interaction:{browser:{allowed:false,embedded:false,tabs:[]},computer:{windows:[]}}}
 const refs={a:[],b:[]},pixels=new Map(),calls=[],failedIds=new Set()
-let capability={status:'unknown',source:'unknown'},win,seq=0,network=0,errors=[],delayImport=false,delaySend=false
-const wait=ms=>new Promise(r=>setTimeout(r,ms)),snap=()=>structuredClone({...state,revision:++state.revision,imageDraft:refs[state.active],imageCapability:capability}),update=()=>win.webContents.send('state',snap())
+const docRefs={a:[],b:[]},docContents=new Map(),docOps=[],missingDocs=new Set()
+let capability={status:'unknown',source:'unknown'},win,seq=0,network=0,errors=[],delayImport=false,delaySend=false,delayDoc=false
+const wait=ms=>new Promise(r=>setTimeout(r,ms)),snap=()=>structuredClone({...state,revision:++state.revision,imageDraft:refs[state.active],documentDraft:docRefs[state.active],imageCapability:capability}),update=()=>win.webContents.send('state',snap())
 ipcMain.handle('action',async(_,type,v,owner)=>{
   if(type==='state')return {state:snap()};assert.equal(owner,state.active)
   if(type==='select'){state.active=v;update();return {state:snap()}}
   calls.push({type,text:typeof v==='string'?v:v.text,count:v.attachmentIds?.length||0})
   if(type!=='send')throw Error('Unexpected non-chat destination')
-  const target=Sessions.find(s=>s.id===owner),rr=[...refs[owner]]
+  const target=Sessions.find(s=>s.id===owner),rr=[...refs[owner]],dd=[...docRefs[owner]]
+  assert.deepEqual(dd.map(x=>x.id),v.documentIds||[])
+  if(dd.length)calls.at(-1).documents=dd.map(x=>x.id)
   if(delaySend)await wait(350)
   assert.deepEqual(rr.map(x=>x.id),v.attachmentIds||[])
-  const turnId='t'+(++seq);target.messages.push({role:'user',text:typeof v==='string'?v:v.text,turnId,attachments:rr},{role:'assistant',text:'合成回复',turnId,model:target.model});target.messageCount=target.messages.length
-  refs[owner]=[];update();return {state:snap()}
+  const turnId='t'+(++seq);target.messages.push({role:'user',text:typeof v==='string'?v:v.text,turnId,attachments:rr,documents:dd},{role:'assistant',text:'合成回复',turnId,model:target.model});target.messageCount=target.messages.length
+  refs[owner]=[];docRefs[owner]=[];update();return {state:snap()}
 })
 const imageOps=[]
 ipcMain.handle('image-ui-fixture',async(_,op,id,...v)=>{
@@ -30,10 +33,30 @@ ipcMain.handle('image-ui-fixture',async(_,op,id,...v)=>{
     const key='sample'+(++seq);const r={id:key,kind:'image',width:64,height:36,mime,bytes:bytes.byteLength,displayName:'图片'}
     refs[id].push(r);pixels.set(key,Buffer.from(bytes));update()
   }else if(op==='draft'){refs[id]=v[0].map(key=>refs[id].find(r=>r.id===key));update()}
-  else if(op==='capability'){capability={status:v[1],source:v[1]==='unknown'?'unknown':'manual'};update()}
   else if(op==='preview'){imageOps.push({id,op,key:v[0],full:v[1]});if(failedIds.has(v[0]))return {error:'本地图片不可用'};return {mime:'image/png',bytes:new Uint8Array(pixels.get(v[0]))}}
   else if(op==='reuse'){const [turn,key]=v;const r=Sessions.find(s=>s.id===id).messages.find(m=>m.role==='user'&&m.turnId===turn)?.attachments.find(r=>r.id===key);assert.ok(r);refs[id].push(r);update()}
   else throw Error('Unknown image fixture operation')
+  return {ok:true}
+})
+ipcMain.handle('document-ui-fixture',async(_,op,id,...v)=>{
+  assert.ok(['a','b'].includes(id));docOps.push({id,op})
+  if(op==='import'){
+    const {name,bytes}=v[0];assert.deepEqual(Object.keys(v[0]).sort(),['bytes','name'])
+    assert.ok(name.endsWith('.txt')||name.endsWith('.pdf')||name.endsWith('.xlsx'))
+    assert.ok(bytes.byteLength>0)
+    if(delayDoc)await wait(350)
+    const key='doc'+(++seq),kind=name.endsWith('.pdf')?'pdf':name.endsWith('.xlsx')?'xlsx':'text'
+    const body=kind==='pdf'?'':Buffer.from(bytes).toString()
+    const sections=[{label:kind==='pdf'?'第 1 页':kind==='xlsx'?'工作表 1：示例':'正文',text:body}]
+    const warnings=kind==='pdf'?['第 1 页未提取到文字，未执行 OCR。']:[]
+    const metadata={id:key,name,kind,rawBytes:bytes.byteLength,chars:body.length,sectionCount:sections.length,warnings,truncated:false}
+    docContents.set(key,{kind,sections,warnings,truncated:false});docRefs[id].push(metadata);update()
+  }else if(op==='draft'){docRefs[id]=v[0].map(key=>docRefs[id].find(r=>r.id===key));update()}
+  else if(op==='preview'){if(missingDocs.has(v[0]))return {error:'本地文件不可用'};return docContents.get(v[0])}
+  else if(op==='reuse'){
+    const [turn,key]=v,r=Sessions.find(s=>s.id===id).messages.find(m=>m.role==='user'&&m.turnId===turn)?.documents.find(d=>d.id===key)
+    assert.ok(r);docRefs[id].push(r);update()
+  }else throw Error('Unknown document fixture operation')
   return {ok:true}
 })
 const js=code=>win.webContents.executeJavaScript(code)
@@ -53,7 +76,7 @@ async function shot(name){win.webContents.invalidate();await wait(240);const img
   // no arbitrary URL/file lookup, no access to a signed-in application.
   const fixturePreload=path.join(out,'ui-preload.cjs')
   fs.writeFileSync(fixturePreload,`const {contextBridge,ipcRenderer}=require('electron')
-  contextBridge.exposeInMainWorld('manbo',{invoke:(...args)=>ipcRenderer.invoke('action',...args),subscribe:fn=>{const h=(_,v)=>fn(v);ipcRenderer.on('state',h);return()=>ipcRenderer.removeListener('state',h)},images:Object.fromEntries(['import','preview','draft','reuse','capability'].map(k=>[k,(...args)=>ipcRenderer.invoke('image-ui-fixture',k,...args)]))})`,{flag:'wx'})
+  contextBridge.exposeInMainWorld('manbo',{invoke:(...args)=>ipcRenderer.invoke('action',...args),subscribe:fn=>{const h=(_,v)=>fn(v);ipcRenderer.on('state',h);return()=>ipcRenderer.removeListener('state',h)},images:Object.fromEntries(['import','preview','draft','reuse'].map(k=>[k,(...args)=>ipcRenderer.invoke('image-ui-fixture',k,...args)])),documents:Object.fromEntries(['import','preview','draft','reuse'].map(k=>[k,(...args)=>ipcRenderer.invoke('document-ui-fixture',k,...args)]))})`,{flag:'wx'})
   await app.whenReady()
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_,cb)=>{network++;cb({cancel:true})})
   win=new BrowserWindow({show:false,width:940,height:790,useContentSize:true,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,preload:fixturePreload}})
@@ -69,10 +92,13 @@ async function shot(name){win.webContents.invalidate();await wait(240);const img
   assert.equal(await desk(),'独立草稿');assert.equal(await visible(first),false)
   await click('[data-session-select="a"]');await until(()=>visible(first),'A image restored');assert.equal(await desk(),'保留这个草稿')
   delayImport=false;await paste();await until(()=>refs.a.length===2,'second image')
-  assert.equal(await js('document.querySelector("#send").disabled'),true)
-  await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="标记为支持视觉").click()')
-  await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="确认此模型支持图片").click()')
-  await until(async()=>!(await js('document.querySelector("#send").disabled')),'manual exact-model capability')
+  assert.equal(await js('document.querySelector("#send").disabled'),false)
+  assert.match(await js('document.querySelector(".mf-image-note").innerText'),/视觉能力未知/)
+  assert.ok(await js('!document.querySelector(".mf-image-note button")'))
+  capability={status:'unsupported',source:'gateway'};update()
+  await until(()=>js('document.querySelector("#send").disabled'),'explicitly unsupported model is blocked')
+  capability={status:'unknown',source:'unknown'};update()
+  await until(async()=>!(await js('document.querySelector("#send").disabled')),'unknown visual model may send only on user action')
   const before=refs.a.map(x=>x.id);await key(first,{altKey:true,key:'ArrowRight'})
   await until(()=>refs.a[0].id===before[1],'keyboard reorder');await until(()=>visible('.mf-local-image.ready canvas'),'real thumbnail decode')
   await text('/search example');await key('textarea',{key:'Enter'});assert.equal(calls.length,0)
@@ -113,7 +139,79 @@ async function shot(name){win.webContents.invalidate();await wait(240);const img
   await win.reload();await until(()=>visible('.mf-restore-text'),'restored historical retry after reload')
   assert.equal(await js('document.querySelector(".mf-restore-text").disabled'),false)
   await click('.mf-restore-text');assert.equal(await desk(),'对照颜色');assert.equal(calls.length,1);assert.equal(refs.a.length,0)
+  // P68.2 renderer: one mixed drop routes local bytes to separate bounded brokers.
+  // The previous image-only regression has already used the same production UI.
+  const firstDoc='.mf-draft-documents .mf-doc-preview',docPicker='#document-picker'
+  const malicious='<img src="https://not-authorized.invalid/private"><a href="https://not-authorized.invalid/">LINK</a><script>throw 9</script>'
+  const docTransfer=async({names=['sample.txt'],target='textarea',kind='paste',image=false,body=malicious}={})=>{
+    await js('(async()=>{const dt=new DataTransfer();dt.setData("text/plain","private-path-must-not-overwrite");dt.setData("text/html","<img src=https://not-authorized.invalid>");for (const name of '+JSON.stringify(names)+')dt.items.add(new File(['+JSON.stringify(body)+'], name,{type:"application/octet-stream"}));'+(image?'const canvas=document.createElement("canvas");canvas.width=64;canvas.height=36;const g=canvas.getContext("2d");g.fillStyle="#347d79";g.fillRect(0,0,64,36);const b=await new Promise(r=>canvas.toBlob(r));dt.items.add(new File([b],"mixed.png",{type:"image/png"}));':'')+'const t=document.querySelector('+JSON.stringify(target)+');'+(kind==='picker'?'Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"files").set.call(t,dt.files);t.dispatchEvent(new Event("change",{bubbles:true}));':'const e=new Event('+JSON.stringify(kind)+',{bubbles:true,cancelable:true});Object.defineProperty(e,'+JSON.stringify(kind==='paste'?'clipboardData':'dataTransfer')+',{value:dt});if(t.dispatchEvent(e))throw Error("not handled");')+'})()')
+  }
+  delaySend=false
+  await text('已有草稿，不含私密文件路径')
+  // Reject a whole invalid selection before importing partial valid items.
+  await docTransfer({names:['one.txt','unknown.exe'],image:true})
+  await until(()=>visible('[aria-label="关闭文件提示"]'),'invalid mixed input feedback')
+  assert.equal(refs.a.length,0);assert.equal(docRefs.a.length,0);assert.match(await desk(),/已有草稿/)
+  assert.equal(await js('document.querySelector("#send").disabled'),true)
+  await click('[aria-label="关闭文件提示"]')
+  // File picker imports bytes to the captured original session.
+  delayDoc=true;await docTransfer({names:['迟到.txt'],kind:'picker',target:docPicker})
+  await click('[data-session-select="b"]');await text('B 的独立文本')
+  await until(()=>docRefs.a.length===1,'A document import after session switch')
+  assert.equal(docRefs.b.length,0);assert.equal(await visible(firstDoc),false)
+  assert.equal(await desk(),'B 的独立文本');await click('[data-session-select="a"]')
+  await until(()=>visible(firstDoc),'A document restored');assert.match(await desk(),/已有草稿/)
+  delayDoc=false;await click('.mf-draft-documents [aria-label="移除文件 1"]')
+  await until(()=>docRefs.a.length===0,'document removal')
+  await docTransfer({names:['扫描.pdf','表格.xlsx'],kind:'drop',target:'.composer',image:true})
+  await until(()=>docRefs.a.length===2&&refs.a.length===1,'mixed file/image drop')
+  assert.equal(await desk(),'已有草稿，不含私密文件路径')
+  assert.equal(docOps.filter(x=>x.op==='preview').length,0,'cards never decrypt document automatically')
+  await click(firstDoc);await until(()=>visible('dialog[aria-label="文件预览"] .mf-doc-warnings'),'empty PDF / no OCR warning')
+  assert.match(await js('document.querySelector(".mf-doc-sections").innerText'),/未执行 OCR/)
+  await key('dialog[aria-label="文件预览"]',{key:'Escape'})
+  await js('document.querySelector("dialog").dispatchEvent(new Event("cancel",{cancelable:true}))')
+  await until(async()=>!(await visible('dialog[open]')),'close PDF preview')
+  await click('.mf-draft-documents [aria-label="查看文件 2"]')
+  await until(()=>visible('dialog .mf-doc-sections pre'),'XLSX preview')
+  assert.equal(await js('document.querySelector(".mf-doc-sections pre").textContent'),malicious)
+  assert.ok(await js('!document.querySelector(".mf-doc-sections a,.mf-doc-sections img,.mf-doc-sections script")'))
+  assert.match(await js('document.querySelector(".mf-doc-safety").innerText'),/30,000/)
+  // A hidden window may hold the previous frame for one capture after dialog layout.
+  await until(()=>js('(()=>{const d=document.querySelector("dialog[open]"),r=d.getBoundingClientRect();return d.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()'),'preview hit target visible')
+  await win.webContents.capturePage();await wait(250)
+  await shot('document-preview-safe-text');await click('[aria-label="关闭文件预览"]')
+  await text('/search local-file');await key('textarea',{key:'Enter'});assert.equal(calls.length,1)
+  assert.equal(await js('document.querySelector("#send").disabled'),true)
+  await text('');capability={status:'unsupported',source:'gateway'};update()
+  await until(()=>js('document.querySelector("#send").disabled'),'mixed attachment with known unsupported visual')
+  capability={status:'unknown',source:'unknown'};update()
+  await until(async()=>!(await js('document.querySelector("#send").disabled')),'mixed attachments with no text can send')
+  for(const size of [760,940,1240]){
+    win.setContentSize(size,780);await until(()=>js('innerWidth==='+size),'mixed viewport '+size)
+    if(size===760){await js('window.dispatchEvent(new Event("resize"))');if(await visible('.rail-scrim'))await click('.rail-scrim')}
+    await wait(160)
+    assert.ok(await js('document.body.scrollWidth<=innerWidth+1'),'mixed width '+size)
+    assert.ok(await js('(()=>{const e=document.querySelector("#send").getBoundingClientRect(),p=document.querySelector(".composer").getBoundingClientRect();return e.right<=p.right+1&&e.left>=p.left-1&&e.bottom<=innerHeight+1})()'),'mixed submit accessible '+size)
+    if(size===760||size===1240)await shot('mixed-composer-'+size+'-dpi150')
+  }
+  const expectedDocs=docRefs.a.map(r=>r.id);await click('#send')
+  await until(()=>docRefs.a.length===0&&refs.a.length===0,'mixed send accepted')
+  assert.equal(calls.length,2);assert.equal(calls[1].count,1);assert.deepEqual(calls[1].documents,expectedDocs);assert.equal(calls[1].text,'')
+  await until(()=>visible('details.history-documents'),'mixed historical attachment group')
+  await click('details.history-documents summary');missingDocs.add(expectedDocs[0])
+  await click('details.history-documents [aria-label="查看文件 1"]')
+  await until(()=>js('document.querySelector(".mf-doc-sections")?.innerText.includes("本地文件不可用")'),'missing document retains history')
+  await click('[aria-label="关闭文件预览"]')
+  await click('details.history-documents [aria-label="再次引用文件 2"]')
+  await until(()=>docRefs.a.length===1,'history document explicit reattach');assert.equal(calls.length,2)
+  capability={status:'unsupported',source:'gateway'};update()
+  await until(async()=>!(await js('document.querySelector("#send").disabled')),'file-only remains available for text model')
+  await key('textarea',{key:'Enter',isComposing:true});await key('textarea',{key:'Enter',shiftKey:true});assert.equal(calls.length,2)
+  await click('#send');await until(()=>docRefs.a.length===0,'file-only send')
+  assert.equal(calls.length,3);assert.equal(calls[2].count,0);assert.equal(calls[2].text,'');assert.deepEqual(calls[2].documents,[expectedDocs[1]])
   assert.equal(network,0);assert.deepEqual(errors,[])
-  console.log('P681 UI RENDERER OK: isolated paste plain/files/error, cross-session delayed import, manual model capability, native image draw + dialog, keyboard move/remove, IME/shift enter, search blocked, 760/940/1240 at 150%, duplicate send lock, newer draft preservation, lazy missing history, reattach without send, failed turn text restore after reload without overwriting newer drafts; zero requests.')
+  console.log('P682 UI RENDERER OK: mixed file preflight, picker across sessions, plain text / hostile literal preview + missing scan OCR warning, mixed drop, narrow and wide layout, search blocked, file-only send including unsupported visual model, explicit history reference, zero network requests.')
+  console.log('P681 UI RENDERER OK: isolated paste plain/files/error, cross-session delayed import, unknown visual capability explicitly sent, unsupported blocked, native image draw + dialog, keyboard move/remove, IME/shift enter, search blocked, 760/940/1240 at 150%, duplicate send lock, newer draft preservation, lazy missing history, reattach without send, failed turn text restore after reload without overwriting newer drafts; zero requests.')
   app.quit()
 })().catch(e=>{console.error(e.stack);app.exit(1)})

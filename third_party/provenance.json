@@ -77,6 +77,18 @@
     "electron-builder-nsis-3.0.4.1/COPYING": {
       "sha256": "3c8de989f6504d52f5f8dfafedb6668cd47201f5d01f1319570727c091425dd6",
       "source": "electron-builder nsis-3.0.4.1 tool distribution: COPYING"
+    },
+    "pdfjs-dist-6.5.438/LICENSE": {
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "source": "npm:pdfjs-dist@6.5.438/LICENSE"
+    },
+    "pdfjs-dist-6.5.438/LICENSE_CMAPS": {
+      "sha256": "aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2",
+      "source": "npm:pdfjs-dist@6.5.438/cmaps/LICENSE"
+    },
+    "sax-1.8.1/LICENSE.md": {
+      "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004",
+      "source": "npm:sax@1.8.1/LICENSE.md"
     }
   }
 }

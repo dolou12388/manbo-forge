@@ -25,6 +25,83 @@ export function fixtureTransport(){
     }
     count++
 
+    // Offline P68.2 only. Every assertion is against actual provider-bound
+    // OpenCode requests, never the renderer's copy of local metadata.
+    if(model.startsWith('fixture-doc-p682-')){
+      const textParts=(content:unknown):string=>typeof content==='string'?content:(Array.isArray(content)?content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):'')
+      const mainPrompt=messages.filter(m=>m.role==='user'&&textParts(m.content).includes('Current request:')).at(-1)
+      const current=textParts(mainPrompt?.content)
+      const images:string[]=[]
+      for(const m of messages)if(Array.isArray(m.content))for(const part of m.content){
+        if(part.type==='image_url'){
+          expect(m===mainPrompt&&m.role==='user'&&/^data:image\/(?:png|jpeg);base64,/.test(part.image_url?.url||''),'P682 image belongs to current user')
+          images.push(part.image_url.url)
+        }
+      }
+      const markers=['P682_MD_PRIVATE','P682_CODE_PRIVATE','P682_JSON_PRIVATE','P682_CSV_PRIVATE','P682_TXT_PRIVATE','P682_DOCX_PARAGRAPH','P682_DOCX_TABLE','P682_PDF_TEXT_PAGE','P682_SHEET_SHARED','P682_SHEET_INLINE','P682_SHEET_SECOND','P682_SLIDE_FIRST','P682_SLIDE_SECOND','P682_BUDGET_START','P682_BUDGET_END']
+      const noImages=()=>expect(!images.length&&!/data:image\/|image_url/.test(all),'P682 no inline image')
+      const noDocs=()=>expect(!markers.some(m=>all.includes(m)),'P682 no original document text, including prior turns')
+      const onlyDocs=(required:string[])=>{
+        for(const marker of markers){
+          const n=all.split(marker).length-1
+          expect(n===(required.includes(marker)?1:0),'P682 exact document marker '+marker+' expected count '+(required.includes(marker)?1:0))
+          if(n>0)expect(current.includes(marker),'P682 document text is current user context')
+        }
+      }
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions'&&request.method==='POST','P682 pinned destination')
+      expect(!/data:application\/|data:text\/|JVBERi0x|UEsDBB[A-Za-z0-9+/]{30}|P682_MACRO_POISON|P682_EXTERNAL_UNSAFE/.test(all),'P682 no raw archives, unsafe relationship targets or macro input')
+      if(model.endsWith('-helper')){
+        noDocs();noImages();return say('P682_HELPER_PRIVATE_CONTEXT_OMITTED')
+      }
+      if(current.includes('P682_TEXTNEXT')||current.includes('P682_REOPEN')||current.includes('P682_ISOLATED')){
+        noDocs();noImages();return say('P682_TEXT_ONLY_OK')
+      }
+      if(current.includes('P682_TEXT_FORMATS')){
+        noImages();onlyDocs(markers.slice(0,5));return say('P682_TEXT_FORMATS_OK')
+      }
+      if(current.includes('P682_BINARY_FORMATS')){
+        noImages();onlyDocs(markers.slice(5,13))
+        expect(current.indexOf('P682_DOCX_PARAGRAPH')<current.indexOf('P682_PDF_TEXT_PAGE')&&current.indexOf('P682_PDF_TEXT_PAGE')<current.indexOf('P682_SHEET_SHARED')&&current.indexOf('P682_SHEET_SHARED')<current.indexOf('P682_SLIDE_FIRST'),'P682 document ordering on wire')
+        expect(/第\s*1\s*页|Page\s*1/i.test(current)&&/第\s*2\s*页|Page\s*2/i.test(current)&&/OCR|扫描|提取不到文字|无可提取文本/.test(current),'P682 source pages and scan limitation')
+        return say('P682_BINARY_FORMATS_OK')
+      }
+      if(current.includes('P682_BUDGET')){
+        noImages();onlyDocs(['P682_BUDGET_START']);expect((current.match(/x/g)||[]).length<=30000,'P682 total injected text bound')
+        expect(/截断|truncat|limit/i.test(current),'P682 truncation explicit')
+        return say('P682_BUDGET_OK')
+      }
+      if(current.includes('P682_EDIT')||current.includes('P682_CANCEL')||current.includes('P682_DENY')){
+        onlyDocs(['P682_MD_PRIVATE']);expect(images.length===1,'P682 mixed turn carries exactly one image')
+        const checked=current.match(/IMG:([a-f0-9]{64})/)
+        const hash=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(images[0]!.slice(images[0]!.indexOf(',')+1),'base64'))).toString('hex')
+        expect(!!checked&&hash===checked[1],'P682 selected image digest')
+        if(current.includes('P682_EDIT')){
+          if(count===1)return tool('read_file',{path:'view.txt'})
+          expect(all.includes('P682_SOURCE_BLUE'),'P682 actual project read')
+          if(count===2)return tool('edit_file',{path:'view.txt',oldText:'P682_SOURCE_BLUE',newText:'P682_EDITED_GOLD'})
+          return say('P682_EDIT_OK')
+        }
+        if(count===1)return tool('edit_file',{path:'view.txt',oldText:'P682_EDITED_GOLD',newText:'UNAPPROVED_P682'})
+        expect(all.includes('拒绝')||all.includes('未执行')||all.includes('未批准'),'P682 denial reached tool result')
+        return say('P682_DENY_OK')
+      }
+      if(model.endsWith('-reject')){
+        onlyDocs(['P682_MD_PRIVATE']);expect(images.length===1,'P682 rejected mixed turn')
+        return new Response(JSON.stringify({error:{message:'Offline fixture rejected this mixed attachment request'}}),{status:400,headers:{'content-type':'application/json'}})
+      }
+      if(current.includes('P682_AUTO')){
+        expect(images.length===1,'P682 only main gets image');onlyDocs(['P682_MD_PRIVATE'])
+        if(count===1)return tool('delegate_tasks',{tasks:['Review public fixture contract']})
+        expect(all.includes('P682_HELPER_PRIVATE_CONTEXT_OMITTED'),'P682 helper report available')
+        return say('P682_AUTO_OK')
+      }
+      if(current.includes('P682_MANUAL')){
+        expect(images.length===1,'P682 only main gets image');onlyDocs(['P682_MD_PRIVATE'])
+        expect(all.includes('P682_HELPER_PRIVATE_CONTEXT_OMITTED'),'P682 manual helpers completed')
+        return say('P682_MANUAL_OK')
+      }
+      noImages();onlyDocs(['P682_TXT_PRIVATE']);return say('P682_DOCUMENT_ONLY_OK')
+    }
     // Offline P68.1 models only. Examine actual provider-bound input, not
     // renderer state or prompt.files. No image bytes in errors or logs.
     if(model.startsWith('fixture-vision-p681-')){

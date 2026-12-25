@@ -48,3 +48,8 @@ Manbo Forge 自有客户端源码采用 MIT；第三方组件适用各自许可�
 - 7-Zip、StdUtils、Elevate 原始许可和说明随应用一并分发，详见 `third_party/nsis-plugins/` 与 `third_party/elevate-jpassing-1.0/`。提供相应源包及构建材料的入口为 [预览对应源码](https://dl.manbo.cloud/preview/sources)；正式发布前必须实际验证这些附件可下载。
 - UAC 插件采用官网 ZIP 所附 zlib 许可证，DLL 与锁定构建资源匹配。
 - WinShell 官方页面将其列为 Freeware，未随当前官方 ZIP 找到可核实的开源许可证或源码；nsProcess 历史插件的确切旧版源码及独立许可须进一步核实（官方项目页面提供 1.6 Unicode 版本资料，Oracle VirtualBox 7.2 许可手册记录该版本的 zlib 条款）。这些组件沿用 Electron Builder 的锁定 NSIS 资源；不声明它们均为 MIT、均获 OSI 批准，亦不声明已经满足 SignPath 的所有项目资质。后续正式签名审查须确认或替换不符合要求的组件。
+## P68.2 · 文档提取隔离 worker
+
+- PDF.js `6.5.438`：源码来自官方 [Mozilla PDF.js](https://github.com/mozilla/pdf.js) npm 发行物（https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz），Apache-2.0。worker 构建使用其中 `legacy/build/pdf.mjs`、`legacy/build/pdf.worker.mjs` 与 `cmaps/*.bcmap` 的固定字节；许可原文与 CMap 许可位于 `third_party/pdfjs-dist-6.5.438/`。不使用、也不复制可选 Canvas 原生库、标准字体、WASM 或 PDF 查看器资源。
+- sax `1.8.1`：源码来自官方 [sax-js](https://github.com/isaacs/sax-js) npm 发行物（https://registry.npmjs.org/sax/-/sax-1.8.1.tgz），BlueOak-1.0.0；原许可位于 `third_party/sax-1.8.1/LICENSE.md`。
+- 两者均通过现有 `bun.lock` 固定发行物及完整性；重建命令为 `bun desktop/attachments/build-document-worker.mjs`，生成单独 `build/document-worker.cjs`。发布审核时核对实际文件以及更新后的依赖来源、版权声明和锁文件。本地开发不代表发布或签名验收完成。

@@ -2,3 +2,5 @@
 *.png binary
 *.ico binary
 third_party/** -text
+# Retain upstream CMap license bytes, including its two trailing spaces.
+third_party/pdfjs-dist-6.5.438/LICENSE_CMAPS whitespace=-blank-at-eol

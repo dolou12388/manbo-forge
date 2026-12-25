@@ -33,6 +33,5 @@ export function imageSendIssue({count,command,capability,working,failed}){
   if(!count)return ''
   if(command)return '图片不会发给搜索引擎。请移除图片，或改为普通对话。'
   if(capability==='unsupported')return '当前模型不支持图片，请切换模型或移除图片。'
-  if(capability!=='supported')return '视觉能力未确认，请切换模型或确认当前模型支持图片。'
   return ''
 }
