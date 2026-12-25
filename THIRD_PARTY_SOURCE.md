@@ -2,7 +2,7 @@
 
 Manbo Forge 自有客户端源码采用 MIT；第三方组件适用各自许可，参见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。独立 ManboAPI 服务端不在本仓库的分发范围内。
 
-**0.18.4 preview 审阅版：** 对应源码发行入口拟设于 [Manbo Forge preview Sources](https://dl.manbo.cloud/preview/sources/)（同时在 [CNB 发行页](https://cnb.cool/manbo-forge/releases) 列出对应源附件/等效下载）。公开二进制前须在该入口验证每个源包可用、SHA-256、大小和与最终安装包的对应关系；当前审阅文字本身不代表附件已发布。下表固定 Windows x64 运行组件的上游来源，不是签名或源码归档可用性的承诺。
+**0.18.4 preview 已发布：** [Manbo Forge 对应源码索引](https://dl.manbo.cloud/preview/sources) 列出 16 份已公开的对应源码、构建元数据与来源说明，共 534,897,011 字节；[CNB 发行页](https://cnb.cool/manbo-forge/releases) 同时提供附件。每个公开附件已实际匿名完整下载并核对 SHA-256/SHA-512。WebKit 归档为固定 JSCOnly 对应源码（明确排除不属于分发库的根测试/网站资产，完整上游取源方法见元数据），FFmpeg 归档为固定 Chromium fork 加 Electron 九项补丁。未重新编译并声明逐字节相同。历史 NSIS 插件的 OSI 资格不确定，已如实记录；不声明 SignPath 审核通过。
 
 | 组件 | 版本、固定源码及构建入口 |
 | --- | --- |

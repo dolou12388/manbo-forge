@@ -8,7 +8,7 @@
 
 ## 临时更新信任模式
 
-签名服务资格不确定时，计划通过有限期的 Ed25519 发布签名模式连接到最终的双重签名发布流程。该模式使用固定的 Ed25519 公钥以及受限的 HTTPS 更新源验证发布清单，并验证完整安装包；这不提供可信 Windows Authenticode 签名保障，也不意味着 Windows 已认可发布者。更新前须明确确认临时限制。初始可信公钥必须通过用户手动取得及核实的首个新安装包建立；已经禁用更新的旧版不会自动接入新信任根。
+等待正式签名服务审核期间，0.18.4 已使用独立的 Ed25519 发布签名通道；未来经验证后单向迁移至双重签名发布流程。该模式使用固定的 Ed25519 公钥以及受限的 HTTPS 更新源验证发布清单，并验证完整安装包；这不提供可信 Windows Authenticode 签名保障，也不意味着 Windows 已认可发布者。更新前须明确确认临时限制。初始可信公钥必须通过用户手动取得及核实的首个新安装包建立；已经禁用更新的旧版不会自动接入新信任根。
 
 该模式是独立的过渡方案：已经申请 SignPath 免费签名，尚未获批准；临时通道的公开信任锚见 [release-keys/preview-ed25519-public.pem](release-keys/preview-ed25519-public.pem)，公钥 SPKI SHA-256 为 `dba52f78f8f3b512baea88be39de37f4bc467075981978f26a723c55e6255f9b`。私钥仅由发布维护者独立受控持有；公开仓库不包含私钥。0.18.4 临时更新源已独立启用，详见 [预览下载页](https://dl.manbo.cloud/preview)、[对应源码](https://dl.manbo.cloud/preview/sources) 和 [固定校验记录](https://github.com/dolou12388/manbo-forge/blob/f84dd2d20bc4f32e8f57f29bc8f9d1d74bdfaf09/release-keys/v0.18.4-bootstrap.json)。正式 stable 更新清单仍不提供。历史安装器插件的 OSI 资格不确定并已在对应源码说明披露；不声明已经通过 SignPath 审核。默认构建仍禁用更新。不得绕过系统保护。详见 [UPDATE-TRANSITION.md](UPDATE-TRANSITION.md)。
 

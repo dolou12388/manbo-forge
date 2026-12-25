@@ -1,5 +1,7 @@
 # Source baseline: Manbo Forge 0.18.3
 
+> Historical record for the initial 0.18.3 source release. Current preview release and update status: [0.18.4 release](RELEASE-0.18.4.md).
+
 This is a new snapshot of the Windows desktop client, not a repository-history export. ManboAPI server implementation, production deployments, operational records and credentials are outside this repository. Open-source client code does not give access to the hosted service or make model usage free.
 
 ## What changed for the source snapshot
