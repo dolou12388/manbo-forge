@@ -1,6 +1,6 @@
 {
   "name": "manbo-agent",
-  "version": "0.18.4",
+  "version": "0.18.5",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
     "check": "tsc --noEmit",
     "prepare:electron": "bun scripts/prepare-electron.mjs",
     "installer": "bun desktop/installer-build.mjs",
+    "release": "node scripts/release.mjs",
     "test": "powershell -NoProfile -File ./run.ps1 test"
   },
   "dependencies": {
