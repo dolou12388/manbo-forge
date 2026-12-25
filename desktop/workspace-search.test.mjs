@@ -153,23 +153,18 @@ test('unsafe ignore file fails closed instead of searching an excluded subtree',
     expect(result).toContain('忽略规则不可安全读取的目录 2')
   }finally{clean(root);clean(outside)}
 })
-test('catastrophic regex is interrupted off the main thread, and cancellation works',async()=>{
+test('an already aborted search rejects before reading the workspace',async()=>{
   const root=fixture()
   try{
-    write(root,'evil.txt','a'.repeat(5000)+'!\n')
-    const start=Date.now()
-    const result=await searchWorkspace(root,{mode:'regex',query:'(a+)+$'})
-    expect(result).toContain('正则匹配时间过长，已安全中止')
-    expect(Date.now()-start).toBeLessThan(5000)
-    const controller=new AbortController()
-    const timer=setTimeout(()=>controller.abort(Error('cancel test')),80)
-    try{await expect(searchWorkspace(root,{mode:'regex',query:'(a+)+$'},controller.signal)).rejects.toThrow('cancel test')}
-    finally{clearTimeout(timer)}
-    const stopped=new AbortController();stopped.abort()
-    await expect(searchWorkspace(root,opts,stopped.signal)).rejects.toThrow()
+    const stopped=new AbortController();stopped.abort(Error('pre-aborted search'))
+    await expect(searchWorkspace(root,opts,stopped.signal)).rejects.toThrow('pre-aborted search')
   }finally{clean(root)}
-},10000)
+})
 
+// Time-budget and in-flight cancellation assertions live in
+// workspace-search.integration.mjs, executed by the desktop's Electron/V8.
+// A JavaScriptCore (Bun) regexp may optimize nested repetition and finish
+// normally; a correct fast no-match must not fail a watchdog test.
 
 test('application data and rollback backup paths are blocked via synthetic APPDATA roots',()=>{
   const root=fixture()
