@@ -48,6 +48,7 @@ if(packaging){
   const bundle=readFileSync('build/main.cjs','utf8')
   if(!fixture&&['MANBO_INSTALLER_FIXTURE_REPORT','installer-fixture.mjs'].some(marker=>bundle.includes(marker)))throw Error('Installer fixture leaked into production')
   if(['verify-p69-delete.cjs','P69 DELETE ACCEPTANCE OK','P69 DELETE REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Deletion acceptance fixture leaked into production')
+  if(['verify-p693-references.cjs','P693 REFERENCES ACCEPTANCE OK','P693 REFERENCES REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Quick-reference acceptance fixture leaked into production')
   if(['verify-p69-context.cjs','P69 CONTEXT ACCEPTANCE OK','P69 CONTEXT REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Context acceptance fixture leaked into production')
   if(['verify-p71-schedules.cjs','P71 SCHEDULE ACCEPTANCE OK','P71 SCHEDULE REOPEN ACCEPTANCE OK','P71 SCHEDULE CRASH','P71 SCHEDULE CLOCK AND DISK ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Schedule acceptance fixture leaked into production')
   if(['verify-p682-documents.cjs','P682 DOCUMENT ACCEPTANCE OK','P682 DOCUMENT REOPEN OK'].some(marker=>bundle.includes(marker)))throw Error('Document acceptance fixture leaked into production')

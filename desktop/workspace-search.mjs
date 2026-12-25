@@ -384,3 +384,71 @@ export async function searchWorkspace(workspace,args={},signal){
     (b.longLines?'；正则跳过过长行 '+b.longLines:'')+(stop?'；'+stop+'（结果可能不完整）':b.skippedRules?'；部分目录无法安全应用忽略规则（结果可能不完整）':'')
   return (out.length?out.join('\n'):'未找到匹配项')+'\n'+summary
 }
+
+// Composer @ picker: bounded name/path metadata only. The existing ignore
+// policy may read .gitignore as policy, never source-file content. Empty
+// queries browse a single directory; nonempty queries search relative names.
+const referenceLimits=Object.freeze({elapsedMs:1200,entries:1600,dirs:160,depth:12,results:60,pathChars:360})
+const referenceExcluded=name=>hardExcluded(name)||/^(?:credentials?|secrets?|passwords?|api[-_]?keys?|(?:access|refresh|auth)[-_]?tokens?|tokens?)(?:$|[._-])/i.test(name)
+export function referencePath(root,relative,kind,signal,deadline=Date.now()+referenceLimits.elapsedMs){
+  const b={deadline,readBytes:0}
+  bound(b,signal)
+  if(relative.length>referenceLimits.pathChars)throw Error('引用路径过长')
+  const item=safePath(root,relative,{kind,allowRoot:true})
+  const parts=item.relative==='.'?[]:item.relative.split('/')
+  if(parts.length>referenceLimits.depth||parts.some(referenceExcluded))throw Error('引用路径不安全')
+  let prefix='.',rules=[]
+  for(let i=0;i<parts.length;i++){
+    rules=nestedRules(root,prefix,rules,b,signal)
+    const rel=prefix==='.'?parts[i]:prefix+'/'+parts[i]
+    if(ignored(rules,rel,i<parts.length-1||item.stat.isDirectory(),b,signal))throw Error('引用被项目忽略规则排除')
+    prefix=rel
+  }
+  return {item,rules,b}
+}
+export async function browseWorkspaceReferences(root,{query='',parent='.',accept=()=>true}={},signal){
+  const L=referenceLimits
+  const {item:selected,rules,b}=referencePath(root,parent,'directory',signal)
+  const out=[];let visited=0,dirs=0,truncated=false,stop=false
+  const needle=query.trim().toLowerCase().replaceAll('\\','/')
+  const walk=async(relative,ancestors,depth)=>{
+    if(stop)return
+    if(depth>=L.depth){truncated=true;return}
+    if(++dirs>L.dirs){truncated=true;stop=true;return}
+    bound(b,signal)
+    let dir,currentRules
+    try{
+      const checked=safePath(root,relative,{kind:'directory',allowRoot:true})
+      currentRules=nestedRules(root,relative,ancestors,b,signal)
+      dir=fs.opendirSync(checked.path)
+    }catch(err){if(err instanceof SearchLimit||signal?.aborted)throw err;truncated=true;return}
+    try{
+      let entry
+      const children=[]
+      while(!stop&&(entry=dir.readSync())!==null){
+        if(++visited>L.entries){truncated=true;stop=true;break}
+        if(visited%16===0)await new Promise(ok=>setImmediate(ok))
+        bound(b,signal)
+        if(referenceExcluded(entry.name)||entry.isSymbolicLink())continue
+        const candidate=relative==='.'?entry.name:relative+'/'+entry.name
+        if(candidate.length>L.pathChars||!accept(candidate))continue
+        let child
+        try{child=safePath(root,candidate)}catch{continue}
+        const folder=child.stat.isDirectory()
+        if(ignored(currentRules,child.relative,folder,b,signal))continue
+        if(!needle||child.relative.toLowerCase().includes(needle)){
+          if(out.length>=L.results){truncated=true;stop=true;break}
+          out.push({kind:folder?'folder':'file',relative:child.relative,dev:child.stat.dev,ino:child.stat.ino})
+        }
+        if(needle&&folder)children.push(child.relative)
+      }
+      // Traverse only when a user explicitly types a nonempty name search.
+      for(const child of children){if(stop)break;await walk(child,currentRules,depth+1)}
+    }finally{dir.closeSync()}
+  }
+  try{await walk(selected.relative,rules,selected.relative==='.'?0:selected.relative.split('/').length)}
+  catch(err){if(err instanceof SearchLimit)truncated=true;else throw err}
+  abortError(signal)
+  out.sort((a,b)=>(a.kind==='folder'?0:1)-(b.kind==='folder'?0:1)||a.relative.localeCompare(b.relative))
+  return {items:out,truncated}
+}

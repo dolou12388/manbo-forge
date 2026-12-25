@@ -1,5 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
-import {Settings,Wallet,LogOut,UserRound,KeyRound,ChevronUp} from 'lucide-react'
+import {Settings,Wallet,LogOut,UserRound,KeyRound,ChevronUp,ArrowUpCircle,Download} from 'lucide-react'
+import {updateBadge} from './update-badge.mjs'
 export function Avatar({name}){
   return <span className="identity">{name?Array.from(name).slice(0,2).join('').toUpperCase():<KeyRound/>}</span>
 }
@@ -13,6 +14,7 @@ export function AccountMenu({state,locked,navigate,run}){
   },[])
   function go(page){toggle(false);navigate(page)}
   const name=state.account||'API Key'
+  const badge=updateBadge(state.updates)
   return <div className="identity-footer" ref={ref}>
     {open&&<div className="identity-menu">
       <div><Avatar name={state.account}/><strong>{name}</strong></div>
@@ -22,6 +24,9 @@ export function AccountMenu({state,locked,navigate,run}){
       <button disabled={locked} onClick={()=>{toggle(false);run('logout')}}><LogOut/>退出登录</button>
     </div>}
     <button id="wallet" aria-expanded={open} onClick={()=>toggle(!open)}><Avatar name={state.account}/><span>{name}</span><ChevronUp/></button>
+    {badge&&<button id="account-update-badge" type="button" className={'account-update-badge '+badge.status} title={badge.title} aria-label={badge.title} onClick={()=>go('updates')}>
+      {badge.status==='downloading'?<Download aria-hidden="true"/>:<ArrowUpCircle aria-hidden="true"/>}<span>{badge.label}</span>
+    </button>}
     <button id="settings-open" aria-label="设置" title="设置 (Ctrl+,)" onClick={()=>go('general')}><Settings/></button>
   </div>
 }

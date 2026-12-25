@@ -12,16 +12,20 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
   const targetTrustMode=()=>manifest?(isEd25519Mode(manifest.targetPolicy)?'ed25519':'authenticode'):undefined
   let status=enabled?'idle':'disabled',version,progress,manifest,updater,proxy,downloaded
   let message=enabled?(trustMode==='ed25519'?'临时更新模式：验证 Ed25519 发布签名及安装包完整性，尚无可信 Windows Authenticode 签名。':'可检查经双重签名验证的正式更新。'):'尚未配置可信正式发布源及签名，自动更新已禁用。'
-  let events=[],cacheRoot,launchLock,finalMetrics,fixtureFailure
+  let events=[],cacheRoot,launchLock,finalMetrics,fixtureFailure,closed=false,checkController
   const failure=e=>{if(isUpdateFixture(policy))fixtureFailure=String(e?.message||e).replace(/https?:\/\/\S+/g,'[url]').slice(0,240)}
-  const set=(s,m)=>{status=s;message=m;notify()}
+  const set=(s,m)=>{if(closed)return;status=s;message=m;notify()}
   const fail=m=>set('error',m)
   const currentVersion=String(app.getVersion())
   const view=()=>({status,version,currentVersion,progress,message,trustMode,targetTrustMode:targetTrustMode(),
-    checkingAllowed:enabled&&['idle','current','available','ready','error'].includes(status),
-    downloadAllowed:enabled&&status==='available',
-    installAllowed:enabled&&status==='ready'&&canInstall()})
-  const close=()=>{if(proxy)finalMetrics={...proxy.metrics};try{proxy?.close()}catch{}proxy=null}
+    checkingAllowed:enabled&&!closed&&['idle','current','available','ready','error'].includes(status),
+    downloadAllowed:enabled&&!closed&&status==='available',
+    installAllowed:enabled&&!closed&&status==='ready'&&canInstall()})
+  const closeProxy=()=>{if(proxy)finalMetrics={...proxy.metrics};try{proxy?.close()}catch{}proxy=null}
+  // Lifecycle close must also abort the initial manifest fetch, before a
+  // loopback proxy exists. A late response cannot create another proxy or
+  // publish state after the application has requested shutdown.
+  const close=()=>{closed=true;checkController?.abort();closeProxy()}
   const physical=(a,b)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase()
   const fileIdentity=(a,b)=>a?.isFile()&&b?.isFile()&&a.nlink===1n&&b.nlink===1n&&a.dev===b.dev&&a.ino===b.ino&&a.birthtimeNs===b.birthtimeNs&&a.size===b.size
   const verified=async(file)=>{
@@ -112,25 +116,35 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
         fail('安装程序未能启动。请保留旧版本并重新检查更新。')
       }
     })
-    updater.on('download-progress',p=>{if(status==='downloading'&&Number.isFinite(p?.percent)){progress=Math.max(0,Math.min(100,p.percent));notify()}})
+    updater.on('download-progress',p=>{if(!closed&&status==='downloading'&&Number.isFinite(p?.percent)){progress=Math.max(0,Math.min(100,p.percent));notify()}})
   }
   async function check(){
     if(!view().checkingAllowed)throw Error('当前无法检查更新')
-    close();version=undefined;progress=undefined;manifest=null;downloaded=null;updater=null;events=[];finalMetrics=undefined;fixtureFailure=undefined
+    const controller=new AbortController();checkController=controller
+    const stillOpen=()=>{controller.signal.throwIfAborted();if(closed)throw Error('应用正在退出')}
+    closeProxy();version=undefined;progress=undefined;manifest=null;downloaded=null;updater=null;events=[];finalMetrics=undefined;fixtureFailure=undefined
     set('checking','正在检查签名发布清单…')
     try{
-      const raw=await readBounded(await releaseFetch(policy,'latest.yml',{send}),65536)
+      const raw=await readBounded(await releaseFetch(policy,'latest.yml',{send,signal:controller.signal}),65536)
+      stillOpen()
       const checked=parseVerifiedLatest(raw,policy)
       await rememberVerifiedRelease(app.getPath('userData'),raw,checked,currentVersion)
+      stillOpen()
       if(compareVersions(checked.version,currentVersion)<=0){set('current','当前版本已是最新版本。');return}
       manifest=checked;version=checked.version
-      proxy=await createUpdateProxy(policy,raw,checked,{send})
+      const created=await createUpdateProxy(policy,raw,checked,{send})
+      if(closed||controller.signal.aborted){created.close();return}
+      proxy=created
       await setup()
+      stillOpen()
       await assertCache()
+      stillOpen()
       const info=await updater.checkForUpdates()
+      stillOpen()
       if(!matchesUpdaterInfo(manifest,info?.updateInfo)||info?.isUpdateAvailable===false)throw Error('待下载版本与签名清单不同')
       set('available',targetTrustMode()==='ed25519'?'发现经 Ed25519 签名的临时更新；安装包无可信 Windows Authenticode 签名。':'发现经签名的正式更新，可下载并核对双重签名。')
-    }catch(e){failure(e);close();manifest=null;version=undefined;fail('更新检查未通过：无法读取或验证签名发布清单。现有版本不受影响。')}
+    }catch(e){if(closed)return;failure(e);closeProxy();manifest=null;version=undefined;fail('更新检查未通过：无法读取或验证签名发布清单。现有版本不受影响。')}
+    finally{if(checkController===controller)checkController=undefined}
   }
   async function download(){
     if(!view().downloadAllowed||!updater||!manifest)throw Error('没有可下载的已验证更新')
@@ -157,7 +171,7 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
       if(!canInstall()||!await beforeInstall()||!canInstall()||!launchLock.alive())throw Error('当前有未保存或未完成任务')
       if(!fileIdentity(locked,await fs.lstat(file,{bigint:true}))||!physical(file,updater.installerPath)||!launchLock.alive())throw Error('安装包启动身份变更')
       set('installing','已确认安装更新，正在启动安装程序。')
-      close()
+      closeProxy()
       updater.quitAndInstall(true,true)
       return status==='installing'
     }catch(e){

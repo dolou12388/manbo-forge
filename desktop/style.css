@@ -1061,3 +1061,63 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 @media(min-width:650px) and (max-width:780px){.preferences nav .pref-nav-links{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){.library-row-actions{gap:3px}.library-row{gap:6px}.archive-delete-row{width:29px;height:29px}.restore-button{padding:5px 6px}}
 @media(max-height:620px){.side .side-top-destinations .task-links button{min-height:30px;padding-block:6px}.side .side-top-destinations .task-links{gap:2px}}
+
+/* Passive verified update indicator beside the signed-in account. */
+.identity-footer:has(#account-update-badge) #wallet{gap:5px;padding-inline:6px}
+.identity-footer:has(#account-update-badge) #wallet>svg{width:13px;height:13px;flex:0 0 13px}
+.identity-footer #account-update-badge{align-self:center;display:inline-flex;align-items:center;justify-content:center;min-width:0;flex:0 0 auto;gap:2px;border:1px solid #eed8cc;border-radius:7px;background:#fbf1eb;color:#a34a2b;padding:5px 5px;font-size:10px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.identity-footer #account-update-badge svg{width:13px;height:13px;flex:0 0 13px;color:inherit}
+.identity-footer #account-update-badge:hover{background:#f7e4d9;border-color:#e9c3b2}
+.identity-footer #account-update-badge.ready{background:#eef5ed;border-color:#dce9db;color:#47704a}
+.identity-footer #account-update-badge.ready:hover{background:#e3f0e1}
+.identity-footer #account-update-badge:focus-visible{outline:2px solid #b85136;outline-offset:2px}
+
+/* New conversation: the prompt and existing composer are the visual focus. */
+.app .new-conversation .welcome{text-align:center}
+.app .new-conversation .welcome h1{text-align:center;margin-inline:auto}
+.app .new-conversation .welcome-suggestions{justify-content:center}
+.app .new-conversation .conversation-stage:has(.inline-prompt-picker){justify-content:flex-start;padding-top:10px}
+
+/* Local prompt completions. The list is anchored to the existing textarea. */
+.prompt-entry{position:relative;min-width:0}
+.prompt-picker{position:absolute;z-index:12;left:0;right:0;bottom:calc(100% + 5px);max-width:610px;max-height:min(290px,39vh);display:flex;flex-direction:column;min-width:0;background:white;border:1px solid #d8ded5;border-radius:11px;box-shadow:0 12px 32px #24302821;overflow:hidden}
+.prompt-picker.inline-prompt-picker{position:static;max-width:none;max-height:min(176px,34vh);margin-bottom:5px;box-shadow:none}
+.prompt-picker-head{display:flex;align-items:center;gap:6px;min-width:0;padding:7px 10px;font-size:12px;color:#647166;border-bottom:1px solid #e9ede7;flex:none}
+.prompt-picker-head>svg{width:15px;height:15px;flex:none;color:#62796a}
+.prompt-picker-head>strong{font-weight:550;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.prompt-picker-head button{display:grid;place-items:center;padding:3px!important;width:24px;height:24px;flex:none}
+.prompt-picker-head button svg{width:14px;height:14px}
+.prompt-picker-list{padding:3px;overflow:auto;min-height:0;max-height:100%;overscroll-behavior:contain;scrollbar-width:thin}
+.prompt-option{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 8px;border-radius:7px;color:#37433b;cursor:pointer;text-align:left;font-size:13px;min-height:34px}
+.prompt-option.active{background:#eef3ed}
+.prompt-option>svg{width:16px;height:16px;flex:none;color:#61776a}
+.prompt-option-info{display:grid;gap:2px;flex:1;min-width:0}
+.prompt-option-info strong,.prompt-option-info small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;line-height:1.35}
+.prompt-option-info small{font-size:11px;color:#707c72;font-weight:400}
+.prompt-kind-label{font-size:11px;color:#69796c;flex:none}
+.prompt-option .prompt-folder-enter{width:26px;height:26px;display:grid;place-items:center;padding:3px!important;border-radius:6px;flex:none}
+.prompt-option .prompt-folder-enter:hover{background:#dce8dc}
+.prompt-option .prompt-folder-enter svg{width:15px;height:15px}
+.prompt-picker-empty{font-size:12px;color:#747f75;margin:0;padding:8px 9px;overflow-wrap:anywhere}
+.reference-draft{min-width:0;margin:0 0 5px}
+.reference-chips{display:flex;flex-wrap:wrap;align-items:center;gap:5px;max-height:68px;overflow:auto;padding:1px 0}
+.reference-chip{display:inline-flex;gap:5px;align-items:center;min-width:0;max-width:min(225px,100%);border:1px solid #dce4db;border-radius:7px;background:#f4f7f3;color:#4e6656;padding:4px 5px 4px 7px;font-size:12px}
+.reference-chip>svg{width:14px;height:14px;flex:none}
+.reference-chip>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reference-chip button,.clear-reference-chips{display:grid;place-items:center;width:17px;height:17px;padding:0!important;flex:none;border-radius:4px}
+.reference-chip button svg,.clear-reference-chips svg{width:13px;height:13px}
+.reference-chip button:hover,.clear-reference-chips:hover{background:#e0e8df}
+.clear-reference-chips{width:23px;height:23px;color:#737b72}
+.reference-note{display:flex;align-items:flex-start;gap:5px;font-size:12px;line-height:1.45;color:#8b5b30;margin:3px 0;overflow-wrap:anywhere}
+.reference-note svg{width:14px;height:15px;flex:none}
+.history-references{margin-top:6px;white-space:normal}
+.history-references summary{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:550;color:#4e6757;cursor:pointer;width:max-content;list-style:none}
+.history-references summary::-webkit-details-marker{display:none}
+.history-references summary svg{width:15px;height:15px;flex:none}
+.history-references[open] summary svg:last-child{transform:rotate(90deg)}
+.history-references ul{list-style:none;padding:5px 0 0;margin:3px 0 0;display:grid;gap:4px}
+.history-references li{display:flex;gap:6px;align-items:flex-start;font-size:12px;color:#4f6556;overflow-wrap:anywhere}
+.history-references li>svg{width:14px;height:15px;flex:none}
+.history-references li>span{min-width:0;overflow-wrap:anywhere}
+.history-references li small{display:block;font-size:11px;color:#758277}
+@media(max-height:650px){.app .new-conversation .conversation-stage:has(.inline-prompt-picker) .welcome{padding-top:7px;padding-bottom:7px}.prompt-option{min-height:30px;padding-block:5px}}

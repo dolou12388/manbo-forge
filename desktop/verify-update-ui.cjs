@@ -35,7 +35,8 @@ const text=s=>js(sel(s)+'?.innerText||""')
 async function click(selector){await js(sel(selector)+'.click()');await wait(70)}
 async function resize(width){win.setContentSize(width,850);await until(()=>js('innerWidth==='+width),'resize '+width);await wait(100)}
 async function capture(name){
-  win.webContents.invalidate();await wait(180);const img=await win.webContents.capturePage()
+  await js('new Promise(r=>{setTimeout(r,100);requestAnimationFrame(()=>requestAnimationFrame(r))})')
+  win.webContents.invalidate();await wait(180);await win.webContents.capturePage();await wait(160);const img=await win.webContents.capturePage()
   assert.ok(!img.isEmpty());const buf=img.toPNG();assert.ok(buf.length>9000);fs.writeFileSync(path.join(out,name+'.png'),buf)
 }
 async function expectStatus(status){await until(async()=>(await text('.update-status[role="status"] .update-status-title')).includes(status),status)}
@@ -45,6 +46,25 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   win=new BrowserWindow({show:false,width:1240,height:850,useContentSize:true,autoHideMenuBar:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,preload:path.join(out,'preload.cjs')}})
   win.webContents.on('console-message',e=>{if(e.level==='error')errors.push(e.message)})
   await win.loadFile(path.join(out,'index.html'));await until(()=>visible('#settings-open'),'entry')
+  // Passive account-side indicator is driven only by a verified newer release.
+  // Opening it navigates to settings, never starts a check/download/installation.
+  assert.equal(await visible('#account-update-badge'),false)
+  for(const [status,fields] of [['current',{version:'0.19.0'}],['available',{version:'0.19.0'}],['available',{version:'0.18.9'}],['available',{version:'0.19.1-preview'}],['checking',{version:'0.19.1'}],['error',{version:'0.19.1'}],['available',{version:'0.19.1',trustMode:'disabled'}]]){
+    setUpdate(status,fields);await wait(80);assert.equal(await visible('#account-update-badge'),false)
+  }
+  setUpdate('available',{version:'0.19.1',checkingAllowed:true,downloadAllowed:true,trustMode:'ed25519'})
+  await until(()=>visible('#account-update-badge'),'new version badge');assert.equal(await text('#account-update-badge'),'v0.19.1')
+  assert.match(await js(sel('#account-update-badge')+'.getAttribute("aria-label")'),/发现新版 v0\.19\.1/);callsEqual([])
+  await capture('update-account-new-wide');await click('#account-update-badge');await expectStatus('有可用更新');callsEqual([])
+  await click('#settings-back');await until(()=>visible('#account-update-badge'),'badge nav return')
+  setUpdate('downloading',{version:'0.19.1',progress:42});await until(async()=>(await text('#account-update-badge'))==='42%','passive progress')
+  await capture('update-account-progress');callsEqual([])
+  setUpdate('ready',{version:'0.19.1',installAllowed:true});await until(async()=>(await text('#account-update-badge'))==='待安装','ready badge')
+  await resize(760);if(!await visible('#account-update-badge'))await click('.sidebar-toggle')
+  await until(()=>visible('#account-update-badge'),'narrow account badge');assert.ok(await js('(()=>{const r=document.querySelector("#account-update-badge").getBoundingClientRect(),w=document.querySelector("#wallet").getBoundingClientRect(),footer=document.querySelector(".identity-footer").getBoundingClientRect();return r.left>=w.right-1&&r.right<=footer.right+1&&r.bottom<=innerHeight+1})()'),'badge beside account, not over sidebar')
+  await capture('update-account-ready-narrow');await click('#account-update-badge');await expectStatus('更新已准备就绪');callsEqual([]);assert.equal(await visible('#update-install-confirm'),false)
+  await click('#settings-back');await resize(1240);if(!await visible('#wallet'))await click('.sidebar-toggle')
+  setUpdate('disabled',{message:base.message});await until(async()=>!await visible('#account-update-badge'),'badge withheld when disabled');callsEqual([])
   await click('#settings-open');await click('#updates-open');await expectStatus('自动更新暂不可用')
   assert.equal(await text('#current-version'),'v0.19.0')
   assert.match(await text('.update-status'),/正式签名发布尚未配置/)
@@ -125,6 +145,6 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   assert.equal(await visible('#update-trust-notice'),false);assert.equal(await visible('#update-install'),false)
   callsEqual(temporaryInstall.concat('updateInstall'))
   assert.deepEqual(network,[]);assert.deepEqual(errors,[])
-  console.log('UPDATE RENDERER OK: disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version/trust invalidation, 850/1240/1600 bounds, Ed25519-only and dual-signature migration warnings, no network or installation.')
+  console.log('UPDATE RENDERER OK: account badge verified newer only, passive progress/ready and narrow navigation, disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version/trust invalidation, 850/1240/1600 bounds, Ed25519-only and dual-signature migration warnings, no network or installation.')
   app.quit()
 })().catch(e=>{console.error(e.stack);app.exit(1)})

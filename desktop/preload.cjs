@@ -1,6 +1,12 @@
 const {contextBridge,ipcRenderer}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
+  // Only scoped, opaque picker handles. Main validates all request fields,
+  // workspace paths, active identity and enabled local command metadata.
+  references:{
+    query:(s,v)=>ipcRenderer.invoke('composer-references','query',s,v),
+    cancel:(s,v)=>ipcRenderer.invoke('composer-references','cancel',s,v)
+  },
   // Narrow, byte-only image interface; it cannot read a filesystem path or URL.
   images:{
     import:(s,v)=>v?.bytes instanceof Uint8Array&&v.bytes.byteLength>0&&v.bytes.byteLength<=20*1024*1024&&

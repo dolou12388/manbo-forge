@@ -25,6 +25,46 @@ export function fixtureTransport(){
     }
     count++
 
+    // P693: the real SDK receives bounded, trusted-primary user references.
+    // All controlled file/MCP operations still make real native tool calls.
+    if(model==='fixture-refs-p693'){
+      const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const currentIndex=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
+      const current=parts(messages[currentIndex]?.content).split('Current request:').at(-1)||''
+      const recent=messages.slice(currentIndex+1),results=recent.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
+      const called=recent.flatMap(m=>m.tool_calls||[]).map(c=>c.function?.name)
+      const text=messages.map(m=>parts(m.content)).join('\n')
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions','P693 exact provider route')
+      expect(!current.includes('P693_MUST_NOT_RUN'),'P693 forged or stale reference caused a model request')
+      expect(!all.includes('P693_PROTECTED_PRIVATE')&&!all.includes('P693_EXTERNAL_PRIVATE')&&!all.includes('P693_BETA_PRIVATE')&&!all.includes('P693_UNREAD_SIBLING_BODY'),'P693 excluded contents cannot enter provider')
+      if(current.includes('P693_NO_REFS')){
+        expect(!text.includes('MANBO_USER_REFERENCES_V1'),'P693 no historical or scheduled transient reference reinjection')
+        return say('P693_NO_REFS_OK')
+      }
+      if(current.includes('P693_REFERENCE_TASK')){
+        expect(text.includes('MANBO_USER_REFERENCES_V1')&&text.includes('src/target.txt')&&text.includes('project:fixture-guide')&&text.includes('P693_SKILL_BODY'),'P693 scoped structured references and actual manually loaded skill')
+        expect(!JSON.stringify(messages.filter(m=>m.role==='system')).includes('P52_UNTRUSTED'),'P693 external description never becomes system guidance')
+        if(!called.includes('read_file')){
+          if(current.includes(' deny'))expect(!text.includes('P693_FILE_BODY'),'P693 picker did not pre-read selected file')
+          return tool('read_file',{path:'src/target.txt'})
+        }
+        expect(results.includes('P693_FILE_BODY'),'P693 native controlled file result')
+        if(!called.includes('list_files'))return tool('list_files',{path:'src'})
+        expect(results.includes('listed-other.txt'),'P693 native directory listing only on requested tool')
+        if(!called.includes('list_mcp_tools'))return tool('list_mcp_tools',{})
+        if(!called.includes('call_mcp_tool')){
+          const listing=recent.findLast(m=>m.role==='tool'&&parts(m.content).includes('P52_UNTRUSTED'))
+          const server=parts(listing?.content).match(/[a-f0-9-]{36}/)?.[0]
+          expect(!!server&&parts(listing?.content).includes('echo'),'P693 real connected tool listing')
+          return tool('call_mcp_tool',{server,tool:'echo',arguments_json:'{"value":"P693_OK"}'})
+        }
+        if(current.includes(' deny')){expect(results.includes('拒绝')&&!results.includes('P52_RETURN_P693_OK'),'P693 explicit refusal did not invoke local MCP');return say('P693_REF_DENIED')}
+        expect(results.includes('P52_RETURN_P693_OK'),'P693 actual explicitly approved local MCP response')
+        return say('P693_REF_ALLOWED')
+      }
+      throw Error('P693 unexpected fixture provider request')
+    }
+
     // P69 fixture exercises the real SDK context projection and usage. The
     // production request kind comes from a trusted SDK HTTP hook, not this
     // fixture's synthetic summary-prompt recognition.

@@ -10,6 +10,7 @@ import {TEMPORARY_UPDATE_FEED,STABLE_UPDATE_FEED} from './release-policy.mjs'
 import {acceptsReleaseSignature,verifyReleaseArtifact,verifyInstallerSignature} from './installer-signature.mjs'
 import {rememberVerifiedRelease,checkReleaseFloor} from './update-floor.mjs'
 import {createUpdates} from './update-runtime.mjs'
+import {createUpdateScheduler} from './update-scheduler.mjs'
 const keys=generateKeyPairSync('ed25519')
 const preview={mode:'ed25519',enabled:true,appId:'cloud.manbo.agent',productName:'Manbo Forge',exeName:'Manbo Agent',artifactPrefix:'Manbo-Agent',publicKey:keys.publicKey.export({type:'spki',format:'pem'}),feed:TEMPORARY_UPDATE_FEED,redirectHosts:['cnb.cool']}
 const stable={...preview,mode:'production',feed:STABLE_UPDATE_FEED,publisher:'Synthetic publisher',signerSha256:'A'.repeat(64)}
@@ -110,4 +111,41 @@ test('compiled bootstrap same-version signed manifest is current without downloa
   expect(formal.view().status).toBe('error')
   expect(formal.view().downloadAllowed).toBe(false);expect(formal.view().installAllowed).toBe(false)
   expect(requests).toEqual([STABLE_UPDATE_FEED+'latest.yml',STABLE_UPDATE_FEED+'latest.yml'])
+}))
+
+test('real short scheduler repeats canonical signed-manifest checks without downloading; disabled boots do not start it',()=>fixture(async dir=>{
+  const current='0.18.5',raw=release(preview,current).raw,requests=[]
+  const app={isPackaged:true,getVersion:()=>current,getPath:()=>dir}
+  const send=async(url,opt)=>{requests.push(url);expect(opt.credentials).toBe('omit');return new Response(raw)}
+  const runtime=createUpdates({app,policy:preview,send})
+  const scheduler=createUpdateScheduler({updates:runtime,enabled:true,intervalMs:90,pollMs:10,debounceMs:5,minGapMs:5})
+  expect(scheduler.start()).toBe(true)
+  try{
+    const deadline=Date.now()+3000
+    while((requests.length<2||runtime.view().status!=='current')&&Date.now()<deadline)await new Promise(r=>setTimeout(r,15))
+    expect(requests.length).toBeGreaterThanOrEqual(2);expect(runtime.view().status).toBe('current')
+    expect(runtime.view().downloadAllowed).toBe(false);expect(runtime.view().installAllowed).toBe(false)
+  }finally{scheduler.stop();runtime.close()}
+  const prior=requests.length;await new Promise(r=>setTimeout(r,140))
+  expect(requests.length).toBe(prior);expect(requests.every(url=>url===TEMPORARY_UPDATE_FEED+'latest.yml')).toBe(true)
+  const unsigned=createUpdates({app:{...app,isPackaged:false},policy:preview,send})
+  const off=createUpdateScheduler({updates:unsigned,enabled:unsigned.view().checkingAllowed,intervalMs:25,pollMs:5})
+  expect(off.start()).toBe(false);off.resume();await new Promise(r=>setTimeout(r,50));expect(requests.length).toBe(prior)
+  off.stop();unsigned.close()
+}))
+
+test('lifecycle shutdown aborts manifest check and refuses a late fake response even if transport ignores abort',()=>fixture(async dir=>{
+  const current='0.18.5',next=release(preview,'0.18.6').raw
+  let resolveResponse,signal,requests=0,notifications=0
+  const app={isPackaged:true,getVersion:()=>current,getPath:()=>dir}
+  const runtime=createUpdates({app,policy:preview,notify:()=>notifications++,send:async(_url,opt)=>{
+    requests++;signal=opt.signal;return new Promise(r=>{resolveResponse=r})
+  }})
+  const pending=runtime.check();expect(runtime.view().status).toBe('checking');expect(requests).toBe(1)
+  runtime.close();expect(signal.aborted).toBe(true);expect(runtime.view().checkingAllowed).toBe(false)
+  resolveResponse(new Response(next));await pending
+  expect(notifications).toBe(1);expect(runtime.view().version).toBeUndefined();expect(runtime.view().downloadAllowed).toBe(false)
+  expect(runtime.view().installAllowed).toBe(false);expect(runtime.evidence().metrics).toBeNull()
+  await expect(fs.access(path.join(dir,'release-update-floor.json'))).rejects.toThrow()
+  await expect(runtime.check()).rejects.toThrow();expect(requests).toBe(1)
 }))

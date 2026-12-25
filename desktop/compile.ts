@@ -29,6 +29,7 @@ try{
   if(!result.success)throw new AggregateError(result.logs)
   if(production){
     const binary=readFileSync('build/agent.exe')
+    if(['fixture-refs-p693','P693_REFERENCE_TASK','P693_FILE_BODY'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Quick-reference fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-context-p69'))||binary.includes(Buffer.from('P69_HIGH_USAGE'))||binary.includes(Buffer.from('P69_FAIL_COMPACT')))throw Error('Context acceptance fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-schedule-p71'))||binary.includes(Buffer.from('P71_SCHEDULE_MUST_NOT_RUN')))throw Error('Schedule acceptance fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-doc-p682-')))throw Error('Document acceptance fixture leaked into production worker')

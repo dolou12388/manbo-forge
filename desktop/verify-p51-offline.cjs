@@ -130,7 +130,9 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     fs.writeFileSync(path.join(store,'p51-'+name+'.png'),bitmap.toPNG())
   }
   assert.equal(db.schemaVersion,5);assert.equal(db.profile,profile(key));assert.equal(runtimeInfo(),null)
-  assert.equal(state().permission.mode,'default')
+  // Explicit per-session Full is durable for the same canonical project
+  // (P68.2 permission preferences); other phases still require the default.
+  assert.equal(state().permission.mode,phase==='p51-mcp-restart'?'full':'default')
   if(['p51-p63-browser','p51-p63-browser-reopen'].includes(phase))return require('./verify-p63-browser.cjs')({phase,win,db,state,action,update,js,click,until,wait,input,send,settled,answer,select,store,app,aid,bid,cid})
   if(phase==='p51-p62-interaction')return require('./verify-p62-interaction.cjs')({phase,win,db,state,action,update,js,click,until,wait,input,send,settled,answer,select,store,app,aid,bid,cid})
   if(phase==='p51-p60-interaction')return require('./verify-p60-interaction.cjs')({phase,win,db,state,action,update,js,click,until,wait,input,send,settled,answer,select,store,app,aid,bid,cid})
@@ -489,6 +491,10 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
   if(phase==='p51-mcp-restart'){
     assert.equal(state().mcp.length,1)
     assert.ok(!state().mcp[0].connected&&session().native)
+    assert.equal(db.active,aid);assert.equal(state().permission.configuredMode,'full');assert.equal(state().permission.available,true)
+    assert.equal(fs.readFileSync(path.join(store,'mcp-count'),'utf8'),'x')
+    await select(bid);assert.equal(state().permission.mode,'default');assert.equal(state().mcp.length,0)
+    await select(aid);assert.equal(state().permission.mode,'full');assert.equal(state().mcp.length,1);assert.ok(!state().mcp[0].connected)
     assert.equal(fs.readFileSync(path.join(store,'mcp-count'),'utf8'),'x')
     console.log('P52 RESTART OK');app.quit();return
   }
