@@ -1,0 +1,146 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const {shell,safeStorage}=require('electron')
+module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
+  assert.match(path.basename(store),/^manbo-test-/)
+  const wait=ms=>new Promise(r=>setTimeout(r,ms))
+  const js=code=>win.webContents.executeJavaScript(code)
+  async function until(fn,label){
+    for(let i=0;i<100;i++){if(await fn())return;await wait(150)}
+    throw Error('offline UI timeout: '+label)
+  }
+  let id=101,version=1,models=[],revoked=[],opened=0,failRevoke=false,slowRefresh=false,startedRefresh
+  const issued=()=>({access_token:'mba_'+String(version).repeat(52),refresh_token:String(version+1).repeat(52),expires_in:1800,user_id:id,username:'fixture-'+id})
+  const auth=()=>issued().access_token
+  const key='offline-fixture-key';const keyId='key-'+require('node:crypto').createHash('sha256').update(key).digest('hex')
+  shell.openExternal=async url=>{assert.equal(url,'https://manbo.cloud/api/agent/authorize');opened++}
+  global.fetch=async(url,opt)=>{
+    assert.equal(new URL(url).origin,'https://api.manbo.cloud')
+    assert.equal(opt.redirect,'error')
+    const route=new URL(url).pathname
+    const header=opt.headers.Authorization
+    const body=opt.body?JSON.parse(opt.body):{}
+    if(route==='/api/agent/device')return Response.json({device_code:'D'.repeat(52),user_code:'ABCDE23456',expires_in:600,interval:5})
+    if(route==='/api/agent/exchange'){assert.equal(body.device,'D'.repeat(52));return Response.json(issued())}
+    if(route==='/v1/models'){
+      assert.ok(header==='Bearer '+auth()||header==='Bearer '+key)
+      return Response.json({success:true,data:models})
+    }
+    if(route==='/api/agent/refresh'){
+      assert.equal(body.refresh,issued().refresh_token)
+      if(slowRefresh){startedRefresh();await wait(300)}
+      version++
+      return Response.json(issued())
+    }
+    if(route==='/api/agent/revoke'){
+      assert.equal(body.refresh,issued().refresh_token)
+      revoked.push(id)
+      return Response.json({revoked:!failRevoke})
+    }
+    if(route==='/api/agent/billing'){
+      assert.equal(header,'Bearer '+auth())
+      return Response.json({quota:500000,used_quota:10000,items:[{created_at:1800000000,model_name:'allowed-chat',quota:10000,prompt_tokens:10,completion_tokens:11}],quota_per_unit:500000,quota_display_type:'CNY',usd_exchange_rate:1})
+    }
+    throw Error('offline test rejected unexpected endpoint')
+  }
+  async function browserSignIn(){
+    await until(()=>js('!!document.querySelector("#browser")'),'login')
+    await js('document.querySelector("#browser").click()')
+    await until(()=>js('!!document.querySelector(".paircode")'),'pair code')
+    assert.ok(!JSON.stringify(state()).includes('D'.repeat(52)))
+    await until(()=>js('!!document.querySelector("#wallet")'),'signed in')
+    assert.equal(db.profile,'user-'+id)
+    assert.equal(state().account,'fixture-'+id)
+    assert.ok(!JSON.stringify(state()).includes(issued().refresh_token))
+    assert.ok(!JSON.stringify(state()).includes(auth()))
+  }
+  async function wallet(){
+    await js('document.querySelector("#wallet").click()')
+    await until(()=>js('!!document.querySelector("#usage-open")'),'account menu')
+    await js('document.querySelector("#usage-open").click()')
+    await until(()=>js('!!document.querySelector(".wallet section b")'),'billing')
+    assert.equal(state().bill.balance,'¥1.00')
+  }
+  async function logout(){
+    await js('document.querySelector(".wallet footer button").click()')
+    await until(()=>js('!!document.querySelector("#browser")'),'logout')
+    assert.equal(db.key,'')
+    assert.equal(state().sessions.length,0)
+  }
+  await browserSignIn()
+  assert.equal(opened,1)
+  assert.equal(state().models.length,0)
+  assert.match(state().warning,/分组未返回模型/)
+  assert.equal(await js('document.querySelector("#send").disabled'),true)
+  await assert.rejects(action('send','must not launch a task'),/分组未返回模型/)
+  await wallet()
+  console.log('EMPTY CATALOGUE ACCOUNT LOGIN, BILLING, SEND BLOCK OK')
+  await js('document.querySelector(".wallet h2 button[title=关闭]").click()')
+  models=[{id:'allowed-chat'},{id:'provider/chat(ultra)'},{id:'gpt-image-2'}]
+  await js('document.querySelector("#model").click()')
+  await until(()=>js('!!document.querySelector(".menu button[title=刷新模型]")'),'model refresh button')
+  await js('document.querySelector(".menu button[title=刷新模型]").click()')
+  await until(()=>state().models.length===2,'catalogue refreshed')
+  assert.equal(state().warning,'')
+  assert.equal(db.sessions[0].model,'allowed-chat')
+  await action('new');db.sessions[0].title='A-only-fixture';update()
+  const aId=db.active
+  db.account.expires=Date.now()+1000
+  await autoRefresh()
+  assert.equal(version,2)
+  assert.equal(db.account.refresh,issued().refresh_token)
+  await wallet()
+  await logout()
+  assert.deepEqual(revoked,[101])
+  console.log('CATALOGUE REFRESH, ROTATION, CONFIRMED LOGOUT OK')
+
+  id=202;version=4
+  await browserSignIn()
+  assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'&&s.id!==aId))
+  await wallet()
+  failRevoke=true
+  await logout()
+  assert.match(state().warning,/远程撤销失败/)
+  assert.deepEqual(revoked,[101,202])
+  console.log('SECOND ACCOUNT ISOLATION, UNCONFIRMED REVOKE WARNING OK')
+
+  await js('document.querySelector("#manual").click()')
+  await until(()=>js('!!document.querySelector(".envlogin")'),'synthetic key option')
+  await js('document.querySelector(".envlogin").click()')
+  await until(()=>js('!!document.querySelector("#wallet")'),'key login')
+  assert.equal(db.profile,keyId)
+  assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'))
+  const record=path.join(store,'sessions.dat')
+  // Only inspect this isolated synthetic file, never the installed app's data.
+  const encrypted=fs.readFileSync(record)
+  assert.equal(encrypted.includes(Buffer.from(key)),false)
+  const restored=JSON.parse((await safeStorage.decryptStringAsync(encrypted)).result)
+  assert.equal(restored.profile,keyId)
+  assert.ok(restored.profiles['user-101'].sessions.some(s=>s.id===aId))
+  assert.equal(restored.key,key)
+  await action('logout');update()
+  console.log('ISOLATED SAFE STORAGE AND KEY PROFILE OK')
+
+  // Normal close during rotation: app should wait for the successful
+  // response and its encrypted save rather than lose the new refresh.
+  id=101;version=7;failRevoke=false
+  await browserSignIn()
+  assert.ok(state().sessions.some(s=>s.id===aId&&s.title==='A-only-fixture'))
+  slowRefresh=true
+  db.account.expires=Date.now()+1000
+  let start
+  const inFlight=new Promise(r=>{start=r})
+  startedRefresh=start
+  app.once('will-quit',()=>{
+    try{
+      assert.equal(version,8)
+      assert.equal(db.account.refresh,issued().refresh_token)
+      assert.equal(fs.readFileSync(record).includes(Buffer.from(issued().refresh_token)),false)
+      console.log('NORMAL QUIT WAITS FOR ROTATION AND ENCRYPTED SAVE OK')
+      console.log('MANBO OFFLINE ACCOUNT UI PASS')
+    }catch(e){console.error('MANBO OFFLINE ACCOUNT UI FAIL: '+e.message);process.exit(1)}
+  })
+  const pending=autoRefresh()
+  await inFlight
+  app.quit()
+  await pending
+}

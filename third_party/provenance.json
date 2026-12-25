@@ -1,0 +1,82 @@
+{
+  "upstream_opencode_commit": "e78283a2217c8c7501c5b45a4687ab1781f8e8c2",
+  "upstream_bun_commit": "744846f844374847c902b5e7fd59b4342a51ef99",
+  "files": {
+    "opencode-2.6.7/LICENSE": {
+      "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
+      "source": "https://raw.githubusercontent.com/anomalyco/opencode/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/LICENSE"
+    },
+    "bun-1.4.2/LICENSE.md": {
+      "sha256": "b9caf52728691b4057e371232c221a132883198be2f3d2ddf92c90404c984b1a",
+      "source": "https://raw.githubusercontent.com/oven-sh/bun/744846f844374847c902b5e7fd59b4342a51ef99/LICENSE.md"
+    },
+    "diff-10.0.1/LICENSE": {
+      "sha256": "eda81a415869e67809f6a9f3fd6056062cb83a462118e07eec5e92b2e0c40ce9",
+      "source": "npm:diff@10.0.1/LICENSE"
+    },
+    "electron-updater-6.8.12/LICENSE": {
+      "sha256": "bed8d0ab3e6031817f775a641ff37313b0f5591bc8ba0ed79b978dafbd4231ce",
+      "source": "npm:electron-updater@6.8.12/LICENSE"
+    },
+    "htmlparser2-8.0.2/LICENSE": {
+      "sha256": "204cfa747341660e4da64cd23e8c876c6b20279d247f48564993d3fc4a2eab47",
+      "source": "npm:htmlparser2@8.0.2/LICENSE"
+    },
+    "js-yaml-4.1.1/LICENSE": {
+      "sha256": "a07bc24468b9654ce76a547d47a2db282d07733b715db4c73a98bd63961f9550",
+      "source": "npm:js-yaml@4.1.1/LICENSE"
+    },
+    "lucide-react-1.96.0/LICENSE": {
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "source": "npm:lucide-react@1.96.0/LICENSE"
+    },
+    "react-18.3.1/LICENSE": {
+      "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85",
+      "source": "npm:react@18.3.1/LICENSE"
+    },
+    "react-dom-18.3.1/LICENSE": {
+      "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85",
+      "source": "npm:react-dom@18.3.1/LICENSE"
+    },
+    "react-markdown-10.1.0/license": {
+      "sha256": "f6196c64e144f9a6fa9154c3a80bc8b89615a9567934b83a8951879f06ba2aef",
+      "source": "npm:react-markdown@10.1.0/license"
+    },
+    "remark-gfm-4.0.1/license": {
+      "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+      "source": "npm:remark-gfm@4.0.1/license"
+    },
+    "types--bun-1.4.0/LICENSE": {
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "source": "npm:@types/bun@1.4.0/LICENSE"
+    },
+    "types--react-18.3.33/LICENSE": {
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "source": "npm:@types/react@18.3.33/LICENSE"
+    },
+    "types--react-dom-18.3.7/LICENSE": {
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "source": "npm:@types/react-dom@18.3.7/LICENSE"
+    },
+    "electron-45.8.2/LICENSE": {
+      "sha256": "5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d",
+      "source": "npm:electron@45.8.2/LICENSE"
+    },
+    "electron-builder-26.18.1/LICENSE": {
+      "sha256": "bed8d0ab3e6031817f775a641ff37313b0f5591bc8ba0ed79b978dafbd4231ce",
+      "source": "npm:electron-builder@26.18.1/LICENSE"
+    },
+    "typescript-5.9.3/LICENSE.txt": {
+      "sha256": "a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47",
+      "source": "npm:typescript@5.9.3/LICENSE.txt"
+    },
+    "typescript-5.9.3/ThirdPartyNoticeText.txt": {
+      "sha256": "1af3c68039c57e539422da82a4faada506ce6d0ea6f90e0b699d02dbcdb7a90c",
+      "source": "npm:typescript@5.9.3/ThirdPartyNoticeText.txt"
+    },
+    "electron-builder-nsis-3.0.4.1/COPYING": {
+      "sha256": "3c8de989f6504d52f5f8dfafedb6668cd47201f5d01f1319570727c091425dd6",
+      "source": "electron-builder nsis-3.0.4.1 tool distribution: COPYING"
+    }
+  }
+}

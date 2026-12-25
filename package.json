@@ -1,0 +1,45 @@
+{
+  "name": "manbo-agent",
+  "version": "0.18.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun desktop/build.mjs",
+    "desktop": "bun run build && electron build",
+    "pack": "bun desktop/build.mjs --package",
+    "smoke": "bun src/smoke.ts",
+    "models": "bun src/models.ts",
+    "check": "tsc --noEmit",
+    "prepare:electron": "bun scripts/prepare-electron.mjs",
+    "installer": "bun desktop/installer-build.mjs",
+    "test": "powershell -NoProfile -File ./run.ps1 test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.6.7",
+    "@opencode/sdk": "2.6.7",
+    "diff": "10.0.1",
+    "electron-updater": "6.8.12",
+    "htmlparser2": "8.0.2",
+    "js-yaml": "4.1.1",
+    "lucide-react": "1.96.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.0",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.1",
+    "typescript": "5.9.3"
+  },
+  "license": "MIT",
+  "description": "Manbo Forge desktop client for Windows",
+  "packageManager": "bun@1.4.2",
+  "engines": {
+    "bun": "1.4.2",
+    "node": "24.16.0"
+  }
+}

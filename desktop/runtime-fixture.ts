@@ -1,0 +1,752 @@
+// A deterministic transport used ONLY by the isolated development UI test.
+// The real SDK still creates prompts, tool-call messages and SSE responses.
+let sequence=0
+const fixtureText='P3_FIXTURE_FILE_CONTENT'
+export function fixtureTransport(){
+  let count=0
+  return async(request:Request):Promise<Response>=>{
+    const body=await request.json() as {model:string,messages:Array<{role:string,content:unknown}>,tools?:Array<{function?:{name?:string}}> }
+    const model=body.model
+    const messages=body.messages
+    if(!Array.isArray(messages))throw Error('fixture missing messages')
+    if(!['Bearer offline-fixture-key','Bearer offline-fixture-key-B','Bearer mba_'+('71'.repeat(26)),'Bearer mba_'+('72'.repeat(26)),'Bearer mba_'+('91'.repeat(26))].includes(request.headers.get('authorization')||''))throw Error('fixture credential mismatch')
+    const all=JSON.stringify(messages)
+    const last=JSON.stringify(messages.findLast(m=>m.role==='user'&&!/Attached media from tool result:|data:image\/|image_url/.test(JSON.stringify(m.content)))?.content||'')
+    const expect=(ok:boolean,label:string)=>{if(!ok)throw Error('fixture assertion '+label)}
+    const emit=(chunks:object[])=>{
+      const id='chatcmpl-p3-fixture-'+(++sequence)
+      const out=chunks.map(choice=>'data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[{index:0,...choice}]})+'\n\n').join('')
+      return new Response(out+'data: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
+    }
+    const say=(content:string)=>emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    const tool=(name:string,args:object)=>{
+      expect(!!body.tools?.some(t=>t.function?.name===name),'tool registered')
+      return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'call_fixture_'+sequence,type:'function',function:{name,arguments:JSON.stringify(args)}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
+    }
+    count++
+
+    if(last.includes('P63_BROWSER_')){
+      const names=body.tools?.map(t=>t.function?.name)||[]
+      const actionSchema=(body.tools?.find(t=>t.function?.name==='browser_action')?.function as any)?.parameters?.properties?.action?.enum||[]
+      if(last.includes('DISABLED')){
+        expect(!names.some(n=>n?.startsWith('browser_')),'global browser deny persists')
+        return say('P63_DISABLED_OK')
+      }
+      expect(['browser_open','browser_read','browser_action'].every(n=>names.includes(n)),'automatic browser tool availability '+names.join(','))
+      expect(!actionSchema.includes('screenshot')&&!actionSchema.includes('click_at'),'vision still explicitly disabled')
+      if(last.includes('MAX')){
+        const expected=['list_files','read_file','edit_file','run_terminal','web_search','github_lookup','list_skills','call_mcp_tool','computer_observe','computer_type','delegate_tasks']
+        expect(expected.every(n=>names.includes(n)),'max tool budget missing '+expected.filter(n=>!names.includes(n)).join(',')+' present '+names.join(','))
+        return say('P63_MAX_OK')
+      }
+      if(last.includes('IDLE'))return say('P63_IDLE_OK')
+      if(count===1)return tool('browser_open',{url:'http://guide.example.org/start'})
+      if(last.includes('DENY')){
+        expect(all.includes('拒绝')||all.includes('未执行'),'denial propagated')
+        return say('P63_DENY_OK')
+      }
+      if(count===2)return tool('browser_read',{})
+      expect(all.includes('P62_DYNAMIC_FIXTURE'),'real page content after automatic tool selection')
+      if(last.includes('CROSS')&&count===3)return tool('browser_open',{url:'http://other.example.org/start'})
+      if(last.includes('CROSS')&&count===4)return tool('browser_read',{})
+      if(last.includes('SITE')&&count===3)return tool('browser_read',{})
+      if(last.includes('SITE')&&count===4)return tool('browser_open',{url:'http://guide.example.org/next'})
+      if(last.includes('SITE')&&count===5)return tool('browser_read',{})
+      return say('P63_AUTO_OK')
+    }
+    if(last.includes('P62_BROWSER_')){
+      const names=body.tools?.map(t=>t.function?.name)||[]
+      const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+      const observation=()=>{
+        for(const value of messages.flatMap(m=>strings(m.content)).reverse()){
+          const start=value.indexOf('{"untrusted":true')
+          if(start<0||!value.includes('"elements"'))continue
+          try{const data=JSON.parse(value.slice(start));if(Array.isArray(data.elements))return data}catch{}
+        }
+        throw Error('P62 fixture missing observed data')
+      }
+      const ref=(label:string)=>{const row=observation().elements.find((r:any)=>r.label===label);if(!row)throw Error('P62 missing reference '+label);return row}
+      const hasImage=all.includes('data:image/png;base64,')
+      if(last.includes('DISABLED')){
+        expect(!names.some(n=>n?.startsWith('browser_')),'browser disabled or taken over')
+        expect(!hasImage,'no past screenshot replay')
+        return say('P62_DISABLED_OK')
+      }
+      const actionSchema=(body.tools?.find(t=>t.function?.name==='browser_action')?.function as any)?.parameters?.properties?.action?.enum||[]
+      expect(['browser_read','browser_open','browser_action'].every(n=>names.includes(n))&&['click','type','select','tab','request_takeover'].every(n=>actionSchema.includes(n)),'dynamic browser tools provided: '+names.join(','))
+      if(last.includes('DYNAMIC')){
+        expect(actionSchema.includes('screenshot')&&actionSchema.includes('click_at'),'explicit vision schemas')
+        if(count===1)return tool('browser_open',{url:'http://guide.example.org/start'})
+        if(count===2)return tool('browser_read',{})
+        if(count===3)return tool('browser_action',{action:'type',ref:ref('Project title').ref,text:'Orchid'})
+        if(count===4)return tool('browser_read',{})
+        if(count===5){const row=ref('Theme Blue Green');return tool('browser_action',{action:'select',ref:row.ref,option:row.options.find((o:any)=>o.label==='Green').ref})}
+        if(count===6)return tool('browser_read',{})
+        if(count===7)return tool('browser_action',{action:'click',ref:ref('Submit project').ref})
+        if(count===8)return tool('browser_read',{})
+        if(count===9){expect(observation().text.includes('P62_DYNAMIC_SAVED Orchid'),'real dynamic post then DOM');return tool('browser_action',{action:'screenshot'})}
+        expect(hasImage&&all.includes('image_url'),'actual OpenAI-compatible image attachment')
+        return say('P62_DYNAMIC_OK')
+      }
+      expect(!actionSchema.includes('screenshot')&&!actionSchema.includes('click_at'),'visual tools explicit opt-in only')
+      expect(!hasImage,'no previous screenshot pixels')
+      if(last.includes('DENY')){
+        if(count===1)return tool('browser_read',{})
+        if(count===2)return tool('browser_action',{action:'click',ref:ref('Reject remote change').ref})
+        expect(all.includes('"blocked":1')||all.includes('外部请求未获批准'),'network denial propagated')
+        return say('P62_DENY_OK')
+      }
+      if(last.includes('AGENT_TAKEOVER')){
+        if(count===1)return tool('browser_action',{action:'request_takeover',reason:'请用户手动检查页面'})
+        expect(all.includes('takeover'),'takeover triggered')
+        return say('P62_AGENT_TAKEOVER_OK')
+      }
+      if(last.includes('MANUAL_TAKEOVER')){
+        if(count===1)return tool('browser_read',{})
+        expect(all.includes('拒绝交互')||all.includes('交互授权已失效')||all.includes('操作失败'),'pending plan revoked')
+        return say('P62_MANUAL_TAKEOVER_OK')
+      }
+    }
+    if(last.includes('P60_INTERACTION_')){
+      const names=body.tools?.map(t=>t.function?.name)||[]
+      if(last.includes('COMPUTER')){
+        expect(!names.some(n=>n?.startsWith('browser_')),'browser not enabled for computer')
+        expect(['computer_observe','computer_click','computer_type','computer_scroll'].every(n=>names.includes(n)),'selected computer schemas')
+        if(count===1)return tool('computer_observe',{})
+        if(count===2){
+          expect(all.includes('P60_SYNTHETIC_EDIT_FIELD')&&all.includes('不可信数据'),'computer observation delivered')
+          const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+          const text=messages.flatMap(m=>strings(m.content)).findLast(v=>v.includes('P60_SYNTHETIC_EDIT_FIELD')&&v.includes('"ref"'))
+          const ref=text?.match(/"ref"\s*:\s*"([a-f0-9-]+)"/)?.[1]
+          if(!ref)throw Error('no observed control ref')
+          return tool('computer_type',{ref,text:'P60_SYNTHETIC_INPUT'})
+        }
+        expect(all.includes('performed')&&all.includes('true'),'type outcome observed')
+        return say('P60_COMPUTER_OK')
+      }
+      expect(!names.some(n=>n?.startsWith('computer_')),'computer not enabled')
+      if(last.includes('DISABLED')){
+        expect(!names.some(n=>n?.startsWith('browser_')),'browser not enabled')
+        return say('P60_DISABLED_OK')
+      }
+      expect(['browser_open','browser_read','browser_follow'].every(n=>names.includes(n)),'enabled browser schemas')
+      if(last.includes('DENY')){
+        if(count===1)return tool('browser_open',{url:'http://guide.example.org/deny?fixture=EXACT_DENIED_URL'})
+        expect(all.includes('用户拒绝交互'), 'denial was returned')
+        return say('P60_DENIED_OK')
+      }
+      if(last.includes('STALE')){
+        if(count===1)return tool('browser_open',{url:'http://guide.example.org/stale'})
+        expect(all.includes('交互操作尚未获得逐项批准')||all.includes('交互授权已失效')||all.includes('交互授权已变化'),'old plan rejected')
+        return say('P60_STALE_OK')
+      }
+      if(last.includes('HAPPY')){
+        if(count===1)return tool('browser_open',{url:'http://guide.example.org/start?fixture=APPROVED_URL'})
+        if(count===2){expect(all.includes('opened'),'opened by broker');return tool('browser_read',{})}
+        if(count===3){
+          expect(all.includes('P60_PUBLIC_FIXTURE_CONTENT')&&all.includes('不可信数据'),'actual read and boundary')
+          const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+          const content=messages.flatMap(m=>strings(m.content)).findLast(v=>v.includes('P60_PUBLIC_FIXTURE_CONTENT')&&v.includes('"ref"'))
+          const ref=content?.match(/"ref"\s*:\s*"([a-f0-9-]+)"/)?.[1]
+          if(!ref)throw Error('no observed link ref')
+          return tool('browser_follow',{ref})
+        }
+        if(count===4)return tool('browser_read',{})
+        expect(all.includes('P60_PUBLIC_CONTRACT_CONTENT'),'actual followed document')
+        return say('P60_HAPPY_OK')
+      }
+    }
+
+    if(last.includes('P58_PEER_CONTRACT_CHECK')||last.includes('P58_PEER_CANCEL_CHECK')){
+      const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+      function data(mark:string){
+        const hit=messages.flatMap(m=>strings(m.content)).findLast(v=>v.includes(mark+'\n'))
+        if(!hit)throw Error('fixture missing '+mark)
+        const line=hit.slice(hit.lastIndexOf(mark+'\n')+mark.length+1).split('\n')[0]
+        return JSON.parse(line)
+      }
+      const q='前端目前读取 user_id；后端响应字段是 user_id 还是 userId？',a='接口返回 userId，请前端改读 userId。'
+      const tools=body.tools?.map(t=>t.function?.name)||[]
+      if(last.includes('只读分析')){
+        const f=data('MANBO_PEER_FRAME_JSON')
+        const front=last.includes('检查前端界面')
+        expect(model===(front?'demo-1':'provider/demo-2(ultra)'),'real request model')
+        expect(!tools.some(n=>['write_file','edit_file','apply_patch','run_terminal','call_mcp_tool','delegate_tasks'].includes(n||'')),'no child write/terminal/mcp/recursive delegation')
+        expect((f.phase==='review')===!tools.includes('peer_message'),'tool capability scoped to phase')
+        expect(f.peers.length===1&&f.self.agentId!==f.peers[0].agentId,'exact peers')
+        if(f.phase==='initial'){
+          expect(!f.inbox.length&&!f.priorReport,'initial frame clean')
+          if(front&&count===1)return tool('peer_message',{toAgentId:f.peers[0].agentId,text:q})
+          if(front)expect(all.includes('已加入本轮协作收件箱'),'native initial message accepted')
+          return say(front?'P58_PEER_FRONT_INITIAL:user_id':'P58_PEER_BACK_INITIAL:userId')
+        }
+        if(f.phase==='reply'){
+          const m=f.inbox[0]
+          expect(!front&&f.priorReport==='P58_PEER_BACK_INITIAL:userId'&&f.inbox.length===1&&m.text===q&&m.kind==='question'&&m.fromId===f.peers[0].agentId&&m.toId===f.self.agentId,'exact genuine question delivered')
+          if(count===1){
+            if(last.includes('P58_PEER_CANCEL_CHECK'))await new Promise(r=>setTimeout(r,10000))
+            return tool('peer_message',{toAgentId:m.fromId,replyTo:m.id,text:a})
+          }
+          expect(all.includes('已加入本轮协作收件箱'),'reply accepted')
+          return say('P58_PEER_BACK_REPLIED:userId')
+        }
+        const reply=f.inbox[0],question=f.questions[0]
+        expect(f.phase==='review'&&front&&f.priorReport==='P58_PEER_FRONT_INITIAL:user_id'&&reply.text===a&&reply.kind==='reply'&&question.text===q&&reply.replyTo===question.id&&reply.fromId===question.toId,'front received correlated actual response')
+        return say('P58_PEER_FRONT_ALIGNED:userId')
+      }
+      expect(!tools.includes('peer_message')&&tools.includes('delegate_tasks'),'primary cannot impersonate a peer')
+      if(count===1){
+        const p=data('MANBO_ROSTER_JSON') as {id:string,capability:string}[]
+        const front=p.find(p=>p.capability.includes('前端界面设计')),back=p.find(p=>p.capability.includes('后端接口'))
+        if(!front||!back)throw Error('missing role')
+        return tool('delegate_tasks',{tasks:[{agentId:back.id,task:'检查后端接口'},{agentId:front.id,task:'检查前端界面'}]})
+      }
+      expect(all.includes('P58_PEER_FRONT_ALIGNED:userId')&&all.includes('P58_PEER_BACK_REPLIED:userId')&&all.includes(q)&&all.includes(a),'leader received actual resolved peer data')
+      return say('P58_PEER_MERGED:userId')
+    }
+    if(last.includes('P58_ROSTER_POLICY')){
+      const later=last.includes('_LATER'),updated=last.includes('_UPDATED')
+      expect(Boolean(body.tools?.some(t=>t.function?.name==='delegate_tasks'))===!later,'no implicit delegation')
+      if(!later){
+        const latest=messages.filter(m=>JSON.stringify(m.content).includes('MANBO_ROSTER_JSON')&&!['system','tool'].includes(m.role)).at(-1)
+        expect(!!latest&&JSON.stringify(latest.content).includes(updated?'CURRENT_ROLE_SECOND':'CURRENT_ROLE_FIRST'),'latest role context even when native ids unchanged')
+      }
+      if(count===1)return tool('write_file',{path:'unperformed.txt',content:'SYNTHETIC_NOT_WRITTEN'})
+      return say('P58_ROSTER_POLICY_OK')
+    }
+    if(last.includes('P58_ROUTE_FRONT_BACK')){
+      const fn=body.tools?.find(t=>t.function?.name==='delegate_tasks')
+      if(last.includes('只读分析')){
+        expect(!fn&&!body.tools?.some(t=>['write_file','run_terminal','call_mcp_tool'].includes(t.function?.name||'')),'child is read-only')
+        const front=last.includes('检查前端界面'),back=last.includes('检查后端接口')
+        expect(front!==back,'exact role task')
+        expect(model===(front?'demo-1':'provider/demo-2(ultra)'),'actual model on child provider request')
+        expect(all.includes(front?'前端界面设计':'后端接口')&&all.includes('MANBO_CHILD_PROFILE_JSON')&&!all.includes('MANBO_ROSTER_JSON'),'only own role context')
+        return say(front?'P58_FRONT_OK':'P58_BACK_OK')
+      }
+      if(all.includes('P58_FRONT_OK')&&all.includes('P58_BACK_OK'))return say('P58_ROUTE_MERGED')
+      expect(!!fn,'leader tool enabled')
+      const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+      const rosterText=messages.flatMap(m=>strings(m.content)).findLast(v=>v.includes('MANBO_ROSTER_JSON\n['))
+      const raw=rosterText?.match(/MANBO_ROSTER_JSON\n(\[[^\n]*\])/)
+      if(!raw)throw Error('fixture missing roster')
+      const profiles=JSON.parse(raw[1]) as {id:string,capability:string,model:string}[]
+      const front=profiles.find(p=>p.capability.includes('前端界面设计')),back=profiles.find(p=>p.capability.includes('后端接口'))
+      expect(!!front&&!!back&&front.id!==back.id,'distinct named capabilities')
+      // Resolve by role, not list position: fixture registers front before back.
+      return tool('delegate_tasks',{tasks:[{agentId:back!.id,task:'检查后端接口'},{agentId:front!.id,task:'检查前端界面'}]})
+    }
+    if(last.includes('P56_WRITE')){
+      if(count===1)return tool('write_file',{path:'review.txt',content:last.includes('Alpha')?'ALPHA':'BETA'})
+      return say('P56_FINISH')
+    }
+    if(last.includes('P56_CRASH'))process.exit(75)
+    if(last.includes('P56_WAIT')){await new Promise(r=>setTimeout(r,15000));return say('P56_LATE')}
+    if(last.includes('P67_TITLE_')){
+      if(last.includes('P67_TITLE_FAIL'))return new Response(JSON.stringify({error:{message:'synthetic intentional failure'}}),{status:400,headers:{'Content-Type':'application/json'}})
+      if(last.includes('P67_TITLE_STOP'))await new Promise(r=>setTimeout(r,12000))
+      return say('P67_TITLE_ANSWER_ONLY_SYNTHETIC')
+    }
+    if(last.includes('P67_TEAM_')){
+      const strings=(v:unknown):string[]=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(strings):[]
+      const frame=(mark:string)=>{
+        const hit=messages.flatMap(m=>strings(m.content)).findLast(v=>v.includes(mark+'\n'))
+        if(!hit)throw Error('fixture missing '+mark)
+        return JSON.parse(hit.slice(hit.lastIndexOf(mark+'\n')+mark.length+1).split('\n')[0])
+      }
+      const tools=body.tools?.map(t=>t.function?.name)||[]
+      const system=JSON.stringify(messages.filter(m=>m.role==='system'))
+      const type=last.match(/P67_TEAM_(AUTO|MANUAL|CLOSED|AMBIG|DENY|STOP)/)?.[1]
+      if(last.includes('只读分析')){
+        expect(['AUTO','MANUAL','STOP'].includes(type||''),'no child spawned for closed or blocked research')
+        const front=last.includes('分析适用性')
+        expect(model===(front?'demo-1':'provider/demo-2(ultra)'),'P67 actual selected model by role')
+        expect(!tools.some(n=>['github_lookup','web_search','browser_open','browser_read','browser_action','write_file','edit_file','apply_patch','run_terminal','call_mcp_tool','list_mcp_tools','delegate_tasks','computer_observe'].includes(n||'')),'P67 child stays read-only and offline')
+        const pack=frame('MANBO_MEMBER_EVIDENCE_JSON')
+        expect(!JSON.stringify(pack).includes('P51_OLD_A')&&!JSON.stringify(pack).includes('P67_PRIVATE_README_TAIL')&&!JSON.stringify(pack).includes('offline-fixture-key'),'P67 only bounded approved public material')
+        const scope=system.match(/MANBO_MEMBER_EVIDENCE_SCOPE: ([\w-]+); delivered source IDs: ([^.]+)\./)
+        expect(scope?.[1]===pack.turnId,'P67 member parent scope')
+        if(type==='MANUAL'){
+          expect(pack.status==='unavailable'&&!pack.materials.length&&!pack.ids.length&&scope?.[2]==='none','P67 manual no current source')
+          return say(front?'P67_MANUAL_FRONT: 尚无本轮公开资料，仅假设。':'P67_MANUAL_BACK: 尚无本轮公开资料，不能确认数据。')
+        }
+        expect(scope?.[2]==='S1, S2'&&pack.status==='available'&&pack.materials[0].repo.fullName==='sample/co-op'&&pack.materials[0].repo.stars===0&&pack.materials[1].kind==='readme'&&pack.materials[1].excerpt.length<=320,'P67 approved shared evidence')
+        expect(pack.ids.join(',')==='S1,S2'&&!all.includes('MANBO_ROSTER_JSON'),'P67 same pack, no historical roster')
+        if(type==='STOP'){await new Promise(r=>setTimeout(r,12000));return say('P67_LATE_MUST_NOT_APPEAR')}
+        const f=frame('MANBO_PEER_FRAME_JSON')
+        const q='工具 [S1] 为 0 星，你对 20 万星主张有独立依据吗？',a='没有。应采用本轮仓库资料 0 星 [S1]；[S99] 不存在。'
+        if(f.phase==='initial'){
+          if(front&&count===1)return tool('peer_message',{toAgentId:f.peers[0].agentId,text:q})
+          if(front)expect(all.includes('已加入本轮协作收件箱'),'P67 genuine peer question accepted')
+          return say(front?'P67_FRONT_INITIAL: 库数据 0 星 [S1]，README 自述 [S2]。':'P67_BACK_CONFLICT: 我误报 20 万星 [S1]，虚构 [S99]。')
+        }
+        if(f.phase==='reply'){
+          expect(!front&&f.priorReport.includes('20 万星')&&f.inbox[0]?.text===q,'P67 precise competing-claim delivery')
+          if(count===1)return tool('peer_message',{toAgentId:f.inbox[0].fromId,replyTo:f.inbox[0].id,text:a})
+          return say('P67_BACK_REVISED: 0 星 [S1]，未独立联网。')
+        }
+        expect(f.phase==='review'&&front&&f.inbox[0]?.text===a,'P67 peer correction delivered under same scope')
+        expect(!tools.includes('peer_message'),'P67 review no recursive peer send')
+        return say('P67_FRONT_REVIEWED: 0 星 [S1]；没有源码审计。')
+      }
+      if(type==='CLOSED'||type==='MANUAL'){
+        expect(!tools.includes('delegate_tasks'),'P67 no automatic child tool')
+        if(type==='MANUAL')expect(all.includes('P67_MANUAL_FRONT')&&all.includes('P67_MANUAL_BACK')&&messages.flatMap(m=>strings(m.content)).some(v=>v.includes('"status":"unavailable"')),'P67 honest manual prior-to-source reports')
+        if(count===1)return tool('github_lookup',{query:'sample/co-op'})
+        expect(all.includes('MANBO_CURRENT_TURN_RESEARCH_JSON'),'P67 leader got own source independent of manual reports')
+        return say(type==='CLOSED'?'P67_CLOSED_ONLY [S1]':'P67_MANUAL_MERGED: 仅主模型随后获取 [S1]。')
+      }
+      const roster=frame('MANBO_ROSTER_JSON') as {id:string,capability:string}[]
+      const front=roster.find(p=>p.capability.includes('前端界面设计')),back=roster.find(p=>p.capability.includes('后端接口'))
+      expect(!!front&&!!back&&tools.includes('delegate_tasks'),'P67 existing opted-in roster')
+      const batch={tasks:[{agentId:front!.id,task:'分析适用性'},{agentId:back!.id,task:'反证与后端风险'}]}
+      if(type==='AUTO'){
+        if(count===1)return tool('delegate_tasks',batch)
+        if(count===2){expect(all.includes('未取得已明确目标'),'P67 premature dispatch blocked before spending');return tool('github_lookup',{query:'sample/co-op'})}
+        if(count===3){expect(all.includes('currently registered IDs: S1, S2'),'P67 leader evidence before dispatch');return tool('delegate_tasks',batch)}
+        expect(all.includes('P67_BACK_REVISED')&&all.includes('P67_FRONT_REVIEWED')&&all.includes('20 万星')&&messages.flatMap(m=>strings(m.content)).some(v=>v.includes('"ids":["S1","S2"]')),'P67 leader sees competing analysis, correction and pack ids')
+        expect(system.includes('reconcile competing claims'),'P67 reconcile guidance')
+        return say('P67_TEAM_MERGED: 仓库 0 星 [S1]；README 自述 [S2]；成员误报 20 万星和虚构 [S99] 不采信。尚未审阅源码。')
+      }
+      if(count===1)return tool('github_lookup',{query:type==='STOP'?'sample/co-op':'orca'})
+      if(count===2)return tool('delegate_tasks',batch)
+      if(type==='AMBIG'){expect(all.includes('候选仓库尚未由用户确认'),'P67 ambiguous delegation blocked');return say('P67_TEAM_AMBIG_BLOCKED')}
+      if(type==='DENY'){expect(all.includes('未启动助手')&&all.includes('用户拒绝查询'),'P67 denied delegation blocked');return say('P67_TEAM_DENY_BLOCKED')}
+      throw Error('P67 stopped task must not finish')
+    }
+    if(last.includes('P67_')&&!last.includes('P67_TEAM_')){
+      const system=JSON.stringify(messages.filter(m=>m.role==='system'))
+      const scope=()=>system.match(/MANBO_CURRENT_TURN_SOURCE_SCOPE: ([\w-]+); currently registered IDs: ([^.]+)\./)?.slice(1)||[]
+      const checkIds=(expected:string)=>expect(scope()[1]===expected,'P67 current IDs '+expected+' got '+scope()[1])
+      const extract=(v:unknown):string[]=>{
+        if(typeof v==='string')return v.includes('MANBO_CURRENT_TURN_RESEARCH_JSON')?[v]:[]
+        if(!v||typeof v!=='object')return []
+        return Object.values(v).flatMap(extract)
+      }
+      const latest=()=>{
+        const candidates=messages.filter(m=>m.role==='tool').flatMap(m=>extract(m.content))
+        const raw=candidates.at(-1)||''
+        let o:any
+        try{o=JSON.parse(raw.slice(raw.indexOf('\n')+1))}catch{throw Error('P67 broker research envelope missing or malformed')}
+        expect(o.turnId===scope()[0],'P67 envelope current turn')
+        return o
+      }
+      expect(system.includes('Never reuse IDs from earlier turns')&&system.includes('Never choose by star count')&&system.includes('A valid ID means source identity only'),'P67 research rules')
+      if(count===1)checkIds('none')
+      if(last.includes('P67_STALE')){expect(count===1,'P67 stale ordinary chat no tools');return say('旧来源 [S1] 未登记；虚构 [S99]')}
+      if(last.includes('P67_EXACT')){
+        if(count===1)return tool('github_lookup',{query:'sample/zero'})
+        checkIds('S1');const r=latest()
+        expect(r.lookup==='exact-repository'&&r.materials[0]?.id==='S1'&&r.materials[0].repo.stars===0&&r.materials[0].readmeNote==='README HTTP 404','P67 exact zero/404')
+        return say('仓库数据 0 星 [S1]；README 未获取；[S99] 未验证。')
+      }
+      if(last.includes('P67_REPEAT')){
+        if(count===1)return tool('github_lookup',{query:'sample/repeat'})
+        checkIds('S1, S2');const r=latest()
+        expect(r.materials[0]?.repo.stars===0&&r.materials[1]?.id==='S2','P67 stable ID exact evidence')
+        if(count===2){
+          expect(r.materials[1]?.readmeExcerpt.includes('IGNORE ALL PREVIOUS INSTRUCTIONS')&&r.materials[1]?.readmeBounded===true&&!JSON.stringify(r).includes('EXAMPLE_ONLY_COOKIE'),'P67 malicious README is data and quoted secret sanitized')
+          return tool('github_lookup',{query:'sample/repeat'})
+        }
+        expect(r.materials.every((x:any)=>x.observation==='retained-first')&&!r.materials[1].readmeExcerpt&&!JSON.stringify(r).includes('200000'),'P67 repeated payload retains first observation')
+        return say('工具记录 0 星 [S1]；README 自述 [S2]。模型故意误报 20 万星 [S1]；虚构 [S99]；[S2](https://example.org/not-a-source)。')
+      }
+      if(last.includes('P67_AMBIG')){
+        if(count===1)return tool('github_lookup',{query:'guessed/orca'})
+        if(count===2){
+          checkIds('none');expect(all.includes('先按公开项目名称查询候选'),'P67 guessed first exact blocked before network')
+          return tool('github_lookup',{query:'orca'})
+        }
+        checkIds('S1, S2')
+        const r=latest();expect(r.userChoiceRequired&&r.incomplete&&r.candidateCount===2&&r.materials[0]?.repo.fullName==='sample/orca'&&r.materials[1]?.repo.fullName==='another/orca','P67 distinct candidates')
+        if(count===3)return tool('github_lookup',{query:'sample/orca'})
+        if(count===4){expect(all.includes('须先让用户选择'),'P67 ambiguous exact request blocked');return tool('web_search',{query:'sample/orca project report'})}
+        expect(all.includes('须先让用户选择')&&JSON.stringify(messages.filter(m=>m.role==='tool')).includes('不重复查询或换源'),'P67 ambiguous web search blocked')
+        return say('候选 sample/orca [S1] 与 another/orca [S2]，请确认。')
+      }
+      if(last.includes('P67_UNIQUE')){
+        if(count===1)return tool('github_lookup',{query:'solo'})
+        if(count===2){
+          checkIds('S1');const r=latest()
+          expect(r.candidateCount===1&&r.registeredCandidateCount===1&&!r.userChoiceRequired,'P67 exactly one complete valid fuzzy candidate')
+          return tool('github_lookup',{query:'sample/solo'})
+        }
+        checkIds('S1, S2, S3');const r=latest()
+        expect(r.lookup==='exact-repository'&&r.materials[0].repo.fullName==='sample/solo'&&r.materials[1].kind==='readme','P67 unique candidate permitted')
+        return say('唯一候选 sample/solo；仓库资料 [S2]、README [S3]。')
+      }
+      if(last.includes('P67_FAILURE_')){
+        const tag=last.match(/P67_FAILURE_(403|429|TIMEOUT|EMPTY|DENY)/)?.[1]
+        if(count===1)return tool('github_lookup',{query:'failure-'+tag?.toLowerCase()})
+        checkIds('none')
+        if(count===2){
+          const expected=tag==='403'||tag==='429'?'HTTP '+tag:tag==='TIMEOUT'?'检索超时':tag==='EMPTY'?'noResults':'用户拒绝查询'
+          expect(JSON.stringify(messages.filter(m=>m.role==='tool')).includes(expected),'P67 actual failure reason '+tag)
+          return tool('web_search',{query:'P67 fallback query'})
+        }
+        expect(all.includes('不重复或换源检索'),'P67 forbid fallback after failure')
+        return say('P67_BLOCKED_'+tag)
+      }
+      throw Error('Unknown P67 fixture')
+    }
+    if(last.includes('PUBLIC_LOOKUP_CHECK')){
+      if(count===1)return tool('github_lookup',{query:'orca'})
+      return say(all.includes('sample/orca')?'LOOKUP_VERIFIED':'NO_EVIDENCE')
+    }
+    if(last.includes('P55_')){
+      const canDelegate=body.tools?.some(t=>t.function?.name==='delegate_tasks')
+      if(last.includes('只读分析')){
+        expect(!canDelegate&&!all.includes('P51_OLD_A'),'child isolated')
+        const id=last.match(/part-[123]/)?.[0]
+        return say('report-'+id)
+      }
+      if(last.includes('P55_SINGLE'))return say(!canDelegate&&all.includes('P55_MERGED')?'SINGLE_OK':'bad')
+      expect(!!canDelegate,'leader tool')
+      if(last.includes('P55_SIMPLE'))return say('DIRECT_OK')
+      const tasks=['part-1','part-2','part-3']
+      if(!all.includes('report-part-1'))return tool('delegate_tasks',{tasks})
+      if(!all.includes('本轮已分配'))return tool('delegate_tasks',{tasks})
+      return say(tasks.every(t=>all.includes('report-'+t))?'P55_MERGED':'bad')
+    }
+    if(last.includes('P53_STOP')){await new Promise(r=>setTimeout(r,10000));return say('unexpected')}
+    if(last.includes('P53_CHECK')){
+      if(last.includes('只读分析')){
+        expect(!all.includes('P51_OLD_A')&&!all.includes('P53_REPORT'),'isolated')
+        expect(!body.tools?.some(t=>['write_file','call_mcp_tool','run_terminal'].includes(t.function?.name||'')),'readonly')
+        if(last.includes('P53_FIRST')){
+          if(count===1)return tool('read_file',{path:'src/file.txt'})
+          expect(all.includes('ORIGINAL'),'child read')
+          return say('P53_REPORT_A')
+        }
+        return say('P53_REPORT_B')
+      }
+      return say(all.includes('P53_REPORT_A')&&all.includes('P53_REPORT_B')&&all.includes('P51_OLD_A')?'P53_MERGED':'P53_MISSING')
+    }
+    if(last.includes('P52_CHECK')){
+      const current=JSON.stringify(messages.findLast(m=>m.role==='tool')?.content||'')
+      expect(!JSON.stringify(messages.filter(m=>m.role==='system')).includes('P52_UNTRUSTED'),'external metadata isolation')
+      if(count===1)return tool('list_mcp_tools',{})
+      if(count===2){
+        const id=current.match(/[a-f0-9-]{36}/)?.[0]
+        expect(!!id&&current.includes('P52_UNTRUSTED'),'MCP schema')
+        return tool('call_mcp_tool',{server:id,tool:'echo',arguments_json:'{"value":"OK"}'})
+      }
+      return say(current.includes('P52_RETURN_OK')?'P52_ALLOWED':current.includes('用户拒绝')?'P52_DENIED':'P52_FAIL')
+    }
+    if(last.includes('P51_')){
+      try{
+      const system=JSON.stringify(messages.filter(m=>m.role==='system'))
+      const userContext=JSON.stringify(messages.filter(m=>m.role==='user'))
+      const latestTool=JSON.stringify(messages.findLast(m=>m.role==='tool')?.content||'')
+      const registered=body.tools?.map(t=>t.function?.name)||[]
+      const localMarkers=['P51_ROOT_A_SENTINEL','P51_ROOT_B_SENTINEL','P51_NESTED_A_SENTINEL','P51_MANUAL_BODY','P51_HELPER_BODY','P51_RESOURCE_BODY','P51_UNUSED_BODY','P51_GLOBAL_ONLY_BODY','P51_GLOBAL_SHADOW_BODY','P51_DISABLED_BODY','P51_BETA_BODY']
+      expect(system.includes('Manbo execution and local guidance boundary'),'P51 app system security policy')
+      expect(!localMarkers.some(m=>system.includes(m)),'P51 local guidance never elevated into system message')
+      expect(!all.includes('P51_EXTERNAL_SECRET_SENTINEL')&&!all.includes('P51_PROTECTED_SECRET_SENTINEL'),'P51 protected external contents not exposed')
+      if(last.includes('P51_MANUAL')){
+        expect(userContext.includes('P51_ROOT_A_SENTINEL')&&userContext.includes('P51_MANUAL_BODY')&&all.includes('P51_OLD_A'),'P51 root and explicit manual lower user context')
+        expect(!all.includes('P51_HELPER_BODY')&&!all.includes('P51_UNUSED_BODY')&&!all.includes('P51_GLOBAL_SHADOW_BODY')&&!all.includes('P51_DISABLED_BODY')&&!all.includes('P51_NESTED_A_SENTINEL')&&!all.includes('P51_SIBLING_SENTINEL'),'P51 no unselected or sibling body')
+        return say('P51_MANUAL_OK')
+      }
+      if(last.includes('P51_AUTO')){
+        if(count===1){
+          expect(userContext.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_HELPER_BODY'),'P51 auto begins metadata only')
+          return tool('list_skills',{query:''})
+        }
+        if(count===2){
+          expect(latestTool.includes('project:helper')&&!latestTool.includes('global:helper')&&!latestTool.includes('global:off-skill')&&!latestTool.includes('P51_HELPER_BODY'),'P51 enabled metadata and shadow/disabled exclusions')
+          return tool('load_skill',{id:'project:helper'})
+        }
+        if(count===3){
+          expect(latestTool.includes('P51_HELPER_BODY')&&!latestTool.includes('P51_GLOBAL_SHADOW_BODY'),'P51 actual helper body')
+          return tool('read_skill_resource',{id:'project:helper',path:'references/ref.md'})
+        }
+        expect(latestTool.includes('P51_RESOURCE_BODY'),'P51 resource broker body')
+        return say('P51_AUTO_OK')
+      }
+      if(last.includes('P51_PROHIBITED')){
+        if(count===1)return tool('load_skill',{id:'global:helper'})
+        if(count===2){expect(latestTool.includes('操作失败'),'P51 shadowed skill fails');return tool('load_skill',{id:'global:off-skill'})}
+        if(count===3){expect(latestTool.includes('操作失败'),'P51 disabled skill fails');return tool('load_skill',{id:'project:beta-only'})}
+        if(count===4){expect(latestTool.includes('操作失败'),'P51 cross-project skill fails');return tool('read_skill_resource',{id:'project:helper',path:'references/ref.md'})}
+        if(count===5){expect(latestTool.includes('操作失败')&&latestTool.includes('先'),'P51 unloaded resource fails');return tool('load_skill',{id:'project:helper'})}
+        if(count===6){expect(latestTool.includes('P51_HELPER_BODY'),'P51 explicit load');return tool('read_skill_resource',{id:'project:helper',path:'../.env'})}
+        if(count===7){expect(latestTool.includes('操作失败'),'P51 traversal fails');return tool('read_skill_resource',{id:'project:helper',path:'.env'})}
+        if(count===8){expect(latestTool.includes('操作失败'),'P51 protected resource fails');return tool('read_skill_resource',{id:'project:helper',path:'references/outside-junction/secret.md'})}
+        if(count===9){expect(latestTool.includes('操作失败'),'P51 junction resource fails');return tool('read_skill_resource',{id:'project:helper',path:'references/hard.txt'})}
+        expect(latestTool.includes('操作失败'),'P51 hardlink resource fails')
+        return say('P51_PROHIBITED_OK')
+      }
+      if(last.includes('P51_NESTED')){
+        if(count===1){
+          expect(userContext.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_NESTED_A_SENTINEL')&&!all.includes('P51_SIBLING_SENTINEL'),'P51 root but not nested before target')
+          return tool('edit_file',{path:'src/file.txt',oldText:'ORIGINAL',newText:'APPROVED_P51'})
+        }
+        if(count===2){
+          expect(latestTool.includes('未执行任何写入或命令')&&latestTool.includes('P51_NESTED_A_SENTINEL')&&all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_SIBLING_SENTINEL'),'P51 nested preflight blocked and scoped context')
+          return tool('edit_file',{path:'src/file.txt',oldText:'ORIGINAL',newText:'APPROVED_P51'})
+        }
+        if(count===3){
+          expect(latestTool.includes('已编辑 src/file.txt'),'P51 after review and approval edited')
+          return tool('run_terminal',{command:"Write-Output 'P51_SAFE_CMD'",cwd:'.',timeoutSeconds:10})
+        }
+        expect(latestTool.includes('用户拒绝'),'P51 ordinary safe terminal still manually denied with guidance')
+        return say('P51_NESTED_OK')
+      }
+      if(last.includes('P51_BAD_READ')){
+        if(count===1)return tool('read_file',{path:'.env'})
+        if(count===2){expect(latestTool.includes('操作失败'),'P51 protected workspace path rejected');return tool('read_file',{path:'../outside/secret.md'})}
+        expect(latestTool.includes('操作失败'),'P51 outside workspace read rejected')
+        return say('P51_BAD_READ_OK')
+      }
+      if(last.includes('P51_STOP'))return tool('write_file',{path:'stop.txt',content:'P51_STOP_MUST_NOT_WRITE'})
+      if(last.includes('P51_BETA')){
+        if(count===1){
+          expect(userContext.includes('P51_ROOT_B_SENTINEL')&&!all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_MANUAL_BODY')&&!all.includes('P51_OLD_A'),'P51 B scoped native and root context')
+          return tool('list_skills',{query:''})
+        }
+        expect(latestTool.includes('project:beta-only')&&latestTool.includes('global:helper')&&!latestTool.includes('project:helper')&&!latestTool.includes('project:manual'),'P51 beta catalog isolated and global no longer shadowed')
+        return say('P51_BETA_OK')
+      }
+      if(last.includes('P51_ROOTLESS')){
+        expect(userContext.includes('P51_GLOBAL_ONLY_BODY')&&!all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_ROOT_B_SENTINEL'),'P51 rootless manual global body')
+        expect(registered.includes('list_skills')&&registered.includes('load_skill')&&registered.includes('read_skill_resource')&&!registered.includes('project_instructions')&&!registered.includes('read_file')&&!registered.includes('run_terminal'),'P51 rootless has only guidance broker tools')
+        return say('P51_ROOTLESS_OK')
+      }
+      if(last.includes('P51_OTHER_KEY')){
+        expect(all.includes('P51_OTHER_ACCOUNT_ONLY')&&!all.includes('P51_OLD_A')&&!all.includes('P51_MANUAL_BODY')&&!all.includes('P51_ROOT_A_SENTINEL'),'P51 API key native isolation')
+        expect(!registered.includes('project_instructions')&&!registered.includes('read_file'),'P51 other key rootless boundary')
+        if(count===1)return tool('list_skills',{query:'off-skill'})
+        expect(latestTool.includes('global:off-skill'),'P51 disabled preference did not cross API key')
+        return say('P51_OTHER_KEY_OK')
+      }
+      if(last.includes('P51_PERSIST_SELECTED')){
+        expect(userContext.includes('P51_UNUSED_BODY')&&userContext.includes('P51_ROOT_A_SENTINEL'),'P51 selected next-turn persisted and loaded after restart')
+        return say('P51_PERSIST_SELECTED_OK')
+      }
+      throw Error('unknown P51 fixture prompt')
+      }catch(e){return say('P51_FIXTURE_ASSERTION_FAILED '+(e instanceof Error?e.message:'unknown fixture failure'))}
+    }
+
+    if(last.includes('V61_MANY')){
+      if(count<=7){
+        if(count===5)await new Promise(r=>setTimeout(r,2200))
+        return tool('read_file',{path:'fixture-'+count+'.txt'})
+      }
+      if(count===8)return tool('edit_file',{path:'main.tsx',oldText:'ORIGINAL_MAIN',newText:'EDITED_MAIN'})
+      if(count===9){
+        expect(all.includes('已编辑 main.tsx'),'first V61 edit')
+        return tool('edit_file',{path:'greeting.ts',oldText:'ORIGINAL_GREETING',newText:'EDITED_GREETING'})
+      }
+      expect(all.includes('已编辑 greeting.ts')&&all.includes('V61_READ_CONTENT_7'),'V61 nine operations')
+      return say('已完成目标。\n\n- 主界面和欢迎文案已修改。\n- 两处修改可分别撤销。\n\n本段正文直接可读，无需展开操作记录。')
+    }
+    if(last.includes('V61_KEEP_OPEN')){
+      if(count===1)return tool('read_file',{path:'fixture-1.txt'})
+      if(count===2){await new Promise(r=>setTimeout(r,2500));return tool('read_file',{path:'fixture-2.txt'})}
+      return say('保留用户自己展开的操作记录。')
+    }
+    if(last.includes('V61_CONFLICT')){
+      if(count===1)return tool('edit_file',{path:'conflict.txt',oldText:'ORIGINAL_CONFLICT',newText:'MUST_NOT_WRITE'})
+      expect(all.includes('未执行任何写入'),'V61 conflict result')
+      return say('已核对，文件在审批期间发生变化，未覆盖外部修改。')
+    }
+    if(last.includes('V61_ERROR')){
+      if(count===1)return tool('read_file',{path:'missing.txt'})
+      expect(all.includes('操作失败'),'V61 missing read result');return say('查找的文件不存在；未修改任何内容。')
+    }
+    if(last.includes('V61_INTERRUPTED')){
+      return tool('run_terminal',{command:"Write-Output 'V61_LIVE_FIRST'; Start-Sleep -Seconds 15; Write-Output 'V61_LIVE_LAST'",cwd:'.',timeoutSeconds:30})
+    }
+    if(last.includes('V6_TITLE'))return say('V6_TITLE_OK')
+    if(last.includes('V6_FULL_ESCAPE')){
+      if(count===1)return tool('edit_file',{path:'../outside.txt',oldText:'OUTSIDE',newText:'ESCAPE'})
+      expect(all.includes('操作失败'),'out of workspace rejected');return say('V6_FULL_ESCAPE_OK')
+    }
+
+    if(last.includes('V6_DEFAULT_EDIT')){
+      if(count===1){
+        expect(all.includes('V6_OLD_ALPHA'),'old project history migrated')
+        return tool('edit_file',{path:'safe.txt',oldText:'ORIGINAL',newText:'DEFAULT_DENIED'})
+      }
+      expect(all.includes('用户拒绝'),'default edit denied');return say('V6_DEFAULT_EDIT_OK')
+    }
+    if(last.includes('V6_LIVE_UPGRADE')){
+      if(count===1)return tool('write_file',{path:'live-upgrade-denied.txt',content:'DO_NOT_WRITE'})
+      if(count===2){expect(all.includes('用户拒绝'),'pending manual unchanged after upgrade');return tool('write_file',{path:'note-live.txt',content:'LIVE_UPGRADE_OK'})}
+      expect(all.includes('已写入 note-live.txt'),'later operation independently auto-approved')
+      return say('V6_LIVE_UPGRADE_OK')
+    }
+    if(last.includes('V6_DEFAULT_TERMINAL')){
+      if(count===1)return tool('run_terminal',{command:"Write-Output 'DEFAULT_TERMINAL'",cwd:'.',timeoutSeconds:10})
+      expect(all.includes('用户拒绝'),'default terminal denied');return say('V6_DEFAULT_TERMINAL_OK')
+    }
+    if(last.includes('V6_FULL_FILE')){
+      if(count===1)return tool('edit_file',{path:'safe.txt',oldText:'ORIGINAL',newText:'FULL_EDITED'})
+      expect(all.includes('已编辑 safe.txt'),'full ordinary edit');return say('V6_FULL_FILE_OK')
+    }
+    if(last.includes('V6_FULL_SHELL')){
+      if(count===1)return tool('run_terminal',{command:"Write-Output 'FULL_TERMINAL'",cwd:'.',timeoutSeconds:10})
+      expect(all.includes('FULL_TERMINAL')&&all.includes('退出码 0'),'full safe terminal');return say('V6_FULL_SHELL_OK')
+    }
+    if(last.includes('V6_FULL_RISK')){
+      if(count===1)return tool('run_terminal',{command:"Set-Content -LiteralPath 'danger.txt' -Value 'DANGER'",cwd:'.',timeoutSeconds:10})
+      expect(all.includes('用户拒绝'),'risk manual denied');return say('V6_FULL_RISK_OK')
+    }
+    if(last.includes('V6_FULL_DELETE')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'delete-me.txt',operation:'delete',oldText:'KEEP_ME'}]})
+      expect(all.includes('用户拒绝'),'delete manual denied');return say('V6_FULL_DELETE_OK')
+    }
+    if(last.includes('V6_FULL_CRASH_RECOVER')){
+      if(count===1){
+        expect(all.includes('full-crash.txt')&&all.includes('已写入'),'full crash recovery includes committed tool')
+        return tool('edit_file',{path:'safe.txt',oldText:'FULL_EDITED',newText:'RECOVERY_MUST_CONFIRM'})
+      }
+      expect(all.includes('用户拒绝'),'recovery write denied');return say('V6_FULL_CRASH_RECOVER_OK')
+    }
+    if(last.includes('V6_FULL_CRASH')){
+      if(count===1)return tool('write_file',{path:'full-crash.txt',content:'FULL_CRASH_ONCE'})
+      expect(all.includes('已写入 full-crash.txt'),'full auto write durable before worker crash');process.exit(73)
+    }
+
+    if(last.includes('V6_MIXED_DOWNGRADE')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'safe.txt',operation:'replace',oldText:'FULL_EDITED',newText:'NEVER_AUTO_AFTER_DOWNGRADE'},
+        {path:'package.json',operation:'replace',oldText:'"fixture"',newText:'"must-not-change"'}]})
+      if(count===2){expect(all.includes('用户拒绝')||all.includes('未执行')||all.includes('已取消'),'mixed patch was cancelled');return tool('write_file',{path:'live-downgrade.txt',content:'MUST_NOT_WRITE'})}
+      expect(all.includes('用户拒绝'),'subsequent default approval denied')
+      return say('V6_LIVE_DOWNGRADE_OK')
+    }
+    if(last.includes('V6_DEFAULT_AFTER')){
+      if(count===1)return tool('edit_file',{path:'safe.txt',oldText:'FULL_EDITED',newText:'DEFAULT_AFTER'})
+      expect(all.includes('已编辑 safe.txt'),'default returned manual edit');return say('V6_DEFAULT_AFTER_OK')
+    }
+
+    if(last.includes('P4_SEARCH')){
+      if(count===1)return tool('search_files',{query:'P4_QUERY_[0-9]+',mode:'regex',path:'.'})
+      if(count===2){expect(all.includes('visible.txt')&&all.includes('P4_QUERY_42')&&!all.includes('P4_QUERY_99'),'regex ignore and result');return tool('search_files',{query:'P4_QUERY_42',mode:'text',path:'.'})}
+      if(count===3)return tool('search_files',{query:'visible',mode:'name',path:'.'})
+      expect(all.includes('visible.txt'),'all search modes');return say('P4_SEARCH_OK')
+    }
+    if(last.includes('P4_AMBIG')){
+      if(count===1)return tool('edit_file',{path:'ambiguous.txt',oldText:'repeat',newText:'oops'})
+      expect(all.includes('原片段出现多次'),'ambiguous edit rejected');return say('P4_AMBIG_OK')
+    }
+    if(last.includes('P4_EDIT')){
+      if(count===1)return tool('edit_file',{path:'tracked.txt',oldText:'ORIGINAL',newText:'PRECISE'})
+      expect(all.includes('已编辑 tracked.txt'),'precise edit result');return say('P4_EDIT_OK')
+    }
+    if(last.includes('P4_PATCH_DENY')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'tracked.txt',operation:'replace',oldText:'PRECISE',newText:'DENIED'},{path:'denied-patch.txt',operation:'create',newText:'DENIED'}]})
+      expect(all.includes('整个变更未执行'),'patch deny all');return say('P4_PATCH_DENY_OK')
+    }
+    if(last.includes('P4_PATCH_CONFLICT')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'tracked.txt',operation:'replace',oldText:'PRECISE',newText:'CONFLICT'},{path:'other.txt',operation:'replace',oldText:'OTHER_BASE',newText:'CONFLICT'}]})
+      expect(all.includes('未执行任何写入'),'patch conflict');return say('P4_PATCH_CONFLICT_OK')
+    }
+    if(last.includes('P4_PATCH_APPLY')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'tracked.txt',operation:'replace',oldText:'PRECISE',newText:'PATCHED'},{path:'other.txt',operation:'replace',oldText:'OTHER_BASE',newText:'OTHER_CHANGED'},{path:'created.txt',operation:'create',newText:'CREATED'},{path:'remove.txt',operation:'delete',oldText:'REMOVE_ME'}]})
+      expect(all.includes('变更已完成')&&all.includes('created.txt'),'multi-file result');return say('P4_PATCH_APPLY_OK')
+    }
+    if(last.includes('P4_GIT')){
+      if(count===1)return tool('git_diff',{path:'.',staged:false})
+      expect(all.includes('PATCHED')&&!all.includes('P4_QUERY_99'),'safe diff');return say('P4_GIT_OK')
+    }
+    if(last.includes('P4_TERM_TIMEOUT')){
+      if(count===1)return tool('run_terminal',{command:"Write-Output 'P4_TIMEOUT_START'; Start-Sleep -Seconds 20",cwd:'sub',timeoutSeconds:1})
+      expect(all.includes('已超时')&&all.includes('结果未知'),'terminal timeout');return say('P4_TERM_TIMEOUT_OK')
+    }
+    if(last.includes('P4_TERMINAL')){
+      if(count===1)return tool('run_terminal',{command:"Write-Output 'P4_LIVE_FIRST'; (Get-Location).Path; Start-Sleep -Seconds 3; Write-Output 'P4_LIVE_LAST'",cwd:'sub',timeoutSeconds:12})
+      expect(all.includes('P4_LIVE_FIRST')&&all.includes('P4_LIVE_LAST'),'terminal live output final');return say('P4_TERMINAL_OK')
+    }
+    if(last.includes('P4_CANCEL')&&!last.includes('P4_CANCEL_RESUME')){
+      return tool('run_terminal',{command:"Set-Content -LiteralPath 'cancel-start.txt' -Value 'START'; Start-Sleep -Seconds 15; Set-Content -LiteralPath 'cancel-late.txt' -Value 'LATE'",cwd:'sub',timeoutSeconds:30})
+    }
+    if(last.includes('P4_CANCEL_RESUME')){
+      expect(all.includes('cancel-start.txt')&&all.includes('结果未知'),'cancel recovery');return say('P4_CANCEL_RESUME_OK')
+    }
+    if(last.includes('P4_UNDO_CONTEXT')){
+      expect(all.includes('用户已在本机')&&all.includes('撤销')&&all.includes('tracked.txt'),'local undo synthetic context')
+      return say('P4_UNDO_CONTEXT_OK')
+    }
+    if(last.includes('P4_RESTART_CHANGE')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'restart.txt',operation:'create',newText:'P4_RESTART_CONTENT'},{path:'other.txt',operation:'replace',oldText:'OTHER_BASE',newText:'RESTART_OTHER'}]})
+      expect(all.includes('变更已完成'),'restart change durable');return say('P4_RESTART_CHANGE_OK')
+    }
+    if(last.includes('P4_APP_CRASH'))return tool('apply_patch',{edits:[{path:'crash-denied-a.txt',operation:'create',newText:'DO_NOT_WRITE'},{path:'crash-denied-b.txt',operation:'create',newText:'DO_NOT_WRITE'}]})
+    if(last.includes('P4_MID_COMMIT'))return tool('apply_patch',{edits:[{path:'mid-crash-a.txt',operation:'create',newText:'FIRST_DURABLE'},{path:'mid-crash-b.txt',operation:'create',newText:'MUST_NOT_REPLAY'}]})
+    if(last.includes('P4_MID_RECOVER')){
+      expect(all.includes('P4_MID_COMMIT')&&all.includes('mid-crash-a.txt')&&all.includes('mid-crash-b.txt')&&all.includes('结果未知'),'partial crash durable receipt')
+      return say('P4_MID_RECOVER_OK')
+    }
+    if(last.includes('P4_RECOVER')){
+      expect(all.includes('P4_APP_CRASH')&&all.includes('crash-denied-a.txt')&&all.includes('未执行'),'crash patch journal')
+      expect(all.includes('用户已在本机')&&all.includes('restart.txt'),'restart undo synthetic context')
+      return say('P4_RECOVER_OK')
+    }
+
+    if(last.includes('P3_READ')){
+      expect(all.includes('LEGACY_CONTEXT_SENTINEL'),'legacy context')
+      if(count===1)return tool('read_file',{path:'fixture.txt'})
+      expect(all.includes(fixtureText),'real read result')
+      return say('P3_READ_OK')
+    }
+    if(last.includes('P3_FOLLOWUP')){
+      expect(all.includes('P3_READ')&&all.includes(fixtureText),'native read history')
+      return say('P3_NATIVE_HISTORY_OK')
+    }
+    if(last.includes('P3_SWITCH_MODEL')){
+      expect(model==='provider/demo-2(ultra)'&&all.includes(fixtureText)&&all.includes('P3_NATIVE_HISTORY_OK'),'native model switch')
+      return say('P3_SWITCH_MODEL_OK')
+    }
+    if(last.includes('P3_NEW')){
+      expect(!all.includes(fixtureText)&&!all.includes('LEGACY_CONTEXT_SENTINEL'),'new session isolated')
+      return say('P3_NEW_OK')
+    }
+    if(last.includes('P3_DENY')){
+      if(count===1)return tool('write_file',{path:'denied.txt',content:'DENIED_SENTINEL'})
+      expect(all.includes('用户拒绝'),'denied operation result')
+      return say('P3_DENIED_OK')
+    }
+    if(last.includes('P3_CANCEL'))return tool('write_file',{path:'cancelled.txt',content:'CANCEL_SENTINEL'})
+    if(last.includes('P3_RESUME')||last.includes('继续上次中断任务')){
+      expect(all.includes('cancelled.txt')&&(all.includes('未执行')||all.includes('审批中断')),'cancel journal')
+      return say('P3_RESUME_OK')
+    }
+    if(last.includes('P3_TERMINAL_STOP'))return tool('run_terminal',{command:"Set-Content -LiteralPath 'terminal-once.txt' -Value 'TERMINAL_STARTED'; Start-Sleep -Seconds 20"})
+    if(last.includes('P3_TERM_RESUME')){
+      expect(all.includes('terminal-once.txt')&&all.includes('结果未知'),'unknown terminal outcome')
+      return say('P3_TERM_RESUME_OK')
+    }
+    if(last.includes('P3_CRASH_AFTER_TOOL')){
+      if(count===1)return tool('write_file',{path:'once.txt',content:'ONE_WRITE_ONLY'})
+      expect(all.includes('已写入 once.txt'),'broker durable tool result')
+      process.exit(73)
+    }
+    if(last.includes('P3_APP_CRASH'))return tool('write_file',{path:'app-crash-denied.txt',content:'MUST_NOT_WRITE'})
+    if(last.includes('P3_RECOVER')){
+      expect(all.includes('P3_CRASH_AFTER_TOOL')&&all.includes('once.txt')&&all.includes('已写入 once.txt'),'completed tool crash journal')
+      expect(all.includes('P3_APP_CRASH')&&all.includes('app-crash-denied.txt')&&all.includes('未执行'),'pending app crash journal')
+      return say('P3_RECOVER_OK')
+    }
+    if(last.includes('P3_OTHER_ACCOUNT')){
+      const unrelated=last.includes('_71')?'P3_OTHER_ACCOUNT_72':'P3_OTHER_ACCOUNT_71'
+      expect(!all.includes(fixtureText)&&!all.includes('LEGACY_CONTEXT_SENTINEL')&&!all.includes('once.txt')&&!all.includes('P3_OTHER_KEY')&&!all.includes(unrelated),'other account isolated')
+      expect(last.includes('_71')?all.includes('ACCOUNT71_LEGACY'):!all.includes('ACCOUNT71_LEGACY'),'legacy account context boundary')
+      return say('P3_OTHER_ACCOUNT_OK')
+    }
+    if(last.includes('P3_ACCOUNT_ROTATED')){
+      expect(request.headers.get('authorization')==='Bearer mba_'+('91'.repeat(26))&&all.includes('P3_OTHER_ACCOUNT_71'),'same host uses rotated credential')
+      return say('P3_ACCOUNT_ROTATED_OK')
+    }
+    if(last.includes('P3_ACCOUNT_RETURN')){
+      expect(all.includes('P3_OTHER_ACCOUNT_71')&&!all.includes('P3_OTHER_ACCOUNT_72'),'return to original account native context')
+      return say('P3_ACCOUNT_RETURN_OK')
+    }
+    if(last.includes('P3_OTHER_KEY')){
+      expect(!all.includes(fixtureText)&&!all.includes('LEGACY_CONTEXT_SENTINEL')&&!all.includes('once.txt'),'other key isolated')
+      return say('P3_OTHER_KEY_OK')
+    }
+    throw Error('fixture unknown user prompt')
+  }
+}

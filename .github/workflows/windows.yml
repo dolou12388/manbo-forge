@@ -1,0 +1,86 @@
+name: Windows verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: 'true'
+      NODE_TLS_REJECT_UNAUTHORIZED: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      # actions/checkout v6; pinned commit checked against upstream.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Install pinned and checksum-verified Node and Bun
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $env:RUNNER_TEMP 'forge-toolchain'
+          New-Item -ItemType Directory -Path $tool | Out-Null
+          $nodeZip = Join-Path $tool 'node-v24.16.0-win-x64.zip'
+          Invoke-WebRequest 'https://nodejs.org/dist/v24.16.0/node-v24.16.0-win-x64.zip' -OutFile $nodeZip
+          if ((Get-FileHash $nodeZip -Algorithm SHA256).Hash -ne 'edaca9bd58ec8e92037dac4e877d52f6b8f430b81c18b57e264b4e2fb111cd56') { throw 'Node archive digest mismatch' }
+          Expand-Archive -LiteralPath $nodeZip -DestinationPath $tool
+          $node = Join-Path $tool 'node-v24.16.0-win-x64'
+          $bunTar = Join-Path $tool 'bun-windows-x64-1.4.2.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.2.tgz' -OutFile $bunTar
+          # SHA-512 from the official npm distribution metadata for @oven/bun-windows-x64@1.4.2.
+          if ((Get-FileHash $bunTar -Algorithm SHA512).Hash -ne 'F9B37A3AE56577FF5D893FD12D25D25BB244E82BCD13780BF57B0012350B8B59D4B1777A0CD3BA1AE03D8CD74D6F7AFC3DD2459D81EBE5ACA9355D4E8F745DF6') { throw 'Bun archive digest mismatch' }
+          & tar.exe -xzf $bunTar -C $tool
+          if ($LASTEXITCODE -ne 0) { throw 'Bun extraction failed' }
+          $bins = @(Get-ChildItem -LiteralPath (Join-Path $tool 'package') -Recurse -File -Filter 'bun.exe')
+          if ($bins.Count -ne 1) { throw 'Bun executable missing or ambiguous' }
+          $bun = $bins[0].Directory.FullName
+          if ((& "$node\node.exe" --version) -ne 'v24.16.0') { throw 'Node version mismatch' }
+          if ((& "$bun\bun.exe" --version) -ne '1.4.2') { throw 'Bun version mismatch' }
+          $node | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $bun | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $cache = Join-Path $env:RUNNER_TEMP 'forge-bun-cache'
+          "BUN_INSTALL_CACHE_DIR=$cache" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Frozen dependencies and official Electron runtime
+        run: |
+          bun install --frozen-lockfile --registry https://registry.npmjs.org
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen dependency installation failed' }
+          bun run prepare:electron
+          if ($LASTEXITCODE -ne 0) { throw 'Electron verification failed' }
+
+      - name: Offline unit tests and type checking
+        run: |
+          ./run.ps1 test
+          if ($LASTEXITCODE -ne 0) { throw 'Offline tests failed' }
+          bun run check
+          if ($LASTEXITCODE -ne 0) { throw 'Type checking failed' }
+
+      - name: Development executable and synthetic SDK session regression
+        run: |
+          bun run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $env:MANBO_P51_SKIP_BUILD = '1'
+          ./desktop/verify-p52-offline.ps1 -Title
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic title regression failed' }
+
+      - name: Build unsigned installer locally (no publish, no installation)
+        run: |
+          $env:MANBO_OUTPUT = Join-Path $env:RUNNER_TEMP ('manbo-installer-' + [guid]::NewGuid().ToString('N'))
+          bun run installer
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned installer build failed' }
+          $manifest = Get-Content (Join-Path $env:MANBO_OUTPUT 'installer-manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.updatesEnabled -ne $false) { throw 'Unexpected update policy' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installer = Join-Path $env:MANBO_OUTPUT "release/Manbo-Agent-Setup-$version-x64.exe"
+          if (!(Test-Path -LiteralPath $installer)) { throw 'Installer not produced' }
+          Get-FileHash -LiteralPath $installer -Algorithm SHA256

@@ -1,0 +1,132 @@
+import path from 'node:path'
+import {lstatSync} from 'node:fs'
+import {spawn} from 'node:child_process'
+import {workspaceRoot,safePath} from './workspace-paths.mjs'
+
+const maxCommand=8000
+export const terminalOutputLimit=16000
+const defaultTimeout=60
+const maxTimeout=120
+const system=()=>path.join(process.env.SystemRoot||process.env.WINDIR||'C:\\Windows','System32')
+const allowedEnv=['SystemRoot','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','Path','PATHEXT','ProgramFiles','ProgramFiles(x86)','ProgramData','ComSpec','HOMEDRIVE','HOMEPATH']
+
+// Explicit allowlist, no Manbo key, refresh credential, or arbitrary environment variables.
+export function terminalEnvironment(){
+  const env={}
+  for(const name of allowedEnv){
+    const value=process.env[name]??Object.entries(process.env).find(([k])=>k.toLowerCase()===name.toLowerCase())?.[1]
+    if(value!==undefined)env[name]=value
+  }
+  return env
+}
+
+function riskDescription(command){
+  const risks=[]
+  if(/\b(remove-item|clear-content|format-volume|diskpart|robocopy|erase|del|rmdir|rd|rm|git\s+(reset|clean|checkout|restore|push))\b/i.test(command))risks.push('可能删除、覆盖文件或改变 Git 状态')
+  if(/\b(invoke-webrequest|invoke-restmethod|irm|iwr|curl(?:\.exe)?|wget|ssh|scp|ftp|npm\s+install|pip\s+install|winget)\b/i.test(command))risks.push('可能进行网络通信或安装')
+  if(/\b(start-process|stop-process|taskkill|schtasks|reg(?:\.exe)?|regedit|set-executionpolicy|invoke-expression|iex|runas)\b/i.test(command))risks.push('可能启动/停止进程或修改系统配置')
+  const caution='以当前 Windows 用户权限执行，不是操作系统沙箱；命令可能访问工作区外文件或网络。停止/超时不会自动撤销已发生的副作用。'
+  return risks.length?'风险提示：'+risks.join('；')+'。'+caution:caution
+}
+
+function validate(args){
+  if(!args||typeof args.command!=='string'||!args.command.trim()||args.command.length>maxCommand||/[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]/.test(args.command))throw Error('命令为空、过长或包含不允许的控制字符')
+  const timeoutSeconds=args.timeoutSeconds??defaultTimeout
+  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<1||timeoutSeconds>maxTimeout)throw Error('超时时间必须为 1–120 秒的整数')
+  const cwd=args.cwd??'.'
+  if(typeof cwd!=='string'||!cwd)throw Error('工作目录必须是工作区内的相对路径')
+  return {command:args.command,cwd,timeoutSeconds}
+}
+
+function executeApproved(cwd,command,timeoutSeconds,signal,onOutput){
+  return new Promise(resolve=>{
+    let child,output='',reason='',settled=false,outputTimer,timeout,killTimer,finalTimer,killer
+    let truncated=false
+    const send=()=>{
+      clearTimeout(outputTimer);outputTimer=undefined
+      if(onOutput)try{onOutput((truncated?'[较早输出已截断]\n':'')+output)}catch{/* UI callback must not terminate an approved command */}
+    }
+    const append=chunk=>{
+      const next=output+chunk
+      if(next.length>terminalOutputLimit)truncated=true
+      output=next.slice(-terminalOutputLimit)
+      if(!outputTimer)outputTimer=setTimeout(send,100)
+    }
+    const finish=(prefix)=>{
+      if(settled)return
+      settled=true
+      clearTimeout(timeout);clearTimeout(killTimer);clearTimeout(finalTimer)
+      signal?.removeEventListener('abort',abort)
+      send()
+      resolve(prefix+'\n'+(truncated?'[较早输出已截断]\n':'')+output)
+    }
+    const live=()=>child&&child.pid&&child.exitCode===null&&child.signalCode===null
+    const killExact=()=>{
+      if(live())try{child.kill()}catch{}
+    }
+    const stopTree=()=>{
+      if(settled)return
+      // Only target the live process we actually spawned; do not target a stale PID.
+      if(!live())return
+      if(killer)return
+      try{
+        killer=spawn(path.join(system(),'taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore',env:terminalEnvironment()})
+        killer.once('error',killExact)
+        killer.once('close',()=>{clearTimeout(killTimer);killExact()})
+        killTimer=setTimeout(()=>{try{killer.kill()}catch{};killExact()},3500)
+      }catch{killExact()}
+    }
+    const stoppedPrefix=()=>reason+'；已尝试终止当前命令及其进程树，结果未知，请核对副作用。无法保证脱离进程树的程序已停止。'
+    const stop=why=>{
+      if(settled||reason)return
+      reason=why
+      stopTree()
+      finalTimer=setTimeout(()=>{
+        killExact()
+        // A detached process can retain a redirected pipe. Bound the wait.
+        child?.stdout?.destroy();child?.stderr?.destroy()
+        finish(stoppedPrefix())
+      },5000)
+    }
+    const abort=()=>stop('已终止')
+    if(signal?.aborted){finish('已终止；命令未启动');return}
+    const script='[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference="Stop";\r\n'+command
+    try{
+      child=spawn(path.join(system(),'WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{
+        cwd,env:terminalEnvironment(),windowsHide:true,stdio:['ignore','pipe','pipe']
+      })
+    }catch{finish('启动失败；命令未启动');return}
+    child.once('spawn',()=>{if(reason)stopTree()})
+    for(const stream of [child.stdout,child.stderr])stream?.setEncoding('utf8').on('data',append)
+    child.once('error',()=>finish(reason?stoppedPrefix():'启动失败；命令未确认启动'))
+    child.once('close',(code,terminationSignal)=>finish(reason?stoppedPrefix():code===null?'已终止；系统中止命令，结果未知，请核对副作用。':'退出码 '+code))
+    timeout=setTimeout(()=>stop('已超时'),timeoutSeconds*1000)
+    signal?.addEventListener('abort',abort,{once:true})
+    if(signal?.aborted)abort()
+  })
+}
+
+/** Execute one exact, explicitly approved Windows PowerShell command.
+ * onOutput receives the current bounded rolling text (not a delta), at most
+ * 10 callbacks/second plus the final update. stdout/stderr are combined.
+ */
+export async function runTerminal(workspace,args,ask,signal,options={}){
+  signal?.throwIfAborted()
+  const {command,cwd,timeoutSeconds}=validate(args)
+  const root=workspaceRoot(workspace)
+  const selected=safePath(root,cwd,{kind:'directory',allowRoot:true})
+  // NTFS file IDs can exceed Number.MAX_SAFE_INTEGER. Compare full IDs
+  // on both sides of the approval and fail closed on unsupported filesystems.
+  const before=lstatSync(selected.path,{bigint:true})
+  if(!before.ino)throw Error('无法核对工作目录标识，未执行命令')
+  if(!before.isDirectory())throw Error('工作目录必须是目录')
+  if(!await ask({kind:'shell',title:'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk:riskDescription(command)}))return '用户拒绝，未执行。请勿重试。'
+  if(signal?.aborted)return '已终止；命令未启动'
+  const currentRoot=workspaceRoot(workspace)
+  const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
+  // Re-check the path and identity after approval. Directory inode/device
+  // checks are best effort on Windows and cannot eliminate OS-level races.
+  const after=lstatSync(current.path,{bigint:true})
+  if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)throw Error('审批期间工作目录已变更，未执行命令')
+  return executeApproved(current.path,command,timeoutSeconds,signal,options.onOutput)
+}

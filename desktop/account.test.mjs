@@ -1,0 +1,61 @@
+import {expect,test} from 'bun:test'
+import {session,billing,authorizeURL,pair,money} from './account.mjs'
+
+const valid={access_token:'mba_'+'A'.repeat(52),refresh_token:'B'.repeat(52),user_id:10,username:'demo',expires_in:1800}
+const currency={quota_display_type:'CNY',quota_per_unit:500000,usd_exchange_rate:1}
+test('device flow never puts secrets in verification URL, survives polling and backoff',async()=>{
+  const delays=[],urls=[]
+  let attempts=0
+  const result=await pair({
+    signal:new AbortController().signal,
+    open:url=>urls.push(url),publish:d=>expect(d.code).toBe('ABCDE-23456'),
+    sleep:ms=>delays.push(ms),
+    send:async(url,options)=>{
+      expect(options.redirect).toBe('error')
+      if(url.endsWith('/device'))return Response.json({user_code:'ABCDE23456',device_code:'D'.repeat(52)})
+      expect(JSON.parse(options.body).device).toBe('D'.repeat(52))
+      if(++attempts===1)return Response.json({error:'authorization_pending'},{status:400})
+      if(attempts===2)return Response.json({},{status:429})
+      return Response.json(valid)
+    }
+  })
+  expect(result.account.id).toBe(10)
+  expect(urls).toEqual([authorizeURL])
+  expect(delays).toEqual([5000,5000,10000])
+})
+test('cancelling leaves no polling request',async()=>{
+  const controller=new AbortController()
+  let count=0
+  await expect(pair({signal:controller.signal,open:()=>controller.abort(),publish:()=>{},sleep:async()=>{},
+    send:async()=>{count++;return Response.json({user_code:'ABCDE23456',device_code:'D'.repeat(52)})}})).rejects.toThrow()
+  expect(count).toBe(1)
+})
+test('reject invalid desktop credentials',()=>{
+  expect(()=>session({...valid,refresh_token:''})).toThrow()
+  expect(()=>session({...valid,expires_in:-1})).toThrow()
+})
+test('use configured balance scale and never display unlimited keys as account balances',async()=>{
+  expect(money(1,currency)).toBe('¥0.000002')
+  const result=await billing('demo',null,async(url,opt)=>{
+    if(url.endsWith('/status')){
+      expect(opt.headers.Authorization).toBeUndefined()
+      return Response.json({data:currency})
+    }
+    expect(opt.headers.Authorization).toBe('Bearer demo')
+    if(url.endsWith('/token/'))return Response.json({data:{unlimited_quota:true,total_used:100000}})
+    return Response.json({data:[{type:1},{type:2,model_name:'demo',quota:1000,content:'sensitive'}]})
+  })
+  expect(result.balance).toBe('不限额')
+  expect(result.used).toBe('¥0.20')
+  expect(result.items.length).toBe(1)
+  expect(JSON.stringify(result)).not.toContain('sensitive')
+})
+test('account billing uses only the scoped API',async()=>{
+  const result=await billing(valid.access_token,{},async(url,opt)=>{
+    expect(url).toBe('https://api.manbo.cloud/api/agent/billing')
+    expect(opt.headers.Authorization).toBe('Bearer '+valid.access_token)
+    return Response.json({...currency,quota:750000,used_quota:250000,items:[]})
+  })
+  expect(result.balance).toBe('¥1.50')
+  expect(result.used).toBe('¥0.50')
+})

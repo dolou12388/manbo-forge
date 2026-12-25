@@ -1,0 +1,235 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const {createHash}=require('node:crypto')
+const {safeStorage,dialog}=require('electron')
+module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
+  if(process.env.MANBO_V6_TEST_PHASE?.startsWith('p51-'))return require('./verify-p51-offline.cjs')({win,db,store,action,update,state,app,runtimeInfo})
+  if(process.env.MANBO_V6_TEST_PHASE?.startsWith('v61-'))return require('./verify-v61-offline.cjs')({win,db,store,action,update,state,app,runtimeInfo})
+  assert.match(path.basename(store),/^manbo-p3-test-/)
+  const phase=process.env.MANBO_V6_TEST_PHASE,key='offline-fixture-key',other='offline-fixture-key-B'
+  const profile=k=>'key-'+createHash('sha256').update(k).digest('hex')
+  const base=path.join(path.dirname(store),path.basename(store)+'-v6-workspace')
+  const root=name=>path.join(base,name)
+  const record=path.join(store,'sessions.dat')
+  const oldId='v6-alpha-old',secondId='v6-alpha-two',betaId='v6-beta-old',chatId='v6-general-old'
+  const prior=[{role:'user',text:'V6_OLD_ALPHA：梳理课程平台的权限边界并给出测试建议。'},
+    {role:'assistant',model:'demo-1',text:'已梳理工作区的主要模块。\n\n## 建议\n\n1. 将业务规则和界面状态分离。\n2. 检查写入冲突、数据恢复与测试边界。\n3. 保留操作记录，避免重复执行。',tools:[
+      {name:'search_files',label:'permission',status:'已完成',args:{query:'permission',mode:'text'},output:'src/example.ts:8: permissionScope\nsrc/example.ts:24: checkPermission'},
+      {name:'read_file',label:'notes.md',status:'已完成',args:{path:'notes.md'},output:('合成测试日志：仅用于展示折叠效果与工具输出。\n').repeat(26)}
+    ]}]
+  const mk=(id,name,dir,messages=[])=>({id,title:name,root:dir,model:'demo-1',messages,recovery:[],changes:[],localEvents:[]})
+  if(phase==='seed'){
+    fs.mkdirSync(base)
+    for(const name of ['Alpha','Beta','Gamma'])fs.mkdirSync(root(name))
+    for(const name of ['Alpha','Beta','Gamma']){
+      fs.writeFileSync(path.join(root(name),'safe.txt'),'ORIGINAL')
+      fs.writeFileSync(path.join(root(name),'package.json'),'{"name":"fixture"}')
+      fs.writeFileSync(path.join(root(name),'delete-me.txt'),'KEEP_ME')
+    }
+    fs.writeFileSync(path.join(base,'outside.txt'),'OUTSIDE')
+    const al=fs.realpathSync.native(root('Alpha')),be=fs.realpathSync.native(root('Beta'))
+    const old={schemaVersion:4,key,account:null,profile:profile(key),models:['demo-1','provider/demo-2(ultra)'],active:oldId,
+      sessions:[mk(oldId,'课程平台权限梳理',al,prior),mk(secondId,'数据库迁移计划',al),mk(betaId,'网关日志分析',be),mk(chatId,'整理工作计划','')],
+      profiles:{[profile(other)]:{active:'v6-other-account',sessions:[mk('v6-other-account','另一账号专属历史',be,[{role:'user',text:'V6_OTHER_PRIVATE_FIXTURE'},{role:'assistant',text:'另一账号合成内容',tools:[]}])]}}}
+    fs.writeFileSync(record,await safeStorage.encryptStringAsync(JSON.stringify(old)))
+    console.log('V6 SYNTHETIC SCHEMA4 PROJECT HISTORY SEED OK');app.exit(0);return
+  }
+  win.webContents.setBackgroundThrottling(false)
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),js=code=>win.webContents.executeJavaScript(code)
+  const session=()=>db.sessions.find(s=>s.id===db.active),answer=()=>session().messages.at(-1)
+  const project=name=>db.projects.find(p=>p.root.toLowerCase()===fs.realpathSync.native(root(name)).toLowerCase())
+  const read=(dir,name)=>fs.readFileSync(path.join(root(dir),name),'utf8')
+  const exists=(dir,name)=>fs.existsSync(path.join(root(dir),name))
+  global.fetch=async(url,opt)=>{
+    assert.equal(new URL(url).origin,'https://api.manbo.cloud')
+    assert.equal(new URL(url).pathname,'/v1/models')
+    assert.ok(['Bearer '+key,'Bearer '+other].includes(opt.headers.Authorization))
+    return Response.json({success:true,data:[{id:'demo-1'},{id:'provider/demo-2(ultra)'}]})
+  }
+  async function until(fn,label,ms=45000){
+    const end=Date.now()+ms
+    while(Date.now()<end){if(await fn())return;await wait(100)}
+    throw Error('V6 UI timeout '+label+'; '+JSON.stringify({active:db.active,busy:state().busy,permission:state().permission,uiPermission:await js('document.querySelector("#permission")?.textContent||""'),menuOpen:await js('!!document.querySelector("#permission-full")'),answer:answer()?.runState,error:answer()?.error,toast:await js("document.querySelector('.toast')?.textContent||''")}))
+  }
+  async function click(selector){
+    await until(()=>js('!!document.querySelector('+JSON.stringify(selector)+')&&!document.querySelector('+JSON.stringify(selector)+').disabled'),'click '+selector)
+    await js('document.querySelector('+JSON.stringify(selector)+').click()')
+  }
+  async function input(selector,value){
+    await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,"value").set.call(el,'+JSON.stringify(value)+');el.dispatchEvent(new Event("input",{bubbles:true}));})()')
+  }
+  async function send(prompt){
+    await until(()=>js('!!document.querySelector("textarea")'),'textarea')
+    await input('textarea',prompt);await click('#send')
+    await until(()=>state().busy||session().messages.at(-2)?.text===prompt,'prompt admitted')
+  }
+  async function settled(expected){
+    await until(()=>!state().busy,'settled',90000)
+    assert.equal(answer().runState,'succeeded',answer().error||'run failed');assert.equal(answer().text,expected)
+  }
+  let lastApproval=''
+  async function approval(){
+    await until(()=>state().approval?.id&&state().approval.id!==lastApproval,'approval')
+    await until(()=>js('!!document.querySelector("#allow")'),'approval modal')
+    const a=state().approval;lastApproval=a.id;return a
+  }
+  async function approve(allow){const a=await approval();await click(allow?'#allow':'#deny');return a}
+  async function select(id){
+    if(!await js('!!document.querySelector("#add-project")'))await click('.sidebar-toggle')
+    const target=db.sessions.find(s=>s.id===id),p=db.projects.find(x=>x.id===target?.projectId)
+    if(p?.collapsed){await click('[data-project-toggle="'+p.id+'"]');await until(()=>!p.collapsed,'expand before selection')}
+    await click('[data-session-select="'+id+'"]');await until(()=>db.active===id,'select session')
+    await until(()=>js('document.querySelector(".breadcrumb strong")?.title==='+JSON.stringify(target.title)),'rendered active conversation')
+    await wait(200)
+  }
+  async function menu(kind,id,which){
+    await click('[data-'+kind+'-menu="'+id+'"]');await click('[data-action="'+which+'"]')
+  }
+  async function rename(kind,id,title){
+    await menu(kind,id,'rename');await until(()=>js('!!document.querySelector("#rename-input")'),'rename dialog')
+    await input('#rename-input',title);await click('#rename-save')
+    await until(()=>kind==='project'?db.projects.find(x=>x.id===id)?.name===title:db.sessions.find(x=>x.id===id)?.title===title,'rename saved')
+  }
+  let decisions=0
+  async function full(accept=true){
+    const before=decisions
+    assert.equal(state().permission.mode,'default');assert.equal(state().permission.available,true,JSON.stringify(state().permission))
+    await until(()=>js('document.querySelector("#permission")?.textContent.includes("默认权限")&&!document.querySelector("#send")?.title.includes("停止")'),'default visible and idle')
+    await wait(200)
+    dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.message,/完整访问/);assert.equal(opts.defaultId,1);decisions++;return {response:accept?0:1}}
+    if(!await js('!!document.querySelector("#permission-full")'))await click('#permission')
+    await wait(150)
+    if(!await js('!!document.querySelector("#permission-full")'))await click('#permission')
+    await click('#permission-full')
+    await until(()=>decisions>before,'native permission confirmation')
+    await until(()=>state().permission.mode===(accept?'full':'default'),'permission mode')
+    await wait(150)
+  }
+  async function modeDefault(){await click('#permission');await click('#permission-default');await until(()=>state().permission.mode==='default','default mode')}
+  async function shot(name,width,height,controls=true){
+    win.setSize(width,height);await wait(350);await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await wait(120)
+    if(controls){
+      const layout=await js('(()=>({width:innerWidth,height:innerHeight,scroll:document.documentElement.scrollWidth,boxes:["#send","#model","#permission"].map(sel=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}})}))()')
+      assert.ok(layout.scroll<=layout.width+1,JSON.stringify(layout))
+      for(const b of layout.boxes)assert.ok(b&&b.width>0&&b.height>0&&b.left>=0&&b.right<=layout.width+2&&b.top>=0&&b.bottom<=layout.height+2,JSON.stringify(layout))
+    }
+    const bitmap=await win.webContents.capturePage()
+    const size=bitmap.getSize();assert.ok(size.width>500&&size.height>400)
+    fs.writeFileSync(path.join(store,'v6-'+name+'.png'),bitmap.toPNG())
+  }
+  assert.equal(db.schemaVersion,5);assert.equal(db.profile,profile(key));assert.equal(runtimeInfo(),null)
+  assert.equal(state().permission.mode,'default');assert.equal(state().sessions.some(x=>x.id==='v6-other-account'),false)
+  if(phase==='run1'){
+    assert.equal(db.active,oldId);assert.equal(db.projects.length,2)
+    assert.equal(db.sessions.find(x=>x.id===oldId).projectId,db.sessions.find(x=>x.id===secondId).projectId)
+    assert.equal(db.sessions.find(x=>x.id===chatId).projectId,null)
+    assert.equal(session().messages[0].text,prior[0].text)
+    assert.equal(state().sessions.find(x=>x.id===betaId).messages.length,0)
+    await until(()=>js('!!document.querySelector("#add-project")'),'project sidebar')
+    await shot('wide',1240,820);win.setSize(760,560);await wait(350)
+    if(!await js('!!document.querySelector("#add-project")'))await click('.sidebar-toggle')
+    await shot('narrow-drawer',760,560)
+    if(await js('!!document.querySelector(".rail-scrim")'))await click('.rail-scrim');else if(await js('!!document.querySelector("#add-project")'))await click('.sidebar-toggle')
+    await shot('narrow-main',760,560);win.setSize(1240,820);await wait(350)
+    if(!await js('!!document.querySelector("#add-project")'))await click('.sidebar-toggle')
+    const alpha=project('Alpha'),beta=project('Beta')
+    await click('[data-project-toggle="'+beta.id+'"]');await until(()=>beta.collapsed===true,'collapse');await until(()=>js('!document.querySelector('+JSON.stringify('[data-session-select="'+betaId+'"]')+')'),'collapsed row hidden')
+    await click('[data-project-toggle="'+beta.id+'"]');await until(()=>beta.collapsed===false,'expand')
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root('Gamma')]})
+    await click('#add-project');await until(()=>db.projects.length===3&&session().root===fs.realpathSync.native(root('Gamma')),'new project')
+    const gamma=project('Gamma'),gammaSession=session().id
+    await rename('project',gamma.id,'示例工具项目')
+    await rename('session',gammaSession,'预先命名的会话')
+    await send('V6_TITLE');await settled('V6_TITLE_OK');assert.equal(session().title,'预先命名的会话')
+    await click('[data-project-new="'+gamma.id+'"]');await until(()=>db.active!==gammaSession&&session().projectId===gamma.id,'new project chat')
+    const disposable=session().id
+    await menu('session',disposable,'archive');await until(()=>db.sessions.find(x=>x.id===disposable).archived&&db.active!==disposable,'archive chat')
+    await click('#archive-toggle');await click('[data-restore-row="'+disposable+'"]');await click('#library-back');await until(()=>!db.sessions.find(x=>x.id===disposable).archived,'restore chat')
+    await menu('project',gamma.id,'archive');await until(()=>gamma.archived===true&&session().projectId!==gamma.id,'archive project')
+    await click('#archive-toggle')
+    await click('[data-restore-row="'+gamma.id+'"]');await click('#library-back');await until(()=>gamma.archived===false,'restore project')
+    await click('#new-chat');await until(()=>session().projectId===null&&session().root===''&&db.active!==chatId,'rootless chat')
+    await assert.rejects(action('permission','full'),/有效项目/)
+    await select(oldId);assert.equal(session().messages[0].text,prior[0].text)
+    console.log('V6 PROJECT MIGRATION, SIDEBAR, NEW/RENAME/ARCHIVE/RESTORE, GENERAL CHAT OK')
+    await send('V6_DEFAULT_EDIT');const def=await approval();assert.equal(def.permissionMode,'default')
+    await click('#deny');await settled('V6_DEFAULT_EDIT_OK');assert.equal(read('Alpha','safe.txt'),'ORIGINAL')
+    await send('V6_LIVE_UPGRADE');const pendingLive=await approval();assert.equal(pendingLive.permissionMode,'default')
+    dialog.showMessageBox=async()=>({response:0})
+    await click('#later');await click('#permission');await click('#permission-full')
+    await until(()=>state().permission.mode==='full','live upgrade')
+    assert.equal(state().approval.id,pendingLive.id);assert.equal(state().approval.permissionMode,'default')
+    await action('approve',{id:pendingLive.id,allow:false});update()
+    await settled('V6_LIVE_UPGRADE_OK');assert.ok(!exists('Alpha','live-upgrade-denied.txt'));assert.equal(read('Alpha','note-live.txt'),'LIVE_UPGRADE_OK')
+    assert.ok(answer().tools.at(-1).approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    await modeDefault();console.log('V6 LIVE UPGRADE RETAINS PENDING MANUAL APPROVAL AND CONTINUES OK')
+    await send('V6_DEFAULT_TERMINAL');await approve(false);await settled('V6_DEFAULT_TERMINAL_OK')
+    await full(false);assert.equal(state().permission.mode,'default')
+    // A late native confirmation must not re-enable a grant after revocation.
+    let release,requested=false
+    dialog.showMessageBox=async()=>{requested=true;return await new Promise(r=>{release=r})}
+    const pending=action('permission','full');await until(()=>requested,'delayed confirmation')
+    await action('permission','default');release({response:0});await pending
+    assert.equal(state().permission.mode,'default')
+    await full(true)
+    await send('V6_FULL_FILE');await settled('V6_FULL_FILE_OK')
+    assert.equal(read('Alpha','safe.txt'),'FULL_EDITED');assert.ok(answer().tools[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    await send('V6_FULL_SHELL');await settled('V6_FULL_SHELL_OK');assert.ok(answer().tools[0].output.includes('FULL_TERMINAL'))
+    assert.ok(answer().tools[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    await until(()=>js('document.querySelector("#permission").textContent.includes("完整访问权限")'),'full permission visible');await shot('full-permission',1240,820)
+    await send('V6_FULL_ESCAPE');await settled('V6_FULL_ESCAPE_OK');assert.equal(fs.readFileSync(path.join(base,'outside.txt'),'utf8'),'OUTSIDE')
+    await send('V6_FULL_RISK');const risk=await approval();assert.equal(risk.permissionMode,'full');assert.match(risk.policyReason,/白名单|确认/)
+    await shot('approval-narrow',760,560,false);win.setSize(1240,820)
+    await click('#deny');await settled('V6_FULL_RISK_OK');assert.ok(!exists('Alpha','danger.txt'))
+    await send('V6_FULL_DELETE');await approve(false);await settled('V6_FULL_DELETE_OK');assert.equal(read('Alpha','delete-me.txt'),'KEEP_ME')
+    console.log('V6 DEFAULT MANUAL, EXPLICIT TEMPORARY FULL, AUTO SAFE FILE/TERMINAL, UNSAFE MANUAL OK')
+    await send('V6_FULL_CRASH');await until(()=>!state().busy,'full worker crash')
+    assert.equal(answer().runState,'interrupted');assert.equal(state().permission.mode,'default')
+    assert.equal(read('Alpha','full-crash.txt'),'FULL_CRASH_ONCE')
+    const crashTime=fs.statSync(path.join(root('Alpha'),'full-crash.txt')).mtimeMs
+    await assert.rejects(action('permission','full'),/中断尚待核对/)
+    await send('V6_FULL_CRASH_RECOVER');await approve(false);await settled('V6_FULL_CRASH_RECOVER_OK')
+    assert.equal(fs.statSync(path.join(root('Alpha'),'full-crash.txt')).mtimeMs,crashTime)
+    assert.equal(read('Alpha','safe.txt'),'FULL_EDITED')
+    await full(true)
+    console.log('V6 FULL WORKER CRASH REVOKES GRANT, RECOVERY REQUIRES NEW APPROVAL, NO REPLAY OK')
+
+    await send('V6_MIXED_DOWNGRADE');const mixed=await approval()
+    assert.equal(mixed.transaction.index,2);assert.equal(read('Alpha','safe.txt'),'FULL_EDITED')
+    assert.ok(answer().tools[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    await click('#approval-default');await until(()=>state().permission.mode==='default','downgrade without stopping chat')
+    const next=await approval();assert.equal(next.permissionMode,'default');assert.notEqual(next.id,mixed.id)
+    assert.equal(read('Alpha','safe.txt'),'FULL_EDITED');assert.equal(read('Alpha','package.json'),'{"name":"fixture"}')
+    await click('#deny');await settled('V6_LIVE_DOWNGRADE_OK');assert.ok(!exists('Alpha','live-downgrade.txt'))
+    await send('V6_DEFAULT_AFTER');await approve(true);await settled('V6_DEFAULT_AFTER_OK');assert.equal(read('Alpha','safe.txt'),'DEFAULT_AFTER')
+    assert.ok(answer().tools[0].approvals.some(a=>a.method==='manual'&&a.decision==='allowed'))
+    console.log('V6 LIVE DOWNGRADE CANCELS PENDING MIXED PATCH, CHAT CONTINUES, DEFAULT APPROVAL RESTORED OK')
+    await full(true);console.log('V6 FULL BEFORE CROSS-PROJECT OK');await select(betaId);assert.equal(state().permission.mode,'default')
+    await select(oldId);assert.equal(state().permission.mode,'default');console.log('V6 CROSS-PROJECT RESET OK')
+    await full(true);await select(secondId);assert.equal(state().permission.mode,'default');await select(oldId);console.log('V6 SAME-PROJECT THREAD RESET OK')
+    await full(true);await action('logout');update()
+    await action('login',other);update();assert.equal(db.profile,profile(other));assert.equal(state().permission.mode,'default')
+    assert.equal(state().projects.length,1);assert.ok(state().sessions.every(x=>![oldId,secondId,betaId,chatId].includes(x.id)))
+    assert.ok(session().messages.some(m=>m.text==='V6_OTHER_PRIVATE_FIXTURE'))
+    await action('logout');await action('login',key);update()
+    assert.equal(db.profile,profile(key));assert.equal(state().permission.mode,'default');assert.equal(project('Gamma').name,'示例工具项目')
+    assert.ok(state().sessions.every(x=>x.id!=='v6-other-account'))
+    await select(oldId);await full(true);assert.equal(state().permission.mode,'full')
+    const persisted=JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(record))).result)
+    assert.equal(persisted.permissionGrant,undefined);assert.equal(persisted.permission,undefined)
+    console.log('V6 PROJECT/SESSION/KEY SWITCH RESETS GRANT, ENCRYPTED PROJECT PERSISTENCE OK')
+    app.quit();return
+  }
+  if(phase==='run2'){
+    assert.equal(state().permission.mode,'default');assert.equal(db.projects.length,3)
+    assert.equal(project('Gamma').name,'示例工具项目')
+    assert.ok(db.sessions.some(x=>x.title==='预先命名的会话'&&x.messages.some(m=>m.text==='V6_TITLE_OK')))
+    assert.equal(db.sessions.find(x=>x.id===oldId).messages[0].text,prior[0].text)
+    assert.equal(read('Alpha','safe.txt'),'DEFAULT_AFTER')
+    assert.ok(db.sessions.find(x=>x.id===oldId).native)
+    await select(oldId)
+    await shot('reopened',1240,820)
+    console.log('V6 RESTART DEFAULT, PROJECT/HISTORY/NATIVE PERSISTED, NO AUTOMATIC WORKER OK')
+    console.log('MANBO V6 OFFLINE UI PASS');app.quit();return
+  }
+  throw Error('unexpected V6 test phase')
+}

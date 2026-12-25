@@ -1,0 +1,281 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import {createHash,randomUUID} from 'node:crypto'
+import {createTwoFilesPatch} from 'diff'
+import {workspaceRoot,safePath} from './workspace-paths.mjs'
+
+export const maxFileBytes=96*1024
+const maxFiles=8,maxEdits=16,maxReceiptBytes=24*1024*1024
+export const changeVersion=1
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
+const check=(ok,message)=>{if(!ok)throw Error(message)}
+const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true})
+function identity(s){return {dev:s.dev,ino:s.ino,mtimeMs:s.mtimeMs,ctimeMs:s.ctimeMs,mode:s.mode}}
+function equalIdentity(a,b){return !!a&&!!b&&a.dev===b.dev&&a.ino===b.ino&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs&&a.mode===b.mode}
+function snapshot(root,name,allowMissing=true){
+  const target=safePath(root,name,{kind:'file',allowMissing})
+  if(!target.stat)return {relative:target.relative,path:target.path,bytes:null,info:null}
+  check(target.stat.size<=maxFileBytes,'只支持 96 KiB 以内的 UTF-8 文本文件')
+  // Use an open handle and compare its identity with path checks before/after
+  // reading. This reduces path/replace races; it is not an OS write lock.
+  const fd=fs.openSync(target.path,'r')
+  try{
+    const a=fs.fstatSync(fd), bytes=fs.readFileSync(fd), b=fs.fstatSync(fd)
+    const current=safePath(root,name,{kind:'file'})
+    check(a.isFile()&&a.nlink===1&&bytes.length<=maxFileBytes&&equalIdentity(identity(target.stat),identity(a))&&
+      equalIdentity(identity(a),identity(b))&&equalIdentity(identity(b),identity(current.stat)),
+      '文件在读取期间已变化，请重新读取')
+    check(!bytes.includes(0),'不支持二进制文件')
+    utf8.decode(bytes)
+    return {relative:target.relative,path:target.path,bytes,info:{sha256:sha(bytes),length:bytes.length,identity:identity(b)}}
+  }finally{fs.closeSync(fd)}
+}
+function textBytes(value,label='文本'){
+  check(typeof value==='string'&&!value.includes('\0'),'无效'+label)
+  const b=Buffer.from(value,'utf8')
+  check(b.length<=maxFileBytes&&utf8.decode(b)===value,label+'过长或不是有效 UTF-8')
+  return b
+}
+function same(expected,actual,exact=true){
+  return expected===null?actual===null:!!actual&&expected.sha256===actual.sha256&&expected.length===actual.length&&
+    (!exact||equalIdentity(expected.identity,actual.identity))
+}
+function info(bytes){return bytes===null?null:{sha256:sha(bytes),length:bytes.length}}
+function withData(s){return s.info===null?null:{...s.info,data:s.bytes.toString('base64')}}
+function sameBytes(a,b){return a===null?b===null:b!==null&&a.equals(b)}
+function restoreBytes(entry){
+  if(entry===null)return null
+  check(typeof entry.data==='string','撤销原始内容不可用')
+  const b=Buffer.from(entry.data,'base64')
+  check(b.length===entry.length&&sha(b)===entry.sha256&&b.length<=maxFileBytes&&!b.includes(0),'撤销记录校验失败')
+  utf8.decode(b)
+  return b
+}
+function assertUnchanged(root,e,expected){
+  const current=snapshot(root,e.relative,true)
+  if(!same(expected,current.info,true))throw new Conflict('文件已变化，取消操作：'+e.relative)
+  return current
+}
+class Conflict extends Error{constructor(message){super(message);this.name='Conflict'}}
+class JournalFailure extends Error{constructor(){super('操作日志未能安全保存；不会继续写入或自动重试');this.name='JournalFailure'}}
+function validateReceipt(receipt){
+  check(receipt?.version===changeVersion&&Array.isArray(receipt.files)&&receipt.files.length<=maxFiles,'变更记录格式错误')
+}
+export function storedReceiptBytes(changes){
+  return (changes||[]).reduce((sum,r)=>sum+(r.files||[]).reduce((n,f)=>n+(f.before?.data?.length||0),0),0)
+}
+export function guardReceiptCapacity(changes,receipt){
+  const others=(changes||[]).filter(x=>x.id!==receipt.id)
+  check(storedReceiptBytes(others)+storedReceiptBytes([receipt])<=(receipt.kind==='undo'?maxReceiptBytes:16*1024*1024),'本会话撤销历史空间不足，请新建会话后继续')
+}
+export function discardBackups(receipt){
+  for(const file of receipt.files||[])if(file.before)delete file.before.data
+}
+function makeReceipt(root,plans,kind,sourceId){
+  return {version:changeVersion,id:randomUUID(),root,kind,sourceId,createdAt:Date.now(),state:'prepared',
+    files:plans.map(p=>({path:p.relative,before:withData(p.before),after:info(p.after),state:'planned'}))}
+}
+function buildPlan(root,tool,args){
+  const inputs=tool==='write_file'?[{path:args.path,operation:'write',newText:args.content}]:
+    tool==='edit_file'?[{path:args.path,operation:'replace',oldText:args.oldText,newText:args.newText}]:args.edits
+  check(Array.isArray(inputs)&&inputs.length>0&&inputs.length<=maxEdits,'补丁需要 1 至 '+maxEdits+' 项精确修改')
+  const map=new Map()
+  for(const edit of inputs){
+    check(edit&&typeof edit==='object'&&!Array.isArray(edit)&&typeof edit.path==='string','修改项格式错误')
+    const operation=edit.operation||'replace'
+    check(['replace','create','delete','write'].includes(operation)&&(tool==='write_file'||operation!=='write'),'不支持的补丁操作')
+    const initial=snapshot(root,edit.path,true),key=initial.relative.toLowerCase()
+    let p=map.get(key)
+    if(!p){
+      check(map.size<maxFiles,'单个补丁最多涉及 '+maxFiles+' 个文件')
+      p={relative:initial.relative,before:initial,after:initial.bytes,operations:[]};map.set(key,p)
+    }else{
+      check(operation==='replace'&&p.operations.every(o=>o==='replace'),'同一文件只允许连续精确替换')
+      check(same(p.before.info,initial.info,true),'准备修改时文件发生变化')
+    }
+    if(operation==='replace'){
+      check(p.after!==null,'要编辑的文件不存在')
+      const old=edit.oldText,newText=edit.newText
+      check(typeof old==='string'&&old.length>0,'精准编辑必须提供非空、唯一匹配的原片段')
+      textBytes(old,'原片段');textBytes(newText,'新片段')
+      const source=utf8.decode(p.after),index=source.indexOf(old)
+      check(index!==-1,'找不到精确原片段：'+p.relative+'；请先读取文件并保留原换行')
+      check(source.indexOf(old,index+1)===-1,'原片段出现多次：'+p.relative+'；请提供足够上下文以唯一匹配')
+      p.after=textBytes(source.slice(0,index)+newText+source.slice(index+old.length),'编辑结果')
+    }else if(operation==='create'){
+      check(p.after===null,'文件已存在，不能创建：'+p.relative)
+      p.after=textBytes(edit.newText,'新文件')
+    }else if(operation==='delete'){
+      check(p.after!==null,'要删除的文件不存在')
+      check(textBytes(edit.oldText,'删除前完整文本').equals(p.after),'删除必须提供与文件完全一致的原文本：'+p.relative)
+      p.after=null
+    }else p.after=textBytes(edit.newText,'文件内容')
+    p.operations.push(operation)
+  }
+  return [...map.values()].filter(p=>!sameBytes(p.before.bytes,p.after))
+}
+function prepareUndo(root,original){
+  validateReceipt(original)
+  check(original.root===root&&original.state==='applied'&&original.kind!=='undo'&&!original.undoPending,'该变更当前不能撤销')
+  return original.files.map(file=>{
+    const current=snapshot(root,file.path,true)
+    if(!same(file.after,current.info,true))throw new Conflict('撤销冲突：文件已在其他操作中改变或被替换：'+file.path+'，未修改任何文件')
+    return {relative:current.relative,before:current,after:restoreBytes(file.before),operations:['undo']}
+  })
+}
+function diffFor(p){
+  const before=p.before.bytes===null?'':utf8.decode(p.before.bytes),after=p.after===null?'':utf8.decode(p.after)
+  const patch=createTwoFilesPatch(p.relative,p.relative,before,after,p.before.bytes===null?'新建':'修改前',p.after===null?'删除':'修改后',{context:4,timeout:600})
+  check(patch&&Buffer.byteLength(patch)<=256*1024,'差异过大，请拆分修改')
+  return patch
+}
+// Single-file rename is atomic on the selected filesystem; no portable
+// compare-and-swap exists for external editors. Recheck immediately before
+// rename/unlink, and never overwrite a create target using rename.
+function replaceFile(root,p,expected,to){
+  const current=assertUnchanged(root,p,expected)
+  if(to===null){fs.unlinkSync(current.path);return}
+  const parent=path.dirname(current.path),tmp=path.join(parent,'.manbo-tmp-'+randomUUID())
+  let fd=null,created=false
+  try{
+    fd=fs.openSync(tmp,'wx',current.info?.identity.mode??0o666);created=true
+    fs.writeFileSync(fd,to);fs.fsyncSync(fd);fs.closeSync(fd);fd=null
+    const reread=assertUnchanged(root,p,expected)
+    if(expected===null){
+      // Publish a new file without ever replacing an externally created target.
+      fs.linkSync(tmp,reread.path)
+      fs.unlinkSync(tmp);created=false
+    }else{
+      fs.renameSync(tmp,reread.path);created=false
+    }
+  }finally{
+    if(fd!==null)try{fs.closeSync(fd)}catch{}
+    if(created)try{fs.unlinkSync(tmp)}catch{}
+  }
+}
+async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
+  if(!plans.length)return {text:'内容相同',receipt:null}
+  const diffs=plans.map(diffFor),receipt=makeReceipt(root,plans,kind,sourceId)
+  diffs.forEach((patch,i)=>{
+    const body=patch.slice(patch.indexOf('@@ '))
+    receipt.files[i].stats={added:(body.match(/^\+/gm)||[]).length,removed:(body.match(/^-/gm)||[]).length}
+  })
+  const durable=async()=>{if(hooks.checkpoint){try{if(await hooks.checkpoint(receipt)===false)throw new JournalFailure()}catch(e){if(e instanceof JournalFailure)throw e;throw new JournalFailure()}}}
+  const safeFinalize=async()=>{try{await durable()}catch(e){if(e instanceof JournalFailure)throw e;throw new JournalFailure()}}
+  await durable()
+  receipt.state='approving';await durable()
+  for(let i=0;i<plans.length;i++){
+    const p=plans[i],f=receipt.files[i]
+    if(signal.aborted||!await ask({kind:'file',title:p.relative,detail:diffs[i],create:p.before.bytes===null,delete:p.after===null,
+      transaction:{id:receipt.id,index:i+1,total:plans.length,undo:kind==='undo'}})){
+      receipt.state='rejected'
+      for(const file of receipt.files)file.state='not_applied'
+      discardBackups(receipt);await durable()
+      return {text:'用户拒绝，未写入。整个变更未执行，请勿重试。',receipt}
+    }
+    f.state='approved';await durable()
+  }
+  try{
+    signal.throwIfAborted()
+    for(const p of plans)assertUnchanged(root,p,p.before.info)
+  }catch(e){
+    receipt.state='conflict'
+    for(const file of receipt.files)file.state='not_applied'
+    discardBackups(receipt);await durable()
+    return {text:'变更取消，未执行任何写入：'+e.message,receipt}
+  }
+  receipt.state='applying';await durable()
+  const applied=[]
+  let currentIndex=-1,operationAttempted=false
+  try{
+    for(let i=0;i<plans.length;i++){
+      currentIndex=i;operationAttempted=false
+      signal.throwIfAborted()
+      const p=plans[i],f=receipt.files[i]
+      assertUnchanged(root,p,p.before.info)
+      f.state='writing';await durable()
+      signal.throwIfAborted()
+      assertUnchanged(root,p,p.before.info)
+      operationAttempted=true
+      replaceFile(root,p,p.before.info,p.after)
+      const after=snapshot(root,p.relative,true)
+      check(same(f.after,after.info,false),'写入后内容校验失败：'+p.relative)
+      f.after=after.info;f.state='applied';applied.push(i);operationAttempted=false
+      await durable()
+    }
+    receipt.state='applied';await durable()
+    return {text:'变更已完成：'+plans.map(p=>p.relative).join('、'),receipt}
+  }catch(e){
+    // A failed durability boundary or failed filesystem call can leave a
+    // partially performed operation. Never speculate or replay it.
+    if(e instanceof JournalFailure){
+      if(currentIndex>=0&&receipt.files[currentIndex].state==='writing')receipt.files[currentIndex].state='unknown'
+      receipt.state='unknown';try{await durable()}catch{}
+      throw e
+    }
+    if(operationAttempted&&currentIndex>=0){
+      const p=plans[currentIndex],f=receipt.files[currentIndex]
+      // If a filesystem call threw, only declare no change when the exact
+      // pre-image identity and contents are still present.
+      try{
+        const now=snapshot(root,p.relative,true)
+        if(same(p.before.info,now.info,true))f.state='not_applied'
+        else f.state='unknown'
+      }catch{f.state='unknown'}
+    }else if(currentIndex>=0&&receipt.files[currentIndex].state==='writing')receipt.files[currentIndex].state='not_applied'
+    for(const f of receipt.files)if(f.state==='planned'||f.state==='approved')f.state='not_applied'
+    let uncertain=receipt.files.some(f=>f.state==='unknown')
+    // Revert known completed entries only if their exact post-image still
+    // exists; these are the same user-approved transaction's rollback.
+    try{
+      receipt.state='rolling_back';await durable()
+      for(const i of applied.reverse()){
+        const p=plans[i],f=receipt.files[i]
+        try{
+          assertUnchanged(root,p,f.after)
+          f.state='rolling_back';await durable()
+          replaceFile(root,p,f.after,p.before.bytes)
+          const restored=snapshot(root,p.relative,true)
+          check(same(p.before.info,restored.info,false),'回滚内容无法验证')
+          f.state='rolled_back';await durable()
+        }catch(rollbackError){
+          if(rollbackError instanceof JournalFailure)throw rollbackError
+          f.state='unknown';uncertain=true;await durable()
+        }
+      }
+      receipt.state=uncertain?'partial':applied.length?'rolled_back':'conflict'
+      if(!uncertain)discardBackups(receipt)
+      await safeFinalize()
+    }catch{
+      receipt.state='unknown';try{await durable()}catch{}
+      throw new JournalFailure()
+    }
+    return {text:uncertain?'变更部分完成或结果未知，请核对工作区；不会自动重试。':
+      applied.length?'变更失败，已校验并回滚本次已写入的文件。':'变更取消，未执行任何写入：'+e.message,receipt}
+  }
+}
+export async function applyFileChanges(workspace,tool,args,ask,signal,hooks){
+  signal.throwIfAborted()
+  const root=workspaceRoot(workspace),plans=buildPlan(root,tool,args)
+  const result=await transact(root,plans,tool,ask,signal,hooks)
+  if(result.receipt?.state==='applied'&&tool==='write_file')result.text='已写入 '+plans[0].relative
+  if(result.receipt?.state==='applied'&&tool==='edit_file')result.text='已编辑 '+plans[0].relative
+  if(result.receipt&&!['applied','rejected'].includes(result.receipt.state))throw Object.assign(Error(result.text),{changeReceipt:result.receipt})
+  return result
+}
+export async function undoFileChange(workspace,original,ask,signal,hooks){
+  signal.throwIfAborted()
+  const root=workspaceRoot(workspace),plans=prepareUndo(root,original)
+  const result=await transact(root,plans,'undo',ask,signal,hooks,original.id)
+  if(result.receipt?.state==='applied')result.text='已撤销变更：'+plans.map(p=>p.relative).join('、')
+  return result
+}
+export function readTextFile(workspace,name,startLine,endLine){
+  const root=workspaceRoot(workspace),s=snapshot(root,name,false)
+  const text=utf8.decode(s.bytes)
+  if(startLine===undefined&&endLine===undefined)return text
+  const lines=text.split(/\r\n|\n|\r/)
+  const first=startLine??1,last=endLine??Math.min(lines.length,first+199)
+  check(Number.isInteger(first)&&Number.isInteger(last)&&first>0&&last>=first&&last-first<1000&&first<=lines.length,'行号范围无效（一次最多 1000 行）')
+  return '文件 '+s.relative+'，第 '+first+'-'+Math.min(last,lines.length)+' / '+lines.length+' 行（显示行号，不属于原文本）\n'+lines.slice(first,last).map((l,i)=>(first+i)+': '+l).join('\n')
+}

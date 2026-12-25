@@ -1,0 +1,22 @@
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$root=Split-Path $PSScriptRoot
+if(!(Test-Path -LiteralPath (Join-Path $root 'desktop\interaction-panel.jsx'))){throw 'Wrong project'}
+$dir=Join-Path $env:TEMP ('manbo-p65-ui-'+[guid]::NewGuid().ToString('N'));New-Item -Path $dir -ItemType Directory | Out-Null
+$prior=$env:MANBO_P65_UI_FIXTURE
+try {
+ $env:MANBO_P65_UI_FIXTURE=$dir
+ foreach($f in 'index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dir}
+ $bun=(Get-Command bun.exe -ErrorAction SilentlyContinue|Select-Object -First 1).Source
+ if(!$bun){throw 'Install Bun 1.4.2 and add bun.exe to PATH'}
+ & $bun build (Join-Path $PSScriptRoot 'ui.jsx') --target=browser --minify --outfile (Join-Path $dir 'ui.js')
+ if($LASTEXITCODE -ne 0){throw 'Renderer bundle failed'}
+ $exe=Join-Path $root 'node_modules\electron\dist\electron.exe'
+ $stdout=Join-Path $dir 'ui.log';$stderr=Join-Path $dir 'stderr.log'
+ $p=Start-Process -FilePath $exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'verify-p65-ui.cjs')+'"') -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+ $null=$p.Handle
+ if(!$p.WaitForExit(60000)){throw "Fixture timeout; logs $dir"}
+ $p.Refresh();Get-Content -Encoding UTF8 -LiteralPath $stdout,$stderr
+ if($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $stdout -SimpleMatch 'P65 RENDERER OK' -Quiet)){throw "Fixture failed; $dir"}
+ "Synthetic renderer screenshots: $dir"
+}finally{[Environment]::SetEnvironmentVariable('MANBO_P65_UI_FIXTURE',$prior,'Process')}

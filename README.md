@@ -1,0 +1,96 @@
+# Manbo Forge
+
+Manbo Forge 是面向 Windows 的开源 AI Agent 桌面客户端，基于 OpenCode SDK 构建，接入 ManboAPI 提供的对话模型。它在同一个桌面工作空间内组织项目、聊天、工具操作和多 Agent 协同。
+
+当前源码基线：**0.18.3**。本仓库仅包含客户端源码及构建、测试所需的材料；不包含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
+
+## 下载与安装
+
+- 下载入口：[dl.manbo.cloud](https://dl.manbo.cloud/)
+- 发布附件：[CNB Releases](https://cnb.cool/manbo-forge/releases)
+
+适用于 Windows 11 x64（其他 Windows 版本未在本次源码发布中确认）。下载对应版本的 Setup EXE，核对发布页面公布的完整性校验值（SHA-256），按安装向导选择目录。为了兼容既有安装与历史数据，内部可执行文件仍名为 `Manbo Agent.exe`。
+
+**签名状态：** 现行 0.18.3 安装包未获得可信 Windows Authenticode 签名，正式可信自动更新源尚未配置，因此自动更新保持禁用。Windows 可能显示未知发布者提示；请勿关闭系统防护、绕过安全警告或将来历不明的证书导入系统。不能确认来源时，请不要运行安装包。详见 [SIGNING.md](SIGNING.md)。历史二进制附件与当前整理后的源码是两个独立交付物；当前源码可重新构建，不声明与历史附件的字节级一致性。
+
+## 快速开始
+
+1. 首次启动选择 ManboAPI 账号授权登录，或填写自己的 API Key。客户端使用 `https://api.manbo.cloud/v1` 获取可用模型并发起对话。账号授权会在浏览器打开官方授权页面；核对地址后再确认。
+2. 新建项目并选择计划操作的本地工作目录；创建会话并选择账号具有权限的对话模型。
+3. 描述目标。Agent 可以阅读项目、搜索内容、提出文件编辑、执行 PowerShell 命令、访问网页或协同其他 Agent。查看操作记录、差异与审批信息后再决定。
+4. 默认权限建议保持开启。确实需要时，可在当前会话切换到完整访问权限；此授权只减少符合范围的常规确认，仍有敏感操作审批，并非系统级沙箱。
+5. 在设置中管理模型、协同成员、Skills、MCP、网页及电脑操作能力。模型调用（包括自动摘要标题和协同调用）可能产生 ManboAPI 费用，详见账户使用量。
+
+## 功能
+
+| 模块 | 说明 |
+| --- | --- |
+| 项目与会话 | 项目分组、会话历史、搜索和归档恢复、自动总结式标题、手动重命名 |
+| Agent Runtime | OpenCode SDK 原生会话、流式输出、任务停止与独立执行 |
+| 工具操作 | 文件读写与搜索、精准编辑、多文件补丁、Git Diff、撤销、PowerShell 终端审批 |
+| 协同 | 根据模型及用户定义的成员能力分配任务、查看执行进度及成员之间的沟通 |
+| 调研 | 公共 GitHub 仓库检索、网页搜索、来源标识、基于同一证据集的多模型分析；来源标识不等于全自动事实核验 |
+| 网页与电脑 | 内置浏览器、受控页面交互及手动接管；对受支持的 Windows 窗口进行受控操作 |
+| 扩展 | Skills、项目指令（AGENTS.md）与 MCP |
+| 账号 | API Key 或支持的设备授权登录、模型目录、余额及用量 |
+
+> 重要：Manbo Forge 会根据批准的操作使用当前 Windows 用户权限，不应将应用审批视为操作系统级安全隔离。不要授权陌生命令、未知 MCP 服务或不可信网页操作，不要将口令、API Key、私钥等发给模型。详见 [SECURITY.md](SECURITY.md) 和 [PRIVACY.md](PRIVACY.md)。
+
+## 从源码构建
+
+### 环境
+
+- Windows 11 x64，PowerShell
+- Bun **1.4.2** 与 Node.js **24.16.0**，均可在 PATH 中执行
+- Git（获取源码）；可选离线 HTTPS 回归还需要 OpenSSL 命令（Git for Windows 通常自带；亦可设置 `MANBO_TEST_OPENSSL`）。
+- 使用 `bun.lock` 锁定的依赖（Electron **45.8.2**）。首次获取依赖、Electron 及打包工具需要网络；测试自身不需要真实账号或模型费用。
+
+在仓库根目录执行：
+
+```powershell
+bun --version
+node --version
+bun install --frozen-lockfile --registry https://registry.npmjs.org
+bun run prepare:electron
+./run.ps1 test
+bun run check
+bun run build
+```
+
+开发模式运行（将启动真实应用，无自动注入测试数据；存量安装和开发模式共用本地应用身份，请避免同时开启）：
+
+```powershell
+bun run desktop
+```
+
+正常开发模式可能连接 ManboAPI，读取现有的本地应用资料。只验证代码时，请用离线测试入口而不是已登录的实际应用。主动发起在线模型测试、登录或对话需自行提供合法凭证，并确认可能的用量费用。不要将凭证写入源码。
+
+### 构建未签名 Windows 安装包
+
+```powershell
+$env:MANBO_OUTPUT = Join-Path $PWD ('manbo-installer-' + [guid]::NewGuid().ToString('N'))
+bun run installer
+```
+
+输出包含在新建目录 `manbo-installer-*/release/` 中，并带有安装包摘要清单。使用明确的新建输出目录，防止覆盖本地安装或此前产物。该命令仅构建本地候选包，不自动安装或发布，也不会启用正式自动更新。发布二进制还需要完成独立的签名、依赖许可和分发审查。
+
+### 源码结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `desktop/` | Electron 主进程、UI、IPC、工具审批、Agent worker、浏览器运行时、构建与离线测试 |
+| `desktop/assets/` | Manbo Forge 图标资源 |
+| `src/` | ManboAPI 接入与基础 SDK 测试工具 |
+| `package.json` / `bun.lock` | 开发依赖与锁文件 |
+
+开发贡献：[CONTRIBUTING.md](CONTRIBUTING.md)。安全问题：[SECURITY.md](SECURITY.md)。
+
+## 许可证
+
+本仓库中 Manbo Forge 的原创客户端源码采用 [MIT License](LICENSE)。所使用的第三方库、运行时和组件遵循其各自的许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。MIT 不代表所有打包组件均采用 MIT，也不自动赋予 ManboAPI 服务的访问、使用或再分发权限。
+
+## English
+
+Manbo Forge is an open-source Windows AI agent client powered by OpenCode SDK and ManboAPI. It provides project-based conversations, reviewable file and terminal actions, multi-agent coordination, source-aware research, controlled browser/desktop interaction, Skills and MCP.
+
+The client source is MIT-licensed; third-party components retain their own licenses. See the Windows build instructions above. Published v0.18.3 installers are unsigned; automatic updates are disabled until a trusted signing and distribution process exists. Tool approvals are application-level controls, not an OS sandbox.

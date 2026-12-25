@@ -1,0 +1,23 @@
+# Build products and dependency/tool caches
+/node_modules/
+/build/
+/artifacts/
+/manbo-installer-*/
+/manbo-portable-*/
+/.cache/
+/.tmp/
+coverage/
+*.tsbuildinfo
+# Never publish credentials, encrypted sessions or local debugging profiles
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.dat
+*.log
+.manbo/
+desktop/.manbo-package-*
+.DS_Store
+Thumbs.db
