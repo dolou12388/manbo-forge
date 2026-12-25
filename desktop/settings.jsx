@@ -25,13 +25,16 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
   const options=models.map(m=><option key={m} value={m}>{m}</option>)
   return <dialog ref={ref} aria-label="设置" className="preferences" onCancel={e=>{e.preventDefault();close()}}>
     <nav aria-label="设置分类">
-      {state.busy&&<button onClick={close}>{state.awaiting?'等待审批 · 返回对话':'任务运行中 · 返回对话'}</button>} 
-      <button id="settings-back" onClick={close}><ArrowLeft/>返回应用</button>
-      <label className="pref-search"><Search/><input placeholder="搜索设置" aria-label="搜索设置" value={query} onChange={e=>filter(e.target.value)}/></label>
-      {!matches.length&&<p>没有匹配的设置</p>}
-      {matches.map(([id,label,Icon,group],i)=><React.Fragment key={id}>
-        {matches[i-1]?.[3]!==group&&<h3>{group}</h3>}
-        <button id={id+'-open'} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)}><Icon/>{label}</button></React.Fragment>)}
+      <div className="pref-nav-top">
+        <button id="settings-back" onClick={close} title={state.busy?(state.awaiting?'等待审批 · 返回对话':'任务运行中 · 返回对话'):'返回应用'}><ArrowLeft/>{state.busy?(state.awaiting?'返回待审批对话':'返回任务'):'返回应用'}</button>
+        <label className="pref-search"><Search/><input placeholder="搜索设置" aria-label="搜索设置" value={query} onChange={e=>filter(e.target.value)}/></label>
+      </div>
+      <div className="pref-nav-links">
+        {!matches.length&&<p>没有匹配的设置</p>}
+        {matches.map(([id,label,Icon,group],i)=><React.Fragment key={id}>
+          {matches[i-1]?.[3]!==group&&<h3>{group}</h3>}
+          <button id={id+'-open'} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)} title={label}><Icon/><span>{label}</span></button></React.Fragment>)}
+      </div>
     </nav>
     <div className="pref-scroll" key={page}><div className="pref-content">
       {page==='profile'&&<section className="pref-profile">
@@ -40,23 +43,33 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
         <div className="profile-counts">{[[state.projects.length,'项目'],[state.sessions.length,'会话'],[state.sessions.reduce((sum,s)=>sum+s.messageCount,0),'消息']].map(([n,label])=><div key={label}><b>{n}</b>{label}</div>)}</div>
         <button onClick={()=>navigate('account')}><Wallet/>查看余额和消费记录</button>
       </section>}
-      {page==='general'&&<>
+      {page==='general'&&<section className="pref-general">
         <h1>常规</h1>
-        {typeof state.autoSessionTitles==='boolean'&&<>
-          <label className="pref-row">自动总结会话标题<input type="checkbox" id="auto-session-titles" aria-describedby="auto-session-titles-note" checked={state.autoSessionTitles} disabled={titleSaving} onChange={e=>toggleTitleGeneration(e.target.checked)}/></label>
-          <p id="auto-session-titles-note">新会话首次成功回复后，使用会话模型和首条请求的有限文本，额外生成一次简短标题（可能产生少量模型费用）。手动改名优先，直接检索不会增加模型请求。</p>
-        </>}
-        <label className="pref-row">全局网页搜索<select id="search-engine" value={state.searchEngine} disabled={!!state.tasks.length} onChange={e=>run('searchEngine',e.target.value)}>
-          {Object.entries(engines).map(([id,e])=><option key={id} value={id}>{e.label}</option>)}
-        </select></label>
-        <p>所有会话的 /search 和主 Agent 共用这个引擎。用 /bing、/baidu 或 /ddg 可临时切换。直接命令不调用模型，搜索词会发送给所选网站。</p>
-        <label className="pref-row">当前会话模型<select value={session.model} disabled={!!state.busy||!models.length} onChange={e=>run('model',e.target.value)}>{options}</select></label>
-        <div className="pref-row">工作空间<span>{session.root||'独立聊天'}</span></div>
-        <label className="pref-row">当前权限（全局默认）<select id="global-permission" value={state.permission?.globalMode||'default'} onChange={e=>run('globalPermission',e.target.value)}>
-          <option value="default">默认权限</option><option value="full">完整访问权限</option>
-        </select></label>
-        <p>适用于当前账号未设置独立权限的所有对话。对话输入框中的权限设置仅覆盖该对话，可随时恢复“跟随全局默认”。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前对话使用独立配置。':''} 高风险操作及 MCP、浏览器和电脑操控始终需要批准。</p>
-      </>}
+        <section className="pref-setting-group" aria-labelledby="pref-defaults">
+          <h2 id="pref-defaults">默认设置</h2>
+          {typeof state.autoSessionTitles==='boolean'&&<div className="pref-row pref-setting-row">
+            <div className="pref-setting-info"><label htmlFor="auto-session-titles">自动总结会话标题</label><small id="auto-session-titles-note">首次成功回复后，用会话模型和首条请求的有限文本生成标题，可能产生额外模型费用。手动改名优先，直接检索不生成标题。</small></div>
+            <input className="pref-toggle" type="checkbox" id="auto-session-titles" aria-describedby="auto-session-titles-note" checked={state.autoSessionTitles} disabled={titleSaving} onChange={e=>toggleTitleGeneration(e.target.checked)}/>
+          </div>}
+          <div className="pref-row pref-setting-row">
+            <div className="pref-setting-info"><label htmlFor="search-engine">网页搜索引擎</label><small id="search-engine-note">用于 /search 和主 Agent。直接命令不调用模型，搜索词会发送至所选网站。</small></div>
+            <select id="search-engine" aria-describedby="search-engine-note" title="可用 /bing、/baidu、/ddg 临时切换" value={state.searchEngine} disabled={!!state.tasks.length} onChange={e=>run('searchEngine',e.target.value)}>
+              {Object.entries(engines).map(([id,e])=><option key={id} value={id}>{e.label}</option>)}
+            </select>
+          </div>
+          <div className="pref-row pref-setting-row">
+            <div className="pref-setting-info"><label htmlFor="global-permission">默认权限</label><small id="global-permission-note">适用未设置独立权限的会话；高风险操作、MCP、浏览器和电脑操控仍需批准。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前会话使用独立权限。':''}</small></div>
+            <select id="global-permission" aria-describedby="global-permission-note" title="适用于未设置独立权限的会话" value={state.permission?.globalMode||'default'} onChange={e=>run('globalPermission',e.target.value)}>
+              <option value="default">默认权限</option><option value="full">完整访问权限</option>
+            </select>
+          </div>
+        </section>
+        <section className="pref-setting-group" aria-labelledby="pref-session">
+          <h2 id="pref-session">当前会话</h2>
+          <label className="pref-row pref-setting-row">模型<select aria-label="当前会话模型" value={session.model} disabled={!!state.busy||!models.length} onChange={e=>run('model',e.target.value)}>{options}</select></label>
+          <div className="pref-row pref-setting-row">工作空间<span title={session.root||'独立聊天'}>{session.root||'独立聊天'}</span></div>
+        </section>
+      </section>}
       {page==='updates'&&<UpdateSettings state={state} run={run}/>}
       {page==='interaction'&&<InteractionPanel key={session.id} state={state} run={run} onOpenBrowser={onOpenBrowser}/>}
       {page==='team'&&<AgentTeamSettings {...{state,session,team,setTeam,run}}/>}

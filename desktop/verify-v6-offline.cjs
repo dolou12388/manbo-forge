@@ -78,7 +78,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     const target=db.sessions.find(s=>s.id===id),p=db.projects.find(x=>x.id===target?.projectId)
     if(p?.collapsed){await click('[data-project-toggle="'+p.id+'"]');await until(()=>!p.collapsed,'expand before selection')}
     await click('[data-session-select="'+id+'"]');await until(()=>db.active===id,'select session')
-    await until(()=>js('document.querySelector(".breadcrumb strong")?.title==='+JSON.stringify(target.title)),'rendered active conversation')
+    await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(id)+'&&document.querySelector(".breadcrumb strong")?.title==='+JSON.stringify(target.title)),'rendered active conversation')
     await wait(200)
   }
   async function menu(kind,id,which){
@@ -93,7 +93,9 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
   async function full(accept=true){
     const before=decisions
     assert.equal(state().permission.mode,'default');assert.equal(state().permission.available,true,JSON.stringify(state().permission))
-    await until(()=>js('document.querySelector("#permission")?.textContent.includes("默认权限")&&!document.querySelector("#send")?.title.includes("停止")'),'default visible and idle')
+    const configuredFull=state().permission.configuredMode==='full'
+    await until(()=>js('document.querySelector("#permission")?.textContent.includes("默认权限")&&!document.querySelector("#permission").classList.contains("elevated")&&!document.querySelector("#send")?.title.includes("停止")'),'effective default visible and idle')
+    if(configuredFull)assert.match(await js('document.querySelector("#permission")?.title||""'),/已设置完整访问.*实际使用默认权限/,'revoked grant explicitly shown despite retained preference')
     await wait(200)
     dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.message,/完整访问/);assert.equal(opts.defaultId,1);decisions++;return {response:accept?0:1}}
     if(!await js('!!document.querySelector("#permission-full")'))await click('#permission')
@@ -148,7 +150,25 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await click('#archive-toggle')
     await click('[data-restore-row="'+gamma.id+'"]');await click('#library-back');await until(()=>gamma.archived===false,'restore project')
     await click('#new-chat');await until(()=>session().projectId===null&&session().root===''&&db.active!==chatId,'rootless chat')
-    await assert.rejects(action('permission','full'),/有效项目/)
+    // Independent new chat can select a full preference. It must not receive
+    // a workspace grant until its first explicit valid folder assignment.
+    const independent=session().id
+    await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(independent)),'rendered rootless conversation')
+    dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.detail,/本次只保存对话权限配置/);return {response:0}}
+    await click('#permission');await until(()=>js('!!document.querySelector("#permission-full")'),'rootless permission menu')
+    assert.equal(await js('document.querySelectorAll(".permission-menu [role=menuitemradio]").length'),2)
+    assert.equal(await js('document.querySelector("#permission-default").getAttribute("aria-checked")'),'true')
+    assert.equal(await js('!!document.querySelector("#permission-inherit")'),false)
+    await click('#permission-full')
+    await until(()=>state().permission.configuredMode==='full','rootless full preference')
+    assert.equal(state().permission.mode,'default')
+    assert.equal(state().permission.available,false);assert.equal(state().permission.configAvailable,true)
+    assert.equal(session().permissionOverride.pending,true)
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root('Gamma')]})
+    await action('folder');update()
+    assert.equal(session().id,independent);assert.equal(state().permission.mode,'full')
+    assert.equal(session().permissionOverride.pending,undefined)
+    console.log('V6 ROOTLESS CHAT PREF, FIRST EXPLICIT WORKSPACE BIND OK')
     await select(oldId);assert.equal(session().messages[0].text,prior[0].text)
     console.log('V6 PROJECT MIGRATION, SIDEBAR, NEW/RENAME/ARCHIVE/RESTORE, GENERAL CHAT OK')
     await send('V6_DEFAULT_EDIT');const def=await approval();assert.equal(def.permissionMode,'default')
@@ -228,8 +248,16 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await select(oldId);await modeDefault();assert.equal(state().permission.overrideMode,'default');assert.equal(state().permission.globalMode,'full')
     await select(betaId);assert.equal(state().permission.mode,'full')
     await select(oldId);assert.equal(state().permission.mode,'default')
-    await click('#permission');await click('#permission-inherit')
+    await click('#permission');await until(()=>js('!!document.querySelector("#permission-default")'),'two permission choices')
+    assert.equal(await js('document.querySelectorAll(".permission-menu [role=menuitemradio]").length'),2)
+    assert.equal(await js('document.querySelector("#permission-default").getAttribute("aria-checked")'),'true')
+    assert.equal(await js('!!document.querySelector("#permission-inherit")'),false)
+    await click('#permission')
+    // Preserve the internal compatibility API without exposing a third
+    // option in the production permission menu.
+    await action('permission','inherit');update()
     await until(()=>state().permission.mode==='full'&&state().permission.overrideMode==='inherit','inherit global')
+    await until(()=>js('document.querySelector("#permission")?.textContent.includes("完整访问权限")'),'inherited global mode displayed directly')
     await globalMode('default');assert.equal(state().permission.mode,'default')
     await select(betaId);assert.equal(state().permission.mode,'default')
     await globalMode('full');assert.equal(state().permission.mode,'full')

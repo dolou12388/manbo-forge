@@ -53,7 +53,7 @@ function TeamIcon({status}){
 
 function CompactTeam({rows,stop,live}){
   return <div className="team-progress team-compact">
-    <div className="team-header"><GitBranch/>并行助手<span>{rows.filter(r=>r.status==='已完成').length} / {rows.length} 完成</span></div>
+    <div className="team-header"><GitBranch/>协同<span>{rows.filter(r=>r.status==='已完成').length} / {rows.length} 完成</span></div>
     {rows.map((r,i)=><details key={i}>
       <summary><TeamIcon status={r.status}/><strong>{r.name}</strong><small>{r.model}</small><span>{r.status}</span><ChevronRight/></summary>
       {r.capability&&<p className="tw-capability">擅长：{r.capability}</p>}
@@ -118,7 +118,7 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[]}){
   return <details className="team-progress tw-shell" open={open}>
     <summary className="tw-launch" aria-expanded={open} onClick={e=>{e.preventDefault();toggle()}}>
       <GitBranch aria-hidden="true"/><strong>协同</strong><span className="tw-legend">{legend}</span>
-      <span className="tw-action">{open?'收起':'查看分工'}</span><ChevronRight aria-hidden="true" className="tw-chevron"/>
+      <ChevronRight aria-hidden="true" className="tw-chevron"/>
     </summary>
     {open&&<div className="tw-layout">
       <div className="tw-tabs" ref={tabs} role="tablist" aria-label="协同成员">
@@ -129,15 +129,14 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[]}){
       <div key={selected} className="tw-pane" id={uid+'-panel'} role="tabpanel" tabIndex={0} aria-labelledby={uid+'-member-'+selected}>
         {isPeer?<PeerTranscript data={answer} live={live}/>:<>
         <div className="tw-meta"><span>{isMain?'主 Agent · 汇总':'只读助手'}</span><span>{(isMain?model:row.model)||'未记录模型'}</span><span>{isMain?mainStatus:row.status}</span>{!isMain&&phaseLabel(row.phase)&&<span>{phaseLabel(row.phase)}</span>}</div>
-        {isMain?<><h3>汇总分工结果</h3>
-          {answer?.text?<button type="button" className="tw-jump" onClick={goToAnswer}>查看本轮主回复<ChevronRight/></button>:
-            <p className="tw-empty">{live?'主回复会显示在对话中。':'本轮没有主回复。'}</p>}
+        {isMain?<>{answer?.text?<button type="button" className="tw-jump" onClick={goToAnswer}>查看本轮主回复<ChevronRight/></button>:
+            <p className="tw-empty">{live?'正在汇总…':'本轮没有主回复。'}</p>}
         </>:<>
           {row.capability&&<p className="tw-capability">擅长：{row.capability}</p>}
           <h3>{row.task||row.name}</h3>
           <MemberEvidence record={row.researchEvidence} sources={researchSources}/>
-          {row.result?<div className="tw-report-wrap"><h4>{peers?'最近一次助手报告':'助手报告'}</h4><p className="tw-report">{row.result}</p></div>:
-            <p className="tw-empty">{row.status==='分析中'?'分析中，报告将在完成后显示。':row.status==='等待中'?'等待开始。':'这位助手未返回报告。'}</p>}
+          {row.result?<div className="tw-report-wrap"><h4>{peers?'最近一次报告':'报告'}</h4><p className="tw-report">{row.result}</p></div>:
+            <p className="tw-empty">{row.status==='分析中'?'分析中…':row.status==='等待中'?'等待开始':'未返回报告'}</p>}
           <PeerRounds row={row}/>
           {reads.length>0&&<details className="tw-reads"><summary><ChevronRight/>只读操作 <b>{reads.length}</b></summary>
             <ol>{reads.map((r,i)=><li key={i}><details className="tw-read"><summary><span>{readNames[r.name]||r.name}</span><code>{readPreview(r)||r.name}</code></summary>

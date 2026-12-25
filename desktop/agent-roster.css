@@ -55,3 +55,65 @@
 .ar-validation,.ar-status,.ar-notice:not(:empty) {margin:7px 0 0}
 .tw-shell .tw-pane p.tw-capability,.team-compact p.tw-capability {padding:0;margin:3px 0;color:#576667;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){.ar-fields{grid-template-columns:minmax(0,1fr)}.ar-list li{grid-template-columns:minmax(0,1fr)}.ar-actions{justify-self:start}.ar-settings .ar-mode-fields{margin-left:0}.ar-settings h1{margin-bottom:16px}}
+
+/* Settings: use grouped rows and clear control hierarchy rather than separate help blocks. */
+.preferences .pref-nav-links button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preferences .pref-nav-top button{font-weight:500}
+.pref-general .pref-setting-group+.pref-setting-group{margin-top:26px}
+.pref-general .pref-setting-group h2{font-size:15px;font-weight:600;margin:0 0 3px}
+.pref-general .pref-setting-group{border-bottom:1px solid var(--line)}
+.pref-general .pref-setting-row{padding:13px 0;align-items:center;border-top:1px solid var(--line);border-bottom:0;gap:20px}
+.pref-setting-info{flex:1 1 auto;min-width:0;display:grid;gap:4px}
+.pref-setting-info small{font-size:12px;font-weight:400;line-height:1.6;color:var(--muted);max-width:460px;overflow-wrap:anywhere}
+.pref-general .pref-setting-row select{flex:0 1 180px;min-width:132px;max-width:46%;padding:7px 10px;font-size:13px}
+.pref-general .pref-setting-row>span{font-size:13px;text-align:right;overflow-wrap:anywhere}
+.preferences input.pref-toggle[type=checkbox]{appearance:none;position:relative;display:inline-block;width:36px;height:21px;background:#d9ded8;border:1px solid #bfc7bf;border-radius:50px;flex:none;cursor:pointer;box-sizing:border-box;vertical-align:middle}
+.preferences input.pref-toggle[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 2px #0002}
+.preferences input.pref-toggle[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+.preferences input.pref-toggle[type=checkbox]:checked::after{left:17px}
+.preferences input.pref-toggle[type=checkbox]:disabled{opacity:.52;cursor:default}
+.preferences input.pref-toggle[type=checkbox]:focus-visible{outline-offset:3px}
+.ar-settings .ar-turn h2{margin:0 0 10px}
+.ar-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:#f1f3f0;border-radius:10px;border:1px solid var(--line);padding:3px}
+.ar-choice label{position:relative;display:grid;place-items:center;min-width:0;min-height:36px;padding:0;border-radius:7px;cursor:pointer;font-size:13px;color:#5b665b;overflow:hidden}
+.ar-choice label input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.ar-choice label:has(input:checked){background:white;box-shadow:0 1px 3px #2b342320;color:#303b31;font-weight:600}
+.ar-choice label:has(input:disabled){opacity:.55;cursor:default}
+.ar-choice label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+.ar-mode-fields{border:1px solid var(--line);border-radius:10px;padding:7px 12px;margin:10px 0 0}
+.ar-mode-fields .pref-row{min-height:42px;padding:7px 0}
+.ar-mode-fields .pref-row select{padding:7px 9px}
+.ar-mode-fields .ar-peer-setting{padding-top:3px}
+.ar-peer-setting .ar-peer-note{margin:3px 0 5px}
+.ar-mode-fields .ar-mode b{font-size:13px}
+.ar-manual-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;border:0}
+.ar-manual-fields .pref-assistant{border:1px solid var(--line);border-radius:10px;padding:12px;margin:0;min-width:0}
+.ar-manual-fields h3{font-size:14px;font-weight:600;margin:0 0 7px}
+.ar-manual-fields .pref-row{display:grid;align-content:start;gap:4px;min-height:0;font-size:12px;line-height:1.5;padding:5px 0;min-width:0}
+.ar-manual-fields .pref-row select{width:100%;max-width:100%;font-size:13px}
+.ar-manual-fields .ar-pool{margin:5px 0 8px;font-size:12px;line-height:1.45}
+.ar-manual-fields textarea{font-size:13px;min-height:82px;padding:8px;line-height:1.5}
+.ar-head{align-items:center}
+.agent-roster .ar-empty{align-items:center}
+.agent-roster .ar-empty svg{margin:0}
+.ar-actions label{margin-right:7px}
+.ar-actions .pref-toggle{transform:scale(.84);transform-origin:right center}
+.ar-editor .ar-editor-foot label .pref-toggle{transform:scale(.9);transform-origin:left center}
+@media(max-width:780px){
+ .preferences[open]{grid-template-rows:auto minmax(0,1fr)}
+ .preferences nav{display:grid;gap:6px;padding:8px 12px;overflow:visible;min-width:0}
+ .preferences .pref-nav-top{display:flex;align-items:center;gap:12px}
+ .preferences .pref-nav-top button{min-height:34px;padding:6px 8px;flex:none}
+ .preferences .pref-search{display:flex;flex:1;margin:0;padding:5px 9px;height:34px;min-width:0;border-radius:9px}
+ .preferences .pref-nav-links{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+ .preferences .pref-nav-links button{width:100%;justify-content:flex-start;min-width:0;margin:0;padding:7px 8px;gap:5px;font-size:12px}
+ .preferences .pref-nav-links svg{width:15px;height:15px;flex:none}
+ .preferences .pref-content{padding-top:22px}
+ .preferences .pref-content h1{margin-bottom:18px}
+}
+@media(max-width:550px){
+ .preferences .pref-nav-links{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .pref-general .pref-setting-row{gap:10px}
+ .pref-general .pref-setting-row select{min-width:110px;max-width:44%}
+ .ar-manual-fields{grid-template-columns:minmax(0,1fr)}
+}

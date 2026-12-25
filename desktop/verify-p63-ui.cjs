@@ -129,7 +129,7 @@ ipcMain.handle('action',(e,t,v,owner)=>{
  state.sessions[0].messages.push({role:'assistant',id:'links',text:'相关资料：[示例链接](https://links.example.test/article)'})
  update();await click('.message-browser-link');assert.equal(b.tabs.length,2);assert.equal(b.origin,'https://links.example.test')
  await click('#ix-dock-settings');await until(()=>has('#interaction-panel'),'browser settings');assert.equal(await has('#browser-dock'),false);assert.equal(b.nativeVisible,false)
- assert.ok((await get('#interaction-panel')).includes('允许使用内置浏览器（全局）'));assert.equal(await js('document.querySelector("#ix-browser-enable").checked'),true)
+ assert.equal(await js('document.querySelector("#ix-browser-enable").getAttribute("aria-label")'),'允许使用内置浏览器（全局）');assert.equal(await js('document.querySelector("#ix-browser-enable").checked'),true)
  assert.equal(await has('#ix-url'),false,'new settings contains policy, not the actual browser')
  assert.equal(await js('document.querySelector("#ix-browser-vision").checked'),false)
  await click('#settings-back');await until(()=>b.nativeVisible,'restore from settings')

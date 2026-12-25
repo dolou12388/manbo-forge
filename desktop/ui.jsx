@@ -1,8 +1,9 @@
 import {FORGE_NAME,Mark,Brand,ForgeLoginArt} from './forge-brand.jsx'
 import {HistoryImages,ImageDraft,ImageLightbox,ImagePicker,useImageComposer} from './image-composer.jsx'
 import {imageSendIssue} from './image-input.mjs'
-import {DocumentDraft,DocumentPicker,DocumentPreview,HistoryDocuments,useDocumentComposer} from './document-composer.jsx'
+import {AttachmentNotice,DocumentDraft,DocumentPicker,DocumentPreview,HistoryDocuments,useDocumentComposer} from './document-composer.jsx'
 import {documentSendIssue,isImageFile,planAttachments} from './document-input.mjs'
+import {useAttachmentDrop} from './attachment-drop.jsx'
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
@@ -18,7 +19,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Plus,MessageSquare,FolderOpen,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,
+import {Plus,MessageSquare,FolderOpen,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
   X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw} from 'lucide-react'
 
 const api=window.manbo
@@ -38,7 +39,6 @@ function Login({run,local,device,warning}){
         <button type="button" id="browser" className="primary" disabled={loading} onClick={async()=>{wait(true);await run('browser');wait(false)}}>{loading?'正在连接…':'使用 ManboAPI 账号登录'}<ArrowRight/></button>
         <button type="button" className="local" disabled={loading} id="manual" onClick={()=>mode(true)}><KeyRound/>使用 API Key</button>
         <small><ShieldCheck/>在系统浏览器中完成账号授权</small></>:<>
-      <p>使用 ManboAPI 密钥连接模型</p>
       <label htmlFor="key">API Key</label>
       <div className="key"><KeyRound/><input id="key" type={show?'text':'password'} autoComplete="off" placeholder="sk-…" value={key} onChange={e=>set(e.target.value)} />
         <button type="button" title={show?'隐藏':'显示'} onClick={()=>reveal(!show)}>{show?<EyeOff/>:<Eye/>}</button></div>
@@ -131,7 +131,7 @@ function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false}){
   const mixed=approvals.some(x=>x.method==='manual')
   const expanded=view[detailKey]??!!t.live
   return <details className={'tool-event'+(critical?' uncertain':'')} data-operation-tool={detailKey} open={expanded}>
-    <summary onClick={e=>{if(e.defaultPrevented)return;e.preventDefault();setView(detailKey,!expanded)}}><ChevronRight className="detail-chevron"/><span className="tool-name">{toolName}</span>{!interaction&&<code title={String(t.label||'')}>{String(t.label||'')}</code>}{auto&&<span className="auto-badge" title={mixed?'部分项目内操作自动批准，其他操作经确认':'按当前会话权限自动批准'}>{mixed?'部分自动':'自动批准'}</span>}<span className={'tool-status'+(running?' running':'')}><Icon className={running?'spin':''}/>{status}</span>
+    <summary onClick={e=>{if(e.defaultPrevented)return;e.preventDefault();setView(detailKey,!expanded)}}><ChevronRight className="detail-chevron"/><span className="tool-name">{toolName}</span>{!interaction&&<code title={String(t.label||'')}>{String(t.label||'')}</code>}{auto&&<span className="auto-badge" title={mixed?'部分项目内操作自动批准，其他操作经确认':'按当前会话权限自动批准'}>{mixed?'部分自动':'自动批准'}</span>}<span className={'tool-status'+(running?' running':'')} title={status} aria-label={status}><Icon className={running?'spin':''} aria-hidden="true"/>{status!=='已完成'&&status}</span>
       {change?.undoable&&<button className="undo-action" data-undo={change.id} disabled={locked} title="审阅并撤销这项变更" onClick={e=>{e.preventDefault();e.stopPropagation();run('undo',change.id)}}>撤销</button>}</summary>
     {expanded&&<>
       {approvals.some(x=>x.method==='site_read'&&x.decision==='allowed')&&<div className="tool-grant-note"><ShieldCheck/>已按本轮网站读取授权执行。</div>}
@@ -164,10 +164,10 @@ function OperationGroup({m,items,working,changes,locked,run,turnKey,view,setView
   return <div className={'operation-group'+(attention?' has-critical':'')+(isWorking?' is-working':'')} data-turn-key={turnKey}>
     <button className="operation-toggle" aria-expanded={expanded} data-operation-turn={turnKey} onClick={()=>setView(groupKey,!expanded)}>
       <ChevronRight className={expanded?'expanded':''}/><span className="operation-count">操作记录 · {items.length} 项</span>
-      <span className="operation-label">{isWorking?'处理中':attention?'已结束':'已完成'}</span>
+      {(isWorking||attention)&&<span className="operation-label">{isWorking?'处理中':'已结束'}</span>}
       {!!skillUses.length&&<span className="operation-skills" title={skillUses.map(x=>(x.source==='project'?'项目 · ':'全局 · ')+(x.name||x.id)).join('；')}><Puzzle/>已加载 {skillUses.length} 项技能</span>}
       {attention&&<span className="operation-critical" title={critical.map(r=>r.status).join('；')+(turnIssue?'；'+turnIssue:'')}><AlertCircle/>{attentionCount>0?attentionCount+' 项需注意 · ':''}{kinds.join(' / ')}</span>}
-      {!attention&&(isWorking?<LoaderCircle className="spin operation-icon"/>:<CheckCircle2 className="operation-icon"/>)}
+      {!attention&&(isWorking?<LoaderCircle className="spin operation-icon" aria-label="处理中"/>:<CheckCircle2 className="operation-icon" role="img" aria-label="已完成"><title>已完成</title></CheckCircle2>)}
     </button>
     {expanded?<div className="operation-list">{rows.map(r=>renderRow(r,false))}</div>:preview.length>0?<div className="operation-preview">{preview.map(r=>renderRow(r,true))}</div>:null}
   </div>
@@ -272,7 +272,7 @@ function SkillsManager({state,run,close}){
     </section>
   }
   return <div className="shade"><article id="skills-manage" className="skills-manager" role="dialog" aria-modal="true" aria-labelledby="skills-title">
-    <div className="skills-header"><div><h2 id="skills-title"><Puzzle/>技能与项目指令</h2><p>{projectVisible?'启停设置保存在当前会话中，项目同名技能优先。':'管理当前独立聊天的全局技能，启停设置仅在当前会话中保存。'}</p></div><div className="skills-header-actions">
+    <div className="skills-header"><div><h2 id="skills-title"><Puzzle/>技能与项目指令</h2><p>仅本会话生效{projectVisible?' · 项目同名技能优先':''}</p></div><div className="skills-header-actions">
       <button id="skills-refresh" className="icon-btn" aria-label="刷新技能列表" title="刷新技能列表" disabled={locked} onClick={()=>act('skillsRefresh',undefined,'refresh')}><RefreshCw className={pending==='refresh'?'spin':''}/></button><button id="skills-close" className="icon-btn" aria-label="关闭" title="关闭" onClick={close}><X/></button>
     </div></div>
     <div className="skills-toolbar"><div className="skills-search"><Search/><input id="skills-search" aria-label="搜索技能" placeholder="搜索技能" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="icon-btn" title="清除搜索" aria-label="清除搜索" onClick={()=>setQuery('')}><X/></button>}</div>{selectedCount>0&&<span className="skills-selected-count"><CheckCircle2/>{selectedCount} 项已选用于下次任务</span>}</div>
@@ -288,7 +288,7 @@ function SkillsManager({state,run,close}){
         {instructionIssues.map((i,n)=><div key={'instruction'+n}><strong>{i.relative||'项目指令'}{i.scope?' · '+i.scope:''}</strong><p>{i.message}</p></div>)}
       </div></details>}
     </div>
-    <div className="skills-footer"><ShieldCheck/><p>加载技能或项目指令时，必要内容可能发送给当前模型。不自动运行脚本、不扩大权限；本会话一旦读取本地指令或技能，写入与命令仍需逐项确认（包括后续任务及完整访问），防止历史参考内容间接触发修改。</p></div>
+    <div className="skills-footer"><ShieldCheck/><p>技能和指令内容可能发送给模型，不自动执行脚本。读取后，本会话的写入和命令仍需逐项批准（包括完整访问和后续任务）。</p></div>
   </article></div>
 }
 function SkillSelection({skills,locked,onOpen}){
@@ -388,7 +388,7 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
         </div>
       })}
       <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="新建不关联工作区的聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
-      {general.length?general.map(chat=><ChatRow key={chat.id} chat={chat}/>):!q&&<p className="empty-chat rootless-empty">不关联本地文件的会话</p>}
+      {general.map(chat=><ChatRow key={chat.id} chat={chat}/>)}
       {q&&!general.length&&!activeProjects.some(p=>projectMatches(p)||sessions.some(c=>c.projectId===p.id&&!c.archived&&matches(c)))&&<p className="search-empty">没有匹配的项目或会话</p>}
     </nav>
     <div className="side-utilities"><button id="archive-toggle" className={'side-destination'+(view==='archive'?' selected':'')} aria-current={view==='archive'?'page':undefined} onClick={()=>showLibrary('archive')}><Archive/>归档{archivedCount>0&&<small>{archivedCount}</small>}</button>
@@ -402,26 +402,33 @@ function Permissions({state,s,project,run}){
   const [open,setOpen]=useState(false),ref=useRef()
   const full=state.permission?.mode==='full'
   const override=state.permission?.overrideMode||'inherit'
-  const globalFull=state.permission?.globalMode==='full'
-  const configuredFull=state.permission?.configuredMode==='full'
+  const configuredFull=(state.permission?.configuredMode||state.permission?.mode)==='full'
+  const pendingFull=configuredFull&&!full
+  const rootless=!s.root&&!s.projectId
+  // A rootless conversation displays its saved preference so users can
+  // configure it before choosing a project. A bound project displays its
+  // actual scoped grant, including when recovery has revoked that grant.
+  const displayFull=rootless?configuredFull:full
+  const pendingReason=s.recoveryAvailable?'恢复期间实际使用默认权限':!s.root||!s.projectId?'未连接项目，实际使用默认权限':'工作区授权暂不可用，实际使用默认权限'
   const scope=state.permission?.projectName||project?.name||''
   useEffect(()=>{
     function close(e){if(e.key==='Escape'||(!e.key&&!ref.current?.contains(e.target)))setOpen(false)}
     document.addEventListener('pointerdown',close);document.addEventListener('keydown',close)
     return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}
   },[])
-  useEffect(()=>setOpen(false),[s.id])
+  // The conversation surface is keyed by session; this control remounts on
+  // navigation. Avoid a post-mount effect that could dismiss a user's first
+  // fast click before the permission menu becomes visible.
   async function choose(mode){setOpen(false);await run('permission',mode)}
-  const source=override==='inherit'?'跟随全局默认':'当前对话独立配置'
+  const source=override==='inherit'?'全局默认':'当前对话配置'
   return <div className="permission-picker" ref={ref}>
-    <button id="permission" className={'permission-button'+(full?' elevated':'')} aria-expanded={open} title={(full?'完整访问权限':'默认权限')+' · '+source+(configuredFull&&!full?'（当前工作区或恢复状态暂不允许完整访问）':'')} onClick={()=>setOpen(v=>!v)}>
-      {full?<ShieldAlert/>:<ShieldCheck/>}<span>{full?'完整访问权限':'默认权限'}</span><ChevronDown className="tiny"/>
+    <button id="permission" className={'permission-button'+(full?' elevated':rootless&&pendingFull?' permission-configured':'')} aria-expanded={open} title={(displayFull?'完整访问权限':'默认权限')+' · '+source+(pendingFull?' · 已设置完整访问；'+pendingReason:'')} onClick={()=>setOpen(v=>!v)}>
+      {displayFull?<ShieldAlert/>:<ShieldCheck/>}<span>{displayFull?'完整访问权限':'默认权限'}</span><ChevronDown className="tiny"/>
     </button>
-    {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">当前对话的权限</div>
-      <button id="permission-inherit" role="menuitem" className={override==='inherit'?'chosen':''} onClick={()=>choose('inherit')}><ShieldCheck/><span><strong>跟随全局默认</strong><small>{globalFull?'完整访问权限':'默认权限'} · 使用常规设置中的配置。</small></span>{override==='inherit'&&<Check/>}</button>
-      <button id="permission-default" role="menuitem" className={override==='default'?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>仅此对话 · 修改文件和执行终端命令时确认。</small></span>{override==='default'&&<Check/>}</button>
-      <button id="permission-full" role="menuitem" className={override==='full'?'chosen':''} disabled={!full&&(state.permission?.available===false||!s.root||!s.projectId||state.stopping)} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>仅此对话 · 经确认后减少常规项目操作审批。</small></span>{override==='full'&&<Check/>}</button>
-      <p>{scope?'范围：'+scope:'选择项目后可申请完整访问。'} · {source}。聊天运行中可切换，待审批操作不会自动授权。<br/>删除、撤销、浏览器、电脑及高风险操作仍需批准。</p>
+    {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">本对话权限</div>
+      <button id="permission-default" role="menuitemradio" aria-checked={!displayFull} className={!displayFull?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>写入和终端命令需确认</small></span>{!displayFull&&<Check/>}</button>
+      <button id="permission-full" role="menuitemradio" aria-checked={displayFull} className={displayFull?'chosen':''} disabled={state.permission?.configAvailable===false||!!s.recoveryAvailable||!!state.stopping} title={s.recoveryAvailable?'请先以默认权限核对中断任务':state.permission?.configAvailable===false?'当前工作区授权不可验证':undefined} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>{!s.root||!s.projectId?'连接有效项目后减少常规审批':'减少常规项目操作审批'}</small></span>{displayFull&&<Check/>}</button>
+      <p>{scope?'范围：'+scope+(pendingFull?' · '+pendingReason:''):pendingFull?pendingReason:'未连接项目，无工作区授权'}<br/>待审批请求不会自动授权；删除、撤销、MCP、浏览器、电脑及高风险操作仍需批准。</p>
     </div>}
   </div>
 }
@@ -429,7 +436,8 @@ function Permissions({state,s,project,run}){
 
 function Desktop({state,run}){
   const [page,setPage]=useState(null),[team,setTeam]=useState(freshTeam),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null)
-  const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[narrow,setNarrow]=useState(window.innerWidth<820)
+  const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[viewportWidth,setViewportWidth]=useState(window.innerWidth)
+  const narrow=viewportWidth<820
   const [operationView,setOperationView]=useState({})
   const setView=(key,open)=>setOperationView(previous=>previous[key]===open?previous:{...previous,[key]:open})
   const s=state.sessions.find(x=>x.id===state.active)
@@ -527,7 +535,8 @@ function Desktop({state,run}){
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
   const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&(!reviewing||inlineReview)
-  useEffect(()=>{if(showDock&&innerWidth<1240)collapse(true)},[showDock])
+  useEffect(()=>{if(showDock&&viewportWidth<1240)collapse(true)},[showDock,viewportWidth])
+  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
@@ -550,7 +559,7 @@ function Desktop({state,run}){
     input.current?.focus()
     requestAnimationFrame(()=>{const el=input.current;if(el&&document.activeElement===el)el.setSelectionRange(el.value.length,el.value.length)})
   }
-  useEffect(()=>{const resize=()=>setNarrow(window.innerWidth<820);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[])
+  useEffect(()=>{const resize=()=>setViewportWidth(window.innerWidth);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[])
   useEffect(()=>{follow.current=true;input.current?.focus();setWorkspacePanel(false);navigate(null);setTeam(freshTeam());setRename(null);if(narrow)collapse(true)},[s?.id])
   useEffect(()=>{if(narrow)collapse(true)},[narrow])
   useEffect(()=>{if(follow.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight},[state])
@@ -612,9 +621,10 @@ function Desktop({state,run}){
         <button onClick={()=>openTasks(pending.length?'pending':'active')}>管理任务</button>
       </div>}
       {state.warning&&<div className="top-warning"><AlertCircle/>{state.warning}</div>}
-      <div className="conversation-stage"><section className="feed" ref={feed} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<90}}>
+      <div className={'conversation-stage'+(drop.over?' mf-drop-active':'')} key={s.id} data-drop-session={s.id} {...drop.props}>
+        {drop.over&&<div className="mf-drop-overlay" role="status"><Paperclip/>松开添加附件</div>}
+        <section className="feed" ref={feed} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<90}}>
         {!messages.length?<div className="welcome"><div className="welcome-mark"><Mark/></div><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
-          <p>{s.root?'提个任务，或从下面的建议开始。':'从一个问题开始，也可以连接本地项目。'}</p>
           {s.root&&<div className="welcome-suggestions">{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
             <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
         </div>:<div className="thread">{messages.map((m,i)=><Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={m.role==='user'&&!!(m.attachments?.length||m.documents?.length)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)}/>)}</div>}
@@ -624,9 +634,12 @@ function Desktop({state,run}){
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
         {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
-        <div className={'composer'+(full?' composer-elevated':'')+(images.over?' mf-dropping':'')} {...images.dropProps}>
-          <ImageDraft key={s.id} refs={refs} sessionId={s.id} images={images} preview={previewImage} capability={state.imageCapability} command={command} team={team.enabled||team.auto} blocked={attachmentWorking}/>
-          <DocumentDraft key={s.id+':documents'} refs={docRefs} documents={documents} preview={previewDocument} command={command} team={team.enabled||team.auto} blocked={attachmentWorking}/>
+        <div className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
+          {(refs.length>0||docRefs.length>0||images.view.note||documents.view.note)&&<div className="composer-attachments">
+            <ImageDraft key={s.id} refs={refs} sessionId={s.id} images={images} preview={previewImage} blocked={attachmentWorking}/>
+            <DocumentDraft key={s.id+':documents'} refs={docRefs} documents={documents} preview={previewDocument} blocked={attachmentWorking}/>
+          </div>}
+          <AttachmentNotice images={refs} documents={docRefs} capability={state.imageCapability} command={command} team={team.enabled||team.auto}/>
           <SkillSelection skills={state.skills} locked={locked} onOpen={()=>navigate('skills')}/>
           {(team.enabled||team.auto)&&<div className="team-chip"><button disabled={locked} onClick={()=>navigate('team')}><Users/>{teamProblem?'协同配置待调整':peerTurn?'成员联调 · 最多 '+rosterLimit+' 名助手 · 额外计费':rosterTurn?'按能力分工 · 最多 '+rosterLimit+' 名助手 · 额外计费':team.auto?'自动调度 · 最多 '+team.limit+' 名助手 · 额外计费':'手动分工 · 2 名助手 · 额外计费'}</button><button aria-label="取消并行分析" onClick={()=>setTeam({...team,enabled:false,auto:false,peerCollaboration:false})}><X/></button></div>}
           {!refs.length&&!docRefs.length&&!attachmentWorking&&!images.view.failed&&!documents.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
@@ -642,7 +655,7 @@ function Desktop({state,run}){
             <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
-        <div className={'composer-hint'+(full?' elevated':'')}><ShieldCheck/>{!modelReady?'请在模型菜单刷新目录，或在网页确认令牌分组。':full?'完整访问已启用；危险操作及读取本地指令或技能后的写入与命令仍需批准。':state.interaction?.browser?.open||state.interaction?.computer?.target?'可按网站授权本轮读取，其他操作逐次审批。':s.root?'文件修改与终端命令需要批准。':'未连接工作区。'}</div>
+        {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'高风险操作及读取本地指令后的写入、终端仍需批准。':s.recoveryAvailable?'恢复期间按默认权限执行。':'已设置完整访问，连接项目后生效。'}</div>}
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
     </main>

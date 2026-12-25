@@ -45,7 +45,7 @@ export function McpPanel({state,run,close,project}){
       <small>使用独立临时目录。脚本请写绝对路径，参数中不要填写密钥。</small></>}
       <footer><button type="button" disabled={busy} onClick={()=>{set(null);fail('')}}>取消</button><button className="primary" disabled={busy}>保存配置</button></footer>
     </form>:<>
-      <p>连接仅在当前会话生效。逐项启用工具，每次调用均需审批。</p>
+      <p>仅本会话连接 · 工具调用逐项审批。</p>
       {state.mcp.map(c=><section key={c.id}>
         <b>{c.name} · {c.scope==='global'?'全局':'项目'}</b>
         <small>{c.connected?'已连接 · '+c.tools.length+' 个工具':'未连接'} · {c.url||c.command}</small>

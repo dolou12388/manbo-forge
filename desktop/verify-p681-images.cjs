@@ -63,9 +63,10 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   }
   const apply=async(type,v)=>{await action(type,v);update()}
   const fresh=async(m=model)=>{await apply('newChat');await apply('model',m);await until(()=>js('!!document.querySelector("textarea")'),'composer available');return db.active}
-  async function drops(kind,arr){
+  async function drops(kind,arr,target=".composer"){
+    if(kind==='drop')await until(()=>js('!!document.querySelector('+JSON.stringify(target)+')&&document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(db.active)),'active conversation drop surface')
     const data=arr.map(b=>b.toString('base64'))
-    const code='(()=>{const dt=new DataTransfer();for(const b of '+JSON.stringify(data)+'){dt.items.add(new File([Uint8Array.from(atob(b),c=>c.charCodeAt(0))],"reference.png",{type:"image/png"}))}; const inp=document.querySelector("#image-picker"); const cmp=document.querySelector(".composer");const txt=document.querySelector("textarea");'
+    const code='(()=>{const dt=new DataTransfer();for(const b of '+JSON.stringify(data)+'){dt.items.add(new File([Uint8Array.from(atob(b),c=>c.charCodeAt(0))],"reference.png",{type:"image/png"}))}; const inp=document.querySelector("#image-picker"); const cmp=document.querySelector('+JSON.stringify(target)+');const txt=document.querySelector("textarea");'
       +(kind==='picker'?'inp.files=dt.files;inp.dispatchEvent(new Event("change",{bubbles:true}));':kind==='paste'?'const ev=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(ev,"clipboardData",{value:dt});txt.dispatchEvent(ev);':'cmp.dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,cancelable:true}));')+'})()'
     await js(code)
   }
@@ -148,7 +149,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   const b=await fresh()
   assert.notEqual(b,a);assert.equal(draft().length,0)
   const blocked=await call('preview',b,ordered[0],true);assert.ok(blocked.error,'cross-session preview refused')
-  await drops('drop',[pair[0]]);await until(()=>draft().length===1,'B drop accepted while A waits')
+  await drops('drop',[pair[0]],'.welcome');await until(()=>draft().length===1,'B welcome drop accepted while A waits')
   const bDraft=ids()
   await apply('select',a);await until(()=>!!state().approval,'pending approval restored')
   await ui('#allow');await settled('P681_EDIT_VERIFIED')
@@ -160,7 +161,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   privacy();assert.deepEqual(ids(),newDraft)
   await until(()=>js('document.querySelector("textarea")?.value==="运行中起草的新需求"'),'old completion preserved new text and new image')
   await ok(await call('draft',a,[]))
-  pass('real SDK hash/order across read/edit tool rounds; approval precedes mutation; new drafts and background task isolated')
+  pass('real SDK hash/order across read/edit tool rounds; approval precedes mutation; welcome drop and background task isolated')
   await submitText('P681_TEXTNEXT do not send images again');await settled('P681_TEXT_ONLY_OK')
   await apply('select',b);assert.deepEqual(ids(),bDraft)
   await textValue('');await ui('#send');await until(()=>session().messages.length>0,'image-only turn');await settled('P681_IMAGE_ONLY_OK')
@@ -204,7 +205,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await apply('logout');await apply('browser');assert.equal(db.profile,'user-71');assert.equal(external.length,1)
   await apply('model',model);assert.equal(state().imageCapability.status,'unknown','unknown model may be tried directly')
   const cross=await call('preview',db.active,ordered[0],true);assert.ok(cross.error,'foreign account cannot resolve old id')
-  await drops('drop',[pair[1]]);await until(()=>draft().length===1,'signed-in account drop')
+  await drops('drop',[pair[1]],'.welcome');await until(()=>draft().length===1,'signed-in account welcome drop')
   await textValue('');await ui('#send');await until(()=>session().messages.length>0,'account turn admitted');await settled('P681_IMAGE_ONLY_OK')
   pass('account device auth and API-key separate synthetic identities use true SDK image sends')
   await apply('logout');await apply('login',key);await apply('select',a);assert.deepEqual(ids(),pending)

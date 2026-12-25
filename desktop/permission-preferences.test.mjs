@@ -2,7 +2,7 @@ import {test,expect,afterEach} from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope} from './permission-preferences.mjs'
+import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
 import {permissionDecision} from './permission-policy.mjs'
 const roots=[]
 function setup(){
@@ -45,7 +45,7 @@ test('rootless/recovery/changed project/scope and cross profile fail closed; cla
  expect(permissionDecision({grant:configuredPermissionScope(db,a),scope:configuredPermissionScope(db,a),info:{kind:'browser'}}).auto).toBe(false)
  a.recovery=['turn'];expect(configuredPermissionScope(db,a)).toBeNull();delete a.recovery
  a.projectId='invalid';expect(configuredPermissionScope(db,a)).toBeNull();a.projectId='p-a'
- db.active=c.id;expect(configuredPermissionScope(db,c)).toBeNull();expect(()=>setSessionPermissionPreference(db,c,'full')).toThrow()
+ db.active=c.id;expect(configuredPermissionScope(db,c)).toBeNull();setSessionPermissionPreference(db,c,'full');expect(permissionPreferences(db,c).configuredMode).toBe('full');expect(configuredPermissionScope(db,c)).toBeNull()
  db.active=b.id;db.profile='user-2'
  expect(permissionPreferences(db,b).globalMode).toBe('default')
  expect(configuredPermissionScope(db,b)).toBeNull()
@@ -59,4 +59,22 @@ test('corrupt overrides and forged inactive sessions never broaden permission',(
  expect(()=>setSessionPermissionPreference(db,b,'full')).toThrow()
  expect(()=>setSessionPermissionPreference(db,a,'unsafe')).toThrow()
  expect(()=>setGlobalPermissionPreference(db,'unsafe')).toThrow()
+})
+
+test('independent chat can confirm full preference without any project grant; bind only its first explicitly chosen workspace',()=>{
+ const {a,b,c,db}=setup()
+ db.active=c.id;setSessionPermissionPreference(db,c,'full')
+ expect(c.permissionOverride.pending).toBe(true)
+ expect(permissionPreferences(db,c).overrideMode).toBe('full')
+ expect(configuredPermissionScope(db,c)).toBeNull()
+ expect(bindPendingPermissionPreference(db,c)).toBe(false)
+ c.projectId=a.projectId;c.root=a.root
+ // Without explicit binding, even an assigned root does not silently authorize.
+ expect(configuredPermissionScope(db,c)).toBeNull()
+ expect(bindPendingPermissionPreference(db,c)).toBe(true)
+ expect(configuredPermissionScope(db,c)?.sessionId).toBe(c.id)
+ expect(c.permissionOverride.pending).toBeUndefined()
+ c.projectId='changed';expect(bindPendingPermissionPreference(db,c)).toBe(false)
+ expect(configuredPermissionScope(db,c)).toBeNull()
+ db.active=b.id;expect(permissionPreferences(db,b).configuredMode).toBe('default')
 })

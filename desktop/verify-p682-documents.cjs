@@ -54,9 +54,10 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   async function call(group,name,...args){return js('window.manbo['+JSON.stringify(group)+']['+JSON.stringify(name)+']('+args.map(a=>JSON.stringify(a)).join(',')+')')}
   const dc=(name,...args)=>call('documents',name,...args),ic=(name,...args)=>call('images',name,...args)
   async function importDoc(f,s=db.active){return js('window.manbo.documents.import('+JSON.stringify(s)+',{name:'+JSON.stringify(f.name)+',bytes:Uint8Array.from(atob('+JSON.stringify(f.bytes.toString('base64'))+'),c=>c.charCodeAt(0))})')}
-  async function drops(kind,files){
+  async function drops(kind,files,target=".composer"){
+    if(kind==='drop')await until(()=>js('!!document.querySelector('+JSON.stringify(target)+')&&document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(db.active)),'active conversation drop surface')
     const rows=files.map(f=>({name:f.name,mime:f.mime||'',data:f.bytes.toString('base64')}))
-    const code='(()=>{const dt=new DataTransfer();for(const row of '+JSON.stringify(rows)+'){dt.items.add(new File([Uint8Array.from(atob(row.data),c=>c.charCodeAt(0))],row.name,{type:row.mime}))};const inp=document.querySelector("#document-picker"),cmp=document.querySelector(".composer"),txt=document.querySelector("textarea");'+
+    const code='(()=>{const dt=new DataTransfer();for(const row of '+JSON.stringify(rows)+'){dt.items.add(new File([Uint8Array.from(atob(row.data),c=>c.charCodeAt(0))],row.name,{type:row.mime}))};const inp=document.querySelector("#document-picker"),cmp=document.querySelector('+JSON.stringify(target)+'),txt=document.querySelector("textarea");'+
       (kind==='picker'?'inp.files=dt.files;inp.dispatchEvent(new Event("change",{bubbles:true}));':kind==='paste'?'const ev=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(ev,"clipboardData",{value:dt});txt.dispatchEvent(ev);':'cmp.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));')+'})()'
     await js(code)
   }
@@ -110,7 +111,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await until(()=>js('!!document.querySelector("#document-picker")'),'document picker')
   await drops('picker',[md,code]);await until(()=>di().length===2,'text picker')
   await drops('paste',[json]);await until(()=>di().length===3,'JSON pasted')
-  await drops('drop',[csv,note]);await until(()=>di().length===5,'two docs dropped')
+  await drops('drop',[csv,note],'.welcome');await until(()=>di().length===5,'two docs dropped into welcome')
   assert.deepEqual(dd().map(r=>r.name),[md,code,json,csv,note].map(f=>f.name))
   await ui('[aria-label="查看文件 1"]')
   await until(()=>js('!!document.querySelector(\'dialog[aria-label="文件预览"]\')&&document.querySelector(\'dialog[aria-label="文件预览"]\').innerText.includes("P682_MD_PRIVATE")'),'actual document preview renders text')
@@ -153,7 +154,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await preview(di()[0],/P682_BUDGET_START/);await submit('P682_BUDGET');await settled('P682_BUDGET_OK')
   pass('malformed and disguised-macro files refused, external targets not consumed, six-document limit and exact bounded text extraction with truncation warning')
 
-  await drops('drop',[md,picture]);await until(()=>di().length===1&&ii().length===1,'mixed drag files')
+  await drops('drop',[md,picture],'.feed');await until(()=>di().length===1&&ii().length===1,'mixed drag into conversation feed')
   const histDoc=di(),histImage=ii(),imageHash=sha(await bytesFor(histImage[0]))
   await textValue('混合附件任务')
   await until(()=>js('!!document.querySelector(".mf-draft-documents .mf-doc-card")&&!!document.querySelector(".mf-draft-images .mf-local-image.ready canvas")&&document.querySelector("textarea")?.value==="混合附件任务"'),'mixed composer DOM ready')
@@ -178,7 +179,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   choose=rootB;await actionUI('folder');const b=db.active
   assert.notEqual(session().projectId,project)
   assert.ok((await dc('preview',b,histDoc[0])).error,'cross-project document preview denied')
-  await drops('drop',[note]);await until(()=>di().length===1,'other project attachment');const bDraft=di()
+  await drops('drop',[note],'.welcome');await until(()=>di().length===1,'other project welcome attachment');const bDraft=di()
   await actionUI('select',a);await until(()=>!!state().approval,'approval remains pending')
   await ui('#allow');await settled('P682_EDIT_OK')
   assert.equal(fs.readFileSync(path.join(root,'view.txt'),'utf8'),'P682_EDITED_GOLD\n')
@@ -189,7 +190,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   assert.deepEqual(di(),pending);assert.deepEqual(ii(),pendingImage)
   await until(()=>js('document.querySelector("textarea")?.value==="审批期间的新草稿"'),'new text preserved')
   await clear();await submit('P682_TEXTNEXT these are not new attachments');await settled('P682_TEXT_ONLY_OK')
-  pass('actual SDK carries mixed doc+image on every read/edit continuation; write awaited explicit approval; unrelated session/project/drafts isolated; no prior original attachment in followup')
+  pass('whole conversation feed drop; actual SDK carries mixed doc+image on every read/edit continuation; write awaited explicit approval; unrelated session/project/drafts isolated; no prior original attachment in followup')
   await actionUI('select',b);assert.deepEqual(di(),bDraft);await actionUI('model',model);await textValue('');await ui('#send');await until(()=>session().messages.length>0,'document-only turn');await settled('P682_DOCUMENT_ONLY_OK')
   await actionUI('select',a)
 
@@ -241,7 +242,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   await actionUI('model',model)
   assert.ok((await dc('preview',db.active,histDoc[0])).error,'account cannot access API-key record')
   assert.ok((await dc('reuse',db.active,turn,histDoc[0])).error)
-  await drops('drop',[note]);await until(()=>di().length===1,'account doc-only')
+  await drops('drop',[note],'.welcome');await until(()=>di().length===1,'account doc-only welcome drop')
   await textValue('');await ui('#send');await until(()=>session().messages.length>0,'account document-only turn');await settled('P682_DOCUMENT_ONLY_OK')
   await actionUI('logout');await actionUI('login',key);await actionUI('select',a);assert.deepEqual(di(),resumeDocs);assert.deepEqual(ii(),resumeImages)
   privacy();report.titleCalls=titles.length;assert.equal(report.titleCalls,0)

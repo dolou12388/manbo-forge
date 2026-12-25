@@ -621,9 +621,12 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .team-progress details code{margin-left:23px;max-height:140px;overflow:auto}
 
 /* User-selected images share the existing composer; previews stay local. */
-.composer.mf-dropping{outline:2px dashed #c26e3e;outline-offset:3px}
-.mf-drop-hint,.mf-image-note{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.mf-drop-hint{pointer-events:none;color:#91471f;padding:8px 0;font-size:13px}
+.conversation-stage{position:relative}
+.conversation-stage.mf-drop-active::after{content:"";position:absolute;inset:6px;border:1px dashed #b56b42;border-radius:12px;pointer-events:none;z-index:2}
+.conversation-stage.mf-drop-active .composer{outline:2px solid #bc815f;outline-offset:2px}
+.mf-drop-overlay{position:absolute;z-index:3;top:19px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;pointer-events:none;padding:8px 13px;background:#fffaf6;color:#8a4428;border:1px solid #edc9b1;box-shadow:0 3px 14px #562d160e;border-radius:20px;white-space:nowrap;font-size:12px;font-weight:550}
+.mf-drop-overlay svg{width:15px;height:15px;flex:none}
+.mf-image-note{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .mf-draft-images,.mf-history-grid{display:flex;align-items:flex-start;gap:7px;flex-wrap:wrap}
 .mf-draft-images{margin:0 0 7px;max-height:155px;overflow:auto;padding:2px}
 .mf-draft-tile,.mf-history-tile{position:relative;flex:0 0 auto;width:76px;min-width:0}
@@ -647,7 +650,7 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .mf-image-note{margin:4px 0;font-size:12px;line-height:1.45;color:#65705d;overflow-wrap:anywhere}
 .mf-image-note.warn{color:#825127}
 .mf-image-note button{border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;padding:1px 2px}
-.mf-image-note svg,.mf-drop-hint svg{width:15px;height:15px}
+.mf-image-note svg{width:15px;height:15px}
 .composer-controls .mf-add-image{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;padding:4px}
 .composer-controls .mf-add-image svg{width:17px;height:17px}
 .composer-controls #image-picker[hidden]{display:none!important}
@@ -720,3 +723,26 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .mf-doc-warnings{border-radius:8px;background:#fff6e7;color:#8d532b;padding:4px 10px;overflow-wrap:anywhere}
 .mf-doc-sections svg{width:15px;height:15px;flex:none}
 @media(max-width:880px){.mf-draft-documents{max-height:118px}.mf-doc-preview{gap:5px!important}.mf-doc-preview>svg{width:19px;height:19px}.mf-doc-reuse span{display:none}}
+/* A shared attachment strip, not separate full-height forms for each type. */
+.composer-attachments{display:flex;align-items:flex-start;gap:7px;flex-wrap:wrap;max-height:min(176px,29vh);overflow:auto;padding:2px 3px;margin:0 0 5px;scrollbar-width:thin}
+.composer-attachments>.mf-draft-images{flex:0 1 auto;max-width:100%;max-height:none;overflow:visible;margin:0;padding:0}
+.composer-attachments>.mf-draft-documents{display:flex;flex-wrap:wrap;flex:1 1 230px;min-width:0;max-width:100%;max-height:none;overflow:visible;margin:0;padding:0}
+.composer-attachments .mf-doc-card{flex:0 1 286px;min-height:55px;max-width:100%;min-width:0}
+.composer-attachments .mf-doc-label{gap:3px}
+.mf-doc-label .mf-doc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;white-space:normal}
+.mf-doc-label .mf-doc-caution{display:inline-flex;font-size:10.5px;white-space:normal;line-height:1.35}
+.composer-attachments>.mf-image-note,.composer-attachments>.mf-document-note{flex:0 0 100%;margin:1px 0 0}
+.mf-image-note button,.mf-document-note button{margin-left:auto;display:grid;place-items:center;border-radius:6px;width:23px;height:23px;padding:3px;text-decoration:none}
+.attachment-notice{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;margin:4px 5px 8px;color:#687065;font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+.attachment-notice>span{min-width:0}
+.attachment-warning{display:flex;align-items:flex-start;gap:5px;color:#87512c}
+.attachment-warning svg{width:14px;height:14px;flex:none;margin-top:2px}
+.attachment-route{color:#70786e}
+.permission-button.permission-configured>svg:first-child{color:#936d4a}
+.mf-doc-safety{margin:9px 0 10px}
+.mf-doc-warnings p{font-size:12px;line-height:1.5}
+@media(max-width:880px){
+  .composer-attachments{max-height:min(142px,26vh)}
+  .composer-attachments .mf-doc-card{flex-basis:min(286px,100%)}
+  .mf-drop-overlay{top:11px}
+}

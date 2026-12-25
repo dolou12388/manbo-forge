@@ -7,13 +7,16 @@ if(!out||path.dirname(path.resolve(out)).toLowerCase()!==fs.realpathSync.native(
 app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-device-scale-factor','1.5')
 const Sessions=['a','b'].map(id=>({id,title:'合成会话 '+id,model:'合成模型',messages:[],messageCount:0}))
 const state={logged:true,revision:0,account:'UI fixture',active:'a',sessions:Sessions,projects:[],models:['合成模型'],agentProfiles:[],permission:{mode:'default',available:false},tasks:[],recentTasks:[],taskLimit:3,skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',interaction:{browser:{allowed:false,embedded:false,tabs:[]},computer:{windows:[]}}}
-const refs={a:[],b:[]},pixels=new Map(),calls=[],failedIds=new Set()
+const refs={a:[],b:[]},pixels=new Map(),calls=[],permissionOps=[],failedIds=new Set()
 const docRefs={a:[],b:[]},docContents=new Map(),docOps=[],missingDocs=new Set()
 let capability={status:'unknown',source:'unknown'},win,seq=0,network=0,errors=[],delayImport=false,delaySend=false,delayDoc=false
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),snap=()=>structuredClone({...state,revision:++state.revision,imageDraft:refs[state.active],documentDraft:docRefs[state.active],imageCapability:capability}),update=()=>win.webContents.send('state',snap())
 ipcMain.handle('action',async(_,type,v,owner)=>{
   if(type==='state')return {state:snap()};assert.equal(owner,state.active)
   if(type==='select'){state.active=v;update();return {state:snap()}}
+  if(type==='permission'){
+    assert.ok(['default','full','inherit'].includes(v));permissionOps.push({id:owner,value:v});state.permission={mode:'default',available:false,configAvailable:!Sessions.find(s=>s.id===owner).recoveryAvailable,globalMode:'default',overrideMode:v,configuredMode:v==='full'?'full':'default'};update();return {state:snap()}
+  }
   calls.push({type,text:typeof v==='string'?v:v.text,count:v.attachmentIds?.length||0})
   if(type!=='send')throw Error('Unexpected non-chat destination')
   const target=Sessions.find(s=>s.id===owner),rr=[...refs[owner]],dd=[...docRefs[owner]]
@@ -24,11 +27,11 @@ ipcMain.handle('action',async(_,type,v,owner)=>{
   const turnId='t'+(++seq);target.messages.push({role:'user',text:typeof v==='string'?v:v.text,turnId,attachments:rr,documents:dd},{role:'assistant',text:'合成回复',turnId,model:target.model});target.messageCount=target.messages.length
   refs[owner]=[];docRefs[owner]=[];update();return {state:snap()}
 })
-const imageOps=[]
+const imageOps=[],imageImports=[]
 ipcMain.handle('image-ui-fixture',async(_,op,id,...v)=>{
   assert.ok(['a','b'].includes(id))
   if(op==='import'){
-    const {bytes,mime}=v[0];assert.equal(mime,'image/png');assert.ok(bytes.byteLength>40)
+    const {bytes,mime}=v[0];assert.equal(mime,'image/png');assert.ok(bytes.byteLength>40);imageImports.push({id})
     if(delayImport)await wait(350)
     const key='sample'+(++seq);const r={id:key,kind:'image',width:64,height:36,mime,bytes:bytes.byteLength,displayName:'图片'}
     refs[id].push(r);pixels.set(key,Buffer.from(bytes));update()
@@ -59,7 +62,7 @@ ipcMain.handle('document-ui-fixture',async(_,op,id,...v)=>{
   }else throw Error('Unknown document fixture operation')
   return {ok:true}
 })
-const js=code=>win.webContents.executeJavaScript(code)
+const js=async code=>{try{return await win.webContents.executeJavaScript(code)}catch(e){throw Error('Renderer fixture action failed: '+(code.length>220?'(synthetic input payload omitted)':code.slice(0,180)),{cause:e})}}
 const selector=s=>'document.querySelector('+JSON.stringify(s)+')'
 const visible=s=>js('!!'+selector(s))
 const until=async(fn,name)=>{for(let i=0;i<100;i++){if(await fn())return;await wait(40)}throw Error('UI timeout: '+name)}
@@ -71,7 +74,234 @@ async function paste({bad=false,plainOnly=false}={}){
 }
 const first='[aria-label="待发送图片"] .mf-thumb',desk=()=>js('document.querySelector("textarea").value')
 async function shot(name){win.webContents.invalidate();await wait(240);const img=await win.webContents.capturePage();assert.ok(!img.isEmpty());fs.writeFileSync(path.join(out,name+'.png'),img.toPNG())}
-;(async()=>{
+const dropMode=process.env.MANBO_DROP_FIXTURE_MODE
+const fileImportCount=()=>docOps.filter(x=>x.op==='import').length
+const dropCounts=()=>({documents:fileImportCount(),images:imageImports.length})
+async function dragFile(target,{name='drop.txt',image=false,plain=false,stage='all',usePoint=false}={}){
+  // Use real Chromium DragEvent/DataTransfer objects, not direct broker or
+  // component calls. Only synthetic file contents and image pixels enter.
+  const options=JSON.stringify({target,name,image,plain,stage,usePoint})
+  return js('(async()=>{const o='+options+'; const base=document.querySelector(o.target);if(!base)throw Error("drop target unavailable");const r=base.getBoundingClientRect();let x=Math.max(1,Math.min(innerWidth-2,r.left+r.width/2)),y=Math.max(1,Math.min(innerHeight-2,r.top+r.height/2));const t=o.usePoint?document.elementFromPoint(x,y):base;if(!t||!base.contains(t))throw Error("drop point obscured");let dt=window.__forgeFixtureTransfer;if(o.stage!=="finish"&&o.stage!=="leave"){dt=new DataTransfer();dt.setData("text/plain","synthetic-native-text");if(!o.plain&&o.name)for(const n of(Array.isArray(o.name)?o.name:[o.name]))dt.items.add(new File(["Synthetic local file"],n,{type:"text/plain"}));if(!o.plain&&o.image)for(let i=0;i<Number(o.image);i++){const c=document.createElement("canvas");c.width=64;c.height=36;const g=c.getContext("2d");g.fillStyle="#347d79";g.fillRect(0,0,64,36);const b=await new Promise(r=>c.toBlob(r));dt.items.add(new File([b],"synthetic-"+i+".png",{type:"image/png"}))}window.__forgeFixtureTransfer=dt}if(!dt)throw Error("fixture drag missing");const event=type=>{const e=new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt,clientX:x,clientY:y});t.dispatchEvent(e);return e.defaultPrevented};const result={target:t.tagName};if(o.stage==="start"||o.stage==="all"){result.enter=event("dragenter");result.over=event("dragover")}if(o.stage==="finish"||o.stage==="all"){result.drop=event("drop");delete window.__forgeFixtureTransfer}if(o.stage==="leave"){result.leave=event("dragleave");delete window.__forgeFixtureTransfer}return result})()')
+}
+async function dropShot(name){
+  await js('new Promise(r=>{setTimeout(r,500);requestAnimationFrame(()=>requestAnimationFrame(r))})')
+  await shot(name+'-first');await wait(180);await shot(name)
+}
+async function baselineConversationDrop(){
+  assert.equal(dropMode,'before')
+  await text('合成测试草稿')
+  const before=dropCounts(),welcome=await dragFile('.welcome')
+  await wait(500);assert.deepEqual(dropCounts(),before,'baseline welcome has no ingest')
+  await dropShot('before-welcome-drop')
+  const inside=await dragFile('textarea');await until(()=>docRefs.a.length===1,'baseline composer import')
+  assert.equal(fileImportCount(),before.documents+1)
+  await dropShot('before-composer-drop')
+  await click('#send');await until(()=>visible('.thread'),'baseline thread exists')
+  await until(()=>docRefs.a.length===0,'baseline sent doc')
+  const threaded=await dragFile('.thread')
+  await wait(500);assert.equal(docRefs.a.length,0);assert.equal(fileImportCount(),before.documents+1)
+  await dropShot('before-thread-drop')
+  assert.ok(welcome.over&&welcome.drop&&threaded.over&&threaded.drop,'old global guard prevents navigation but does not import')
+  assert.equal(network,0)
+  fs.writeFileSync(path.join(out,'drop-before.json'),JSON.stringify({bundle:'pre-change production renderer',welcome,inside,threaded,documentImportCalls:fileImportCount(),imageImportCalls:imageImports.length,network,knownDefect:'Welcome and message thread do not admit files; only textarea/composer does.'},null,2))
+  console.log('DROP BEFORE REPRODUCED: welcome and thread default protected but zero import; textarea adds exactly one document; zero network.')
+}async function conversationDropAfter(){
+  assert.equal(dropMode,'after')
+  let navAttempts=0
+  win.webContents.on('will-navigate',e=>{navAttempts++;e.preventDefault()})
+  const checks=[]
+  const pass=(name,detail={})=>{checks.push({name,...detail});console.log('DROP PASS '+name)}
+  const waitIdle=()=>until(()=>js('!document.querySelector("[aria-label=添加文件]")?.disabled&&!document.querySelector("[aria-label=添加图片]")?.disabled'),'attachment ingestion idle')
+  const record=async(target,options,expected,label)=>{
+    const before=dropCounts(),oldCalls=calls.length
+    const got=await dragFile(target,options)
+    assert.ok(got.over&&got.drop,'file gesture navigation prevented: '+label)
+    await until(()=>fileImportCount()===before.documents+expected.documents&&imageImports.length===before.images+expected.images,label)
+    await waitIdle();await wait(100)
+    assert.deepEqual(dropCounts(),{documents:before.documents+expected.documents,images:before.images+expected.images},label+' imports once per file')
+    assert.equal(calls.length,oldCalls,label+' does not send')
+    pass(label,got);return got
+  }
+  const blocked=async(target,label)=>{
+    const before=dropCounts(),oldCalls=calls.length,got=await dragFile(target,{name:'blocked.txt',image:1})
+    await wait(300);assert.deepEqual(dropCounts(),before,label+' no unauthorized import');assert.equal(calls.length,oldCalls)
+    assert.ok(got.over&&got.drop,label+' prevents file navigation')
+    pass(label,got)
+  }
+  const clearCurrent=async()=>{
+    while(docRefs[state.active].length){const n=docRefs[state.active].length;await click('.mf-draft-documents [aria-label="移除文件 1"]');await until(()=>docRefs[state.active].length===n-1,'remove document');await waitIdle()}
+    while(refs[state.active].length){const n=refs[state.active].length;await click('.mf-draft-images [aria-label="移除图 1"]');await until(()=>refs[state.active].length===n-1,'remove image');await waitIdle()}
+    assert.ok(!(await visible('.mf-draft-documents .mf-doc-card'))&&!(await visible('.mf-draft-images .mf-draft-tile')))
+  }
+  const resize=async(width)=>{
+    win.setContentSize(width,780);await until(()=>js('innerWidth==='+width),'responsive '+width)
+    await js('window.dispatchEvent(new Event("resize"))')
+    await until(()=>js('document.body.scrollWidth<=innerWidth+1'),'no horizontal overflow')
+  }
+  await resize(1240)
+  state.permission={mode:'default',available:false,configAvailable:true,globalMode:'default',overrideMode:'inherit',configuredMode:'default'};update()
+  assert.ok(!Sessions[0].root&&!Sessions[0].projectId,'rootless session fixture')
+  await click('#permission');await until(()=>visible('#permission-full'),'rootless permission menu')
+  assert.equal(await js('document.querySelectorAll(".permission-menu [role=menuitemradio]").length'),2,'only two permission choices')
+  assert.equal(await js('document.querySelector("#permission-default").getAttribute("aria-checked")'),'true','current default selected')
+  assert.equal(await js('!!document.querySelector("#permission-inherit")'),false,'no redundant inherit choice')
+  assert.equal(await js('document.querySelector("#permission-full").disabled'),false,'rootless menu permits configuring Full')
+  await click('#permission-full')
+  await until(()=>visible('#permission.permission-configured'),'shows selected Full without effective grants')
+  assert.equal(state.permission.mode,'default');assert.equal(state.permission.configuredMode,'full')
+  assert.deepEqual(permissionOps,[{id:'a',value:'full'}])
+  assert.ok(await js('!document.querySelector(".composer.composer-elevated")'))
+  assert.match(await js('document.querySelector(".composer-hint").innerText'),/连接项目后生效/)
+  await click('#permission');await until(()=>visible('.permission-menu'),'pending configured menu')
+  assert.equal(await js('document.querySelector("#permission-full").getAttribute("aria-checked")'),'true','configured Full is selected')
+  assert.match(await js('document.querySelector(".permission-menu").innerText'),/未连接项目.*实际使用默认权限/s)
+  await dropShot('rootless-full-configured')
+  await click('#permission');await until(async()=>!(await visible('.permission-menu')),'permission menu closed')
+  Sessions[0].recoveryAvailable=true;state.permission.configAvailable=false;update()
+  await until(()=>js('document.querySelector(".composer-hint")?.innerText.includes("恢复期间")'),'recovery default warning')
+  await click('#permission');await until(()=>visible('#permission-full'),'recovery menu')
+  assert.equal(await js('document.querySelector("#permission-full").disabled'),true,'recovery prevents full override')
+  assert.equal(permissionOps.length,1,'blocked recovery selection cannot request permission')
+  await dropShot('rootless-full-recovery-default')
+  await click('#permission-default');await until(()=>js('!document.querySelector("#permission.permission-configured")'),'reset explicit default')
+  assert.deepEqual(permissionOps,[{id:'a',value:'full'},{id:'a',value:'default'}])
+  Sessions[0].recoveryAvailable=false;state.permission.configAvailable=false;update()
+  await click('#permission');await until(()=>visible('#permission-full'),'unverifiable configuration menu')
+  assert.equal(await js('document.querySelector("#permission-full").disabled'),true,'invalid config cannot be elevated')
+  await click('#permission');await until(async()=>!(await visible('.permission-menu')),'permission menu reset')
+  state.permission.configAvailable=true;update()
+  pass('rootless Full can be configured via native menu, without effective workspace grants; recovery stays default')
+  await text('请保留原输入')
+  const starting=dropCounts()
+  const enter=await dragFile('.welcome',{name:'welcome.txt',stage:'start',usePoint:true})
+  assert.ok(enter.over,'welcome over handled')
+  await until(()=>visible('.conversation-stage.mf-drop-active .mf-drop-overlay'),'whole conversation drag indicator')
+  assert.ok(await js('(()=>{const s=document.querySelector(".conversation-stage").getBoundingClientRect(),o=document.querySelector(".mf-drop-overlay"),r=o.getBoundingClientRect();return r.left>=s.left&&r.right<=s.right&&Math.abs((r.left+r.right)-(s.left+s.right))<8&&getComputedStyle(o).pointerEvents==="none"})()'),'centered non-blocking overlay')
+  assert.deepEqual(dropCounts(),starting,'no import before actual drop')
+  await dropShot('after-welcome-hover')
+  const released=await dragFile('.welcome',{stage:'finish',usePoint:true})
+  assert.ok(released.drop);await until(()=>docRefs.a.length===1,'welcome doc admitted')
+  await waitIdle();assert.equal(fileImportCount(),starting.documents+1);assert.equal(imageImports.length,starting.images);assert.equal(calls.length,0)
+  await until(async()=>!(await visible('.composer.mf-dropping')),'drag visual feedback clears')
+  assert.equal(await desk(),'请保留原输入')
+  await dropShot('after-welcome-drop')
+  pass('empty welcome area accepts a document only on release',{enter,released})
+  await record('.feed',{name:null,image:1,usePoint:true},{documents:0,images:1},'conversation scroll-region single image')
+  await record('textarea',{name:null,image:2},{documents:0,images:2},'textarea multiple images')
+  await record('.composer',{name:['first.txt','second.txt'],image:1},{documents:2,images:1},'composer mixed files and image, exactly one intake per object')
+  assert.equal(docRefs.a.length,3);assert.equal(refs.a.length,4);assert.equal(calls.length,0)
+  assert.equal(await desk(),'请保留原输入')
+  assert.ok(await js('document.querySelectorAll(".attachment-notice").length===1&&!document.querySelector(".mf-image-note,.mf-document-note")'),'one shared context notice; no redundant per-type explanation')
+  assert.match(await js('document.querySelector(".attachment-route").innerText'),/提取文字.*30,000/)
+  await dropShot('after-wide-mixed')
+  const plainBefore=dropCounts(),plainInput=await dragFile('textarea',{plain:true}),plainFeed=await dragFile('.feed',{plain:true})
+  assert.equal(plainInput.over,false);assert.equal(plainInput.drop,false);assert.equal(plainFeed.over,false);assert.equal(plainFeed.drop,false)
+  assert.deepEqual(dropCounts(),plainBefore);assert.equal(await desk(),'请保留原输入')
+  pass('native plain text drag is not intercepted; text draft untouched',{plainInput,plainFeed})
+  // One intentional fake chat send builds real rendered message history.
+  await click('#send');await until(()=>calls.length===1&&docRefs.a.length===0&&refs.a.length===0,'intentional seed send')
+  Sessions[0].messages.push({role:'user',text:'合成滚动消息',turnId:'scroll-fixture'},{role:'assistant',text:Array.from({length:30},(_,i)=>'第 '+(i+1)+' 行合成测试文字，不访问真实文件。').join('\n\n'),model:Sessions[0].model,turnId:'scroll-fixture'})
+  Sessions[0].messageCount=Sessions[0].messages.length;update()
+  await until(()=>js('document.querySelector(".feed").scrollHeight>document.querySelector(".feed").clientHeight+200'),'long thread scroll')
+  await js('document.querySelector(".answer:last-child .message-text p:nth-child(15)").scrollIntoView({block:"center"})')
+  assert.ok(await js('document.querySelector(".feed").scrollTop>0'))
+  await record('.answer:last-child .message-text p:nth-child(15)',{name:'thread.txt',image:1,usePoint:true},{documents:1,images:1},'scrolled nested assistant message accepts mixed attachments')
+  await record('.feed',{name:'next.txt',usePoint:true},{documents:1,images:0},'later independent drag')
+  await record('.composer',{name:'again.txt'},{documents:1,images:0},'second consecutive drag')
+  assert.equal(docRefs.a.length,3);assert.equal(refs.a.length,1);assert.equal(calls.length,1)
+  await clearCurrent()
+
+  // Delayed import captures A, then an explicitly targeted fresh drag in B
+  // may proceed without inheriting A's files.
+  delayImport=true;delayDoc=true
+  const priorA=dropCounts(),pair=await dragFile('.feed',{name:'for-A.txt',image:1})
+  assert.ok(pair.drop)
+  await until(()=>imageImports.length===priorA.images+1&&imageImports.at(-1)?.id==='a','A image import admitted')
+  await click('[data-session-select="b"]');await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==="b"'),'B bound target')
+  await text('B 的原文本')
+  delayImport=false;delayDoc=false
+  const priorB=docOps.filter(x=>x.id==='b'&&x.op==='import').length
+  const inB=await dragFile('.welcome',{name:'for-B.txt',usePoint:true})
+  assert.ok(inB.over&&inB.drop)
+  await until(()=>docRefs.b.length===1,'new explicit drag in B')
+  assert.equal(docOps.filter(x=>x.id==='b'&&x.op==='import').length,priorB+1)
+  await until(()=>refs.a.length===1&&docRefs.a.some(d=>d.name==='for-A.txt'),'captured A mixed import completed')
+  assert.deepEqual(docRefs.b.map(x=>x.name),['for-B.txt']);assert.equal(refs.b.length,0)
+  assert.equal(await desk(),'B 的原文本')
+  await click('[data-session-select="a"]');await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==="a"'),'return to A')
+  assert.deepEqual(docRefs.a.map(x=>x.name),['for-A.txt']);assert.equal(refs.a.length,1);assert.equal(imageImports.length,priorA.images+1);assert.equal(fileImportCount(),priorA.documents+2);assert.equal(calls.length,1)
+  pass('drop admitted in A never spills into B; explicit B gesture uses B only')
+  await clearCurrent()
+  // While an admitted drag is still processing, a rapid second gesture cannot
+  // duplicate or bypass the same intake lock. It becomes available after settle.
+  delayDoc=true
+  const pendingStart=dropCounts();await dragFile('.feed',{name:'pending.txt'})
+  await until(()=>fileImportCount()===pendingStart.documents+1,'pending import entered')
+  await dragFile('.composer',{name:'overlap.txt'})
+  await until(()=>docRefs.a.some(d=>d.name==='pending.txt'),'pending settled');await waitIdle();await wait(150)
+  assert.deepEqual(docRefs.a.map(d=>d.name),['pending.txt']);assert.equal(fileImportCount(),pendingStart.documents+1)
+  delayDoc=false;await record('.composer',{name:'after-pending.txt'},{documents:1,images:0},'new gesture after pending import')
+  pass('overlapping drag does not duplicate; subsequent drag still admitted')
+  await clearCurrent()
+
+  // Native dialogs and non-chat surfaces remain navigation-blocked but never
+  // become attachment destinations, even for direct queued events aimed at
+  // the conversation while a modal is active.
+  if(!(await visible('.side')))await click('.sidebar-toggle')
+  await until(()=>visible('.side'),'wide sidebar visible')
+  await blocked('.side','sidebar rejects file drags')
+  await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true}))')
+  await until(()=>visible('dialog.preferences[open]'),'settings shown')
+  await blocked('dialog.preferences','settings dialog rejects file drags')
+  await blocked('.feed','background chat blocked during settings')
+  await click('#settings-back');await until(async()=>!(await visible('dialog.preferences[open]')),'settings closed')
+
+  state.approval={id:'fixture-approval',sessionId:'a',runId:'approval-turn',kind:'terminal',command:'Echo synthetic',cwd:'synthetic',permissionMode:'default',risk:'Synthetic only'};state.awaiting=true;update()
+  await until(()=>visible('.shade [role="dialog"]'),'approval modal')
+  await blocked('.shade [role="dialog"]','approval dialog rejects file drags')
+  await blocked('.feed','background chat blocked while approval pending')
+  state.approval=null;state.awaiting=false;update();await until(async()=>!(await visible('.shade [role="dialog"]')),'approval dismissed')
+  await record('.feed',{name:'preview.txt'},{documents:1,images:0},'valid content before view modal')
+  await click('.mf-draft-documents [aria-label="查看文件 1"]');await until(()=>visible('dialog[aria-label="文件预览"][open]'),'document preview modal')
+  await blocked('dialog[aria-label="文件预览"]','document preview rejects file drags')
+  await blocked('.feed','background chat blocked during document preview')
+  await click('[aria-label="关闭文件预览"]');await until(async()=>!(await visible('dialog[open]')),'preview closed')
+  await record('.feed',{name:null,image:1},{documents:0,images:1},'valid image for preview')
+  await click('.mf-thumb');await until(()=>visible('dialog[aria-label="图片预览"][open]'),'image preview modal')
+  await blocked('dialog[aria-label="图片预览"]','image preview rejects file drags')
+  await blocked('.feed','background blocked during image preview')
+  await js('document.querySelector("dialog[open]").dispatchEvent(new Event("cancel",{cancelable:true}))');await until(async()=>!(await visible('dialog[open]')),'image preview closed')
+  await clearCurrent()
+
+  await resize(760);await until(()=>visible('.app.narrow.sidebar-collapsed'),'narrow sidebar collapsed')
+  await record('.feed',{name:'narrow.txt',image:1,usePoint:true},{documents:1,images:1},'narrow viewport mixed drag')
+  await click('.sidebar-toggle');await until(()=>visible('.rail-scrim'),'narrow sidebar overlay')
+  await blocked('.rail-scrim','narrow scrim is not a drop target')
+  await blocked('.feed','obscured narrow conversation rejects file drag')
+  await click('.rail-scrim');await until(()=>visible('.app.narrow.sidebar-collapsed'),'narrow sidebar again closed')
+  assert.ok(await js('(()=>{const e=document.querySelector("#send").getBoundingClientRect();return e.right<=innerWidth&&e.bottom<=innerHeight})()'))
+  await dropShot('after-narrow-mixed')
+  // Preserve safety and pricing information despite visual copy simplification.
+  capability={status:'unsupported',source:'gateway'};update()
+  await until(()=>js('document.querySelector("#send").disabled'),'unsupported visual model blocks mixed send')
+  assert.match(await js('document.querySelector(".attachment-warning").innerText'),/不支持图片/)
+  capability={status:'unknown',source:'unknown'};update()
+  await until(()=>js('document.querySelector(".attachment-warning")?.innerText.includes("未知")'),'unknown visual limitation preserved')
+  await text('/search do-not-send');await until(()=>js('document.querySelector("#send").disabled'),'file search blocked')
+  assert.ok(await js('document.querySelector(".composer")?.innerText.includes("搜索")'))
+  await text('保留关键警示')
+  await click('#team-mode');await until(()=>visible('dialog.preferences[open] #auto-enable'),'collaboration options')
+  await click('#auto-enable');await click('#settings-back')
+  await until(()=>js('document.querySelector(".team-chip")?.innerText.includes("额外计费")'),'visible additional cost warning')
+  assert.match(await js('document.querySelector(".attachment-route").innerText'),/仅主模型.*助手仅接收文字/)
+  await dropShot('after-key-warnings')
+  assert.equal(calls.length,1,'only seed intentionally sent');assert.equal(network,0);assert.equal(navAttempts,0)
+  assert.equal(await js('location.protocol'),'file:')
+  assert.deepEqual(errors,[])
+  pass('key unsupported/unknown/search/fee warnings survive, no navigation or automatic send')
+  fs.writeFileSync(path.join(out,'drop-after.json'),JSON.stringify({checks,counts:dropCounts(),intentionalSends:calls.length,network,navAttempts,viewportWidths:[760,1240],devicePixelRatio:await js('devicePixelRatio'),synthetic:true},null,2))
+  console.log('CONVERSATION DROP AFTER ACCEPTANCE OK')
+};(async()=>{
   // Synthetic preload exposes only these fixture-bound channels: no Node, no clipboard,
   // no arbitrary URL/file lookup, no access to a signed-in application.
   const fixturePreload=path.join(out,'ui-preload.cjs')
@@ -82,6 +312,8 @@ async function shot(name){win.webContents.invalidate();await wait(240);const img
   win=new BrowserWindow({show:false,width:940,height:790,useContentSize:true,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,preload:fixturePreload}})
   win.webContents.on('console-message',e=>{if(e.level==='error')errors.push(e.message)})
   await win.loadFile(path.join(out,'index.html'));await until(()=>visible('textarea'),'composer')
+  if(dropMode==='before'){await baselineConversationDrop();app.quit();return}
+  if(dropMode==='after'){await conversationDropAfter();app.quit();return}
   await paste({plainOnly:true});await text('保留这个草稿');await paste({bad:true})
   await until(()=>visible('[aria-label="关闭图片提示"]'),'bad file local feedback')
   assert.equal(await desk(),'保留这个草稿');assert.equal(await js('document.querySelector("#send").disabled'),true)
@@ -93,8 +325,8 @@ async function shot(name){win.webContents.invalidate();await wait(240);const img
   await click('[data-session-select="a"]');await until(()=>visible(first),'A image restored');assert.equal(await desk(),'保留这个草稿')
   delayImport=false;await paste();await until(()=>refs.a.length===2,'second image')
   assert.equal(await js('document.querySelector("#send").disabled'),false)
-  assert.match(await js('document.querySelector(".mf-image-note").innerText'),/视觉能力未知/)
-  assert.ok(await js('!document.querySelector(".mf-image-note button")'))
+  assert.match(await js('document.querySelector(".attachment-warning").innerText'),/视觉能力未知/)
+  assert.ok(await js('!document.querySelector(".attachment-notice button")'))
   capability={status:'unsupported',source:'gateway'};update()
   await until(()=>js('document.querySelector("#send").disabled'),'explicitly unsupported model is blocked')
   capability={status:'unknown',source:'unknown'};update()
