@@ -1056,11 +1056,14 @@ async function action(type,value){
     if(changing||!updateIdle()||!softwareUpdates.view().installAllowed)throw Error('有运行中的任务或未保存记录，无法安装更新')
     changing=true
     try{
-      const version=softwareUpdates.view().version
-      const response=await trustedDialog('showMessageBox',win,{type:'question',message:'安装 '+distribution.productName+' '+version+' 并重启？',
-        detail:'安装程序已验证发布签名、文件完整性及 Authenticode。将正常关闭本程序后安装，不删除本机加密会话。',
-        buttons:['取消','安装并重启'],defaultId:0,cancelId:0})
-      if(response.response!==1||quitting||softwareUpdates.view().version!==version)return
+      const {version,trustMode,targetTrustMode}=softwareUpdates.view()
+      const temporary=trustMode==='ed25519',migrating=temporary&&targetTrustMode==='authenticode'
+      const verification=temporary?(migrating?'安装程序已验证发布签名、文件完整性及可信 Windows Authenticode。安装后启用双重签名验证，不再接受临时模式更新。':'已验证 Ed25519 发布清单签名与安装包完整性，但未验证可信 Windows Authenticode 签名。请确认你接受这项临时限制；不要绕过系统安全警告。'):'安装程序已验证发布签名、文件完整性及 Authenticode。'
+      const response=await trustedDialog('showMessageBox',win,{type:temporary&&!migrating?'warning':'question',message:'安装 '+distribution.productName+' '+version+' 并重启？',
+        detail:verification+' 将正常关闭本程序后安装，不删除本机加密会话。',
+        buttons:['取消',temporary&&!migrating?'接受临时限制并安装':'安装并重启'],defaultId:0,cancelId:0})
+      const next=softwareUpdates.view()
+      if(response.response!==1||quitting||next.version!==version||next.trustMode!==trustMode||next.targetTrustMode!==targetTrustMode)return
       if(await softwareUpdates.install())installHandoff=true
     }finally{doneChanging()}
     return

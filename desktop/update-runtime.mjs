@@ -1,24 +1,29 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import {validReleasePolicy} from './release-policy.mjs'
-import {parseVerifiedLatest,compareVersions,matchesUpdaterInfo,installerMatches,artifactFor} from './release-manifest.mjs'
+import {validReleasePolicy,isEd25519Mode,isUpdateFixture,requiresAuthenticode} from './release-policy.mjs'
+import {rememberVerifiedRelease} from './update-floor.mjs'
+import {parseVerifiedLatest,compareVersions,matchesUpdaterInfo,artifactFor} from './release-manifest.mjs'
 import {releaseFetch,readBounded,createUpdateProxy} from './update-proxy.mjs'
-import {verifyInstallerSignature,lockInstallerFile} from './installer-signature.mjs'
+import {verifyInstallerSignature,verifyReleaseArtifact,lockInstallerFile} from './installer-signature.mjs'
 
 export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,beforeInstall=async()=>true,fixtureCache,send=fetch}){
   const enabled=app.isPackaged&&validReleasePolicy(policy)
+  const trustMode=enabled?(isEd25519Mode(policy)?'ed25519':'authenticode'):'disabled'
+  const targetTrustMode=()=>manifest?(isEd25519Mode(manifest.targetPolicy)?'ed25519':'authenticode'):undefined
   let status=enabled?'idle':'disabled',version,progress,manifest,updater,proxy,downloaded
-  let message=enabled?'可检查经过签名验证的正式更新。':'尚未配置可信正式发布源及签名，自动更新已禁用。'
+  let message=enabled?(trustMode==='ed25519'?'临时更新模式：验证 Ed25519 发布签名及安装包完整性，尚无可信 Windows Authenticode 签名。':'可检查经双重签名验证的正式更新。'):'尚未配置可信正式发布源及签名，自动更新已禁用。'
   let events=[],cacheRoot,launchLock,finalMetrics,fixtureFailure
-  const failure=e=>{if(policy.mode==='fixture')fixtureFailure=String(e?.message||e).replace(/https?:\/\/\S+/g,'[url]').slice(0,240)}
+  const failure=e=>{if(isUpdateFixture(policy))fixtureFailure=String(e?.message||e).replace(/https?:\/\/\S+/g,'[url]').slice(0,240)}
   const set=(s,m)=>{status=s;message=m;notify()}
   const fail=m=>set('error',m)
   const currentVersion=String(app.getVersion())
-  const view=()=>({status,version,currentVersion,progress,message,
+  const view=()=>({status,version,currentVersion,progress,message,trustMode,targetTrustMode:targetTrustMode(),
     checkingAllowed:enabled&&['idle','current','available','ready','error'].includes(status),
     downloadAllowed:enabled&&status==='available',
     installAllowed:enabled&&status==='ready'&&canInstall()})
   const close=()=>{if(proxy)finalMetrics={...proxy.metrics};try{proxy?.close()}catch{}proxy=null}
+  const physical=(a,b)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase()
+  const fileIdentity=(a,b)=>a?.isFile()&&b?.isFile()&&a.nlink===1n&&b.nlink===1n&&a.dev===b.dev&&a.ino===b.ino&&a.birthtimeNs===b.birthtimeNs&&a.size===b.size
   const verified=async(file)=>{
     try{
       if(typeof file!=='string'||!cacheRoot)return false
@@ -28,7 +33,10 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
       let next=root
       for(const part of rel.split(path.sep)){next=path.join(next,part);if((await fs.lstat(next)).isSymbolicLink())return false}
       if(path.resolve(await fs.realpath(file)).toLowerCase()!==path.resolve(file).toLowerCase())return false
-      const st=await fs.lstat(file);return st.isFile()&&await installerMatches(manifest,file,st.size)&&await verifyInstallerSignature(policy,file)
+      const expected=path.join(await assertCache(),'pending',manifest.file.name)
+      if(!physical(file,expected))return false
+      const st=await fs.lstat(file)
+      return st.isFile()&&st.nlink===1&&await verifyReleaseArtifact(manifest,file,st.size)
     }catch{return false}
   }
   const log=(kind,text)=>{const s=String(text);if(/differential|blockmap|fallback|range/i.test(s))events.push({kind,category:/fallback/i.test(s)?'fallback':/differential/i.test(s)?'differential':'blockmap'})}
@@ -46,7 +54,7 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
   }
   async function assertCache(){
     const helper=await updater.getOrCreateDownloadHelper()
-    const expected=path.join(cacheRoot,(policy.mode==='fixture'?'manbo-agent-fixture-'+policy.appId.split('.').at(-1):'manbo-agent')+'-updater')
+    const expected=path.join(cacheRoot,(isUpdateFixture(policy)?'manbo-agent-fixture-'+policy.appId.split('.').at(-1):'manbo-agent')+'-updater')
     if(path.resolve(helper.cacheDir).toLowerCase()!==path.resolve(expected).toLowerCase()||
       !await contained(cacheRoot,expected)||!await contained(cacheRoot,path.join(expected,'pending')))throw Error('更新缓存路径无效')
     return expected
@@ -59,7 +67,10 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
     if(!await contained(cacheRoot,map))throw Error('差分缓存路径无效')
     try{const st=await fs.lstat(map);if(!st.isFile())throw Error('差分缓存异常');await fs.unlink(map)}catch(e){if(e.code!=='ENOENT')throw e}
     const old=path.join(expected,'installer.exe'),oldMap=artifactFor(policy.artifactPrefix,currentVersion)+'.blockmap'
-    updater.disableDifferentialDownload=!Object.hasOwn(manifest.blockMaps,oldMap)||!await contained(cacheRoot,old)||!await verifyInstallerSignature(policy,old)
+    // A preview cache never proves the old unsigned installer. Only the
+    // current full policy can authenticate a differential base. This also
+    // forces preview-to-full migration to download the complete new package.
+    updater.disableDifferentialDownload=!requiresAuthenticode(policy)||!Object.hasOwn(manifest.blockMaps,oldMap)||!await contained(cacheRoot,old)||!await verifyInstallerSignature(policy,old)
   }
   async function setup(){
     // Dynamic import occurs only with a compiled enabled policy. Legacy raw
@@ -67,7 +78,7 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
     const mod=await import('electron-updater')
     const NsisUpdater=mod.NsisUpdater||mod.default?.NsisUpdater
     if(!NsisUpdater)throw Error('更新运行库不可用')
-    const cache=policy.mode==='fixture'?fixtureCache:(process.env.LOCALAPPDATA||path.join(app.getPath('home'),'AppData','Local'))
+    const cache=isUpdateFixture(policy)?fixtureCache:(process.env.LOCALAPPDATA||path.join(app.getPath('home'),'AppData','Local'))
     cacheRoot=cache
     await fs.mkdir(cache,{recursive:true})
     const adapter={whenReady:()=>app.whenReady(),get version(){return app.getVersion()},get name(){return app.getName()},
@@ -87,7 +98,14 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
     updater.allowDowngrade=false
     updater.disableWebInstaller=true
     updater.installDirectory=path.dirname(process.execPath)
-    updater.verifyUpdateCodeSignature=async(_names,file)=>await verifyInstallerSignature(policy,file)?null:'安装包签名不可信'
+    // The library may skip this callback when the current config has no
+    // publisherName. The final independent verification is always required.
+    updater.verifyUpdateCodeSignature=async(_names,file)=>{
+      try{
+        const st=await fs.lstat(file)
+        return st.isFile()&&st.nlink===1&&await verifyReleaseArtifact(manifest,file,st.size)?null:'安装包发布校验或签名不匹配'
+      }catch{return '安装包发布校验或签名不匹配'}
+    }
     updater.on('error',()=>{
       if(status==='installing'){
         launchLock?.release();launchLock=null
@@ -103,6 +121,7 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
     try{
       const raw=await readBounded(await releaseFetch(policy,'latest.yml',{send}),65536)
       const checked=parseVerifiedLatest(raw,policy)
+      await rememberVerifiedRelease(app.getPath('userData'),raw,checked,currentVersion)
       if(compareVersions(checked.version,currentVersion)<=0){set('current','当前版本已是最新版本。');return}
       manifest=checked;version=checked.version
       proxy=await createUpdateProxy(policy,raw,checked,{send})
@@ -110,18 +129,18 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
       await assertCache()
       const info=await updater.checkForUpdates()
       if(!matchesUpdaterInfo(manifest,info?.updateInfo)||info?.isUpdateAvailable===false)throw Error('待下载版本与签名清单不同')
-      set('available','发现已签名的更新，可下载并核对安装包。')
+      set('available',targetTrustMode()==='ed25519'?'发现经 Ed25519 签名的临时更新；安装包无可信 Windows Authenticode 签名。':'发现经签名的正式更新，可下载并核对双重签名。')
     }catch(e){failure(e);close();manifest=null;version=undefined;fail('更新检查未通过：无法读取或验证签名发布清单。现有版本不受影响。')}
   }
   async function download(){
     if(!view().downloadAllowed||!updater||!manifest)throw Error('没有可下载的已验证更新')
-    progress=0;set('downloading','正在下载更新并验证文件及安装包签名…')
+    progress=0;set('downloading',targetTrustMode()==='ed25519'?'正在完整下载临时更新并校验发布签名及文件完整性。':'正在下载更新并验证发布签名及 Windows 安装包签名。')
     try{
       await secureCache()
       const paths=await updater.downloadUpdate()
       if(!Array.isArray(paths)||paths.length!==1||!await verified(paths[0]))throw Error('安装包签名或校验不匹配')
       downloaded=paths[0];progress=100
-      set('ready','安装包已完成签名与完整性验证。确认后重启安装。')
+      set('ready',targetTrustMode()==='ed25519'?'Ed25519 发布签名及完整性已验证；Windows 安装包未签名，请确认后安装。':'安装包已完成双重签名和完整性验证，确认后可重启安装。')
     }catch(e){failure(e);downloaded=null;progress=undefined;fail('更新下载或签名校验失败。已阻止安装，当前版本保留。')}
   }
   async function install(){
@@ -129,9 +148,14 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
     const file=downloaded
     set('installing','正在再次锁定并验证待安装文件…')
     try{
+      if(!updater.installerPath||!physical(file,updater.installerPath))throw Error('安装包启动路径不匹配')
+      const before=await fs.lstat(file,{bigint:true})
+      if(!before.isFile()||before.nlink!==1n)throw Error('安装包文件身份无效')
       launchLock=await lockInstallerFile(file)
-      if(!launchLock.alive()||!await verified(file)||!launchLock.alive())throw Error('校验失败')
+      const locked=await fs.lstat(file,{bigint:true})
+      if(!fileIdentity(before,locked)||!launchLock.alive()||!await verified(file)||!launchLock.alive())throw Error('校验失败')
       if(!canInstall()||!await beforeInstall()||!canInstall()||!launchLock.alive())throw Error('当前有未保存或未完成任务')
+      if(!fileIdentity(locked,await fs.lstat(file,{bigint:true}))||!physical(file,updater.installerPath)||!launchLock.alive())throw Error('安装包启动身份变更')
       set('installing','已确认安装更新，正在启动安装程序。')
       close()
       updater.quitAndInstall(true,true)
@@ -142,5 +166,5 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
       return false
     }
   }
-  return {view,check,download,install,close,evidence:()=>({status,version,metrics:proxy?{...proxy.metrics}:finalMetrics||null,events:events.slice(),downloaded,...(policy.mode==='fixture'?{failure:fixtureFailure}:{})})}
+  return {view,check,download,install,close,evidence:()=>({status,version,metrics:proxy?{...proxy.metrics}:finalMetrics||null,events:events.slice(),downloaded,...(isUpdateFixture(policy)?{failure:fixtureFailure}:{})})}
 }

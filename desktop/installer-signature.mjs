@@ -1,6 +1,8 @@
 import {execFile,spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 import path from 'node:path'
+import {isEd25519Mode,requiresAuthenticode,validReleasePolicy,isUpdateFixture} from './release-policy.mjs'
+import {installerMatches} from './release-manifest.mjs'
 const exec=promisify(execFile)
 const powershell=()=>path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
 const psEnv=file=>({...process.env,PSModulePath:path.join(path.dirname(powershell()),'Modules'),MANBO_VERIFY_INSTALLER:file})
@@ -10,11 +12,16 @@ export function lockInstallerFile(file){
   return new Promise((resolve,reject)=>{
     const script="$ErrorActionPreference='Stop';$h=[IO.File]::Open($env:MANBO_VERIFY_INSTALLER,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{[Console]::WriteLine('LOCKED');[Console]::ReadLine()|Out-Null}finally{$h.Dispose()}"
     const child=spawn(powershell(),['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,stdio:['pipe','pipe','ignore'],env:psEnv(file)})
-    let done=false
-    const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(Error('安装包无法安全锁定'))}},10000)
+    let done=false,output=''
+    const timer=setTimeout(()=>{if(!done){done=true;child.kill();reject(Error('安装包无法安全锁定'))}},60000)
     child.once('error',()=>{if(!done){done=true;clearTimeout(timer);reject(Error('安装包锁定失败'))}})
     child.once('exit',()=>{if(!done){done=true;clearTimeout(timer);reject(Error('安装包锁定失败'))}})
-    child.stdout.on('data',data=>{if(!done&&String(data).includes('LOCKED')){done=true;clearTimeout(timer);resolve({alive:()=>child.exitCode===null&&!child.killed,release:()=>child.stdin.end()})}})
+    child.stdout.on('data',data=>{
+      if(done)return
+      output+=String(data)
+      if(output.length>128){done=true;clearTimeout(timer);child.kill();reject(Error('安装包锁定失败'));return}
+      if(output.trim()==='LOCKED'&&/\r?\n$/.test(output)){done=true;clearTimeout(timer);resolve({alive:()=>child.exitCode===null&&!child.killed,release:()=>child.stdin.end()})}
+    })
   })
 }
 // Raw Windows trust result distinguishes exactly CERT_E_UNTRUSTEDROOT
@@ -60,5 +67,24 @@ export function acceptedInstallerSignature(policy,result){
   return result.status==='Valid'||policy.mode==='fixture'&&['UnknownError','NotTrusted'].includes(result.status)&&result.trustCode==='800B0109'
 }
 export async function verifyInstallerSignature(policy,file,inspect=inspectAuthenticode){
-  try{return acceptedInstallerSignature(policy,await inspect(file,policy.mode==='fixture'))}catch{return false}
+  try{return requiresAuthenticode(policy)&&acceptedInstallerSignature(policy,await inspect(file,policy.mode==='fixture'))}catch{return false}
+}
+
+// Deliberately NOT a permissive Authenticode verifier. Temporary update
+// acceptance additionally requires an authenticated manifest with the exact
+// installer digest, and a genuine absence of a Windows signature. An invalid
+// signature, unknown status, untrusted certificate or incorrect publisher
+// must NEVER be converted into an unsigned preview success.
+export function acceptsReleaseSignature(target,result){
+  if(!validReleasePolicy(target))return false
+  return isEd25519Mode(target)
+    ? result?.status==='NotSigned'&&result.publisher===''&&result.sha256===''
+    : requiresAuthenticode(target)&&acceptedInstallerSignature(target,result)
+}
+export async function verifyReleaseArtifact(manifest,file,size,inspect=inspectAuthenticode){
+  try{
+    const target=manifest?.targetPolicy
+    if(!validReleasePolicy(target)||!await installerMatches(manifest,file,size))return false
+    return acceptsReleaseSignature(target,await inspect(file,target.mode==='fixture'))
+  }catch{return false}
 }

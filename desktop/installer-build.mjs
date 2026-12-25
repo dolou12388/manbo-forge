@@ -5,9 +5,10 @@ import path from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {createRequire} from 'node:module'
 import {load,dump,JSON_SCHEMA} from 'js-yaml'
-import {validReleasePolicy,validDistributionPolicy,isInstallerFixture,defaultPolicy,BRAND_NAME,LEGACY_IDENTITY} from './release-policy.mjs'
-import {artifactFor,bufferHash,fileHash,signLatest,parseVerifiedLatest} from './release-manifest.mjs'
-import {verifyInstallerSignature} from './installer-signature.mjs'
+import {validReleasePolicy,validDistributionPolicy,isInstallerFixture,isUpdateFixture,isEd25519Mode,requiresAuthenticode,defaultPolicy,BRAND_NAME,LEGACY_IDENTITY} from './release-policy.mjs'
+import {artifactFor,bufferHash,fileHash,signLatest,parseVerifiedLatest,releaseTrustFor} from './release-manifest.mjs'
+import {inspectAuthenticode,acceptsReleaseSignature} from './installer-signature.mjs'
+import {sealPreparedRelease} from './seal-release.mjs'
 import {reserveBuildOutput} from './build-output.mjs'
 import {copyUpgrader,copyNotices,copyClientApp,appFiles} from './distribution-inputs.mjs'
 const require=createRequire(import.meta.url)
@@ -18,19 +19,21 @@ const policyPath=arg('--policy')
 const policy=policyPath?JSON.parse(fs.readFileSync(policyPath,'utf8')):defaultPolicy
 const version=arg('--version')||JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version
 const fixture=isInstallerFixture(policy)
+const dual=policy.enabled&&requiresAuthenticode(policy)
 const forge=policy.productName.startsWith(BRAND_NAME)
 if(!/^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/.test(version))throw Error('Only numeric stable versions are supported')
-if(!validDistributionPolicy(policy)||!fixture&&(policy.mode!=='production'||policy.appId!=='cloud.manbo.agent'||policy.productName!==BRAND_NAME||policy.exeName!==LEGACY_IDENTITY||policy.artifactPrefix!=='Manbo-Agent'))throw Error('Installer policy identity invalid')
+if(!validDistributionPolicy(policy)||!fixture&&(!['production','ed25519'].includes(policy.mode)||policy.appId!=='cloud.manbo.agent'||policy.productName!==BRAND_NAME||policy.exeName!==LEGACY_IDENTITY||policy.artifactPrefix!=='Manbo-Agent'))throw Error('Installer policy identity invalid')
 if(policy.enabled&&!validReleasePolicy(policy))throw Error('Enabled update policy lacks a valid trust anchor')
-if(policy.enabled&&!arg('--sign-key'))throw Error('Enabled update policy requires an external Ed25519 signing key for this release')
-if(policy.enabled&&!process.env.CSC_LINK)throw Error('Enabled release requires a signing certificate; do not supply a production certificate for fixture tests')
+if(policy.enabled&&fixture&&isUpdateFixture(policy)&&!arg('--sign-key'))throw Error('Isolated enabled fixture requires its disposable Ed25519 key')
+if(arg('--sign-key')&&!isUpdateFixture(policy))throw Error('Public-only production build: seal the prepared release separately, outside CI')
+if(dual&&!process.env.CSC_LINK)throw Error('Dual-signature build requires a signing certificate; no unsigned fallback')
 const stage=reserveBuildOutput(stageArg,'manbo-installer-',root)
 const work=path.join(stage,'app-source'),release=path.join(stage,'release'),cache=path.join(stage,'tool-cache')
 for(const p of [work,release,cache])fs.mkdirSync(p,{recursive:true})
 const env={...process.env,TEMP:cache,TMP:cache,ELECTRON_BUILDER_CACHE:process.env.ELECTRON_BUILDER_CACHE||path.join(cache,'builder'),ELECTRON_CACHE:process.env.ELECTRON_CACHE||path.join(cache,'electron'),
   BUN_INSTALL_CACHE_DIR:process.env.BUN_INSTALL_CACHE_DIR||path.join(cache,'bun'),npm_config_cache:process.env.npm_config_cache||path.join(cache,'npm'),CSC_IDENTITY_AUTO_DISCOVERY:'false',ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES:'false'}
 if(fixture)env.ELECTRON_BUILDER_OFFLINE='true'
-if(!policy.enabled){for(const name of ['CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_NAME','CSC_FINGERPRINT'])delete env[name]}
+if(!dual){for(const name of ['CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_NAME','CSC_FINGERPRINT'])delete env[name]}
 const pFile=path.join(stage,'compiled-policy.json')
 fs.writeFileSync(pFile,JSON.stringify(policy,null,2))
 const bun=process.execPath
@@ -49,8 +52,8 @@ const config={
   electronVersion:'45.8.2',electronDist:path.join(root,'node_modules','electron','dist'),
   directories:{app:work,output:release},
   files:appFiles.concat(['node_modules/**','assets/**','LICENSE','THIRD-PARTY-NOTICES.md','third_party/**']),
-  win:{target:[{target:'nsis',arch:['x64']}],artifactName:artifactFor(policy.artifactPrefix,version),forceCodeSigning:policy.enabled===true,...(forge?{icon:iconPath}:{}),
-    ...(policy.enabled?{signtoolOptions:{publisherName:policy.publisher,signingHashAlgorithms:['sha256']}}:{})},
+  win:{target:[{target:'nsis',arch:['x64']}],artifactName:artifactFor(policy.artifactPrefix,version),forceCodeSigning:dual,...(forge?{icon:iconPath}:{}),
+    ...(dual?{signtoolOptions:{publisherName:policy.publisher,signingHashAlgorithms:['sha256']}}:{})},
   nsis:{guid,oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,deleteAppDataOnUninstall:false,
     ...(forge?{installerIcon:iconPath,uninstallerIcon:iconPath,installerHeaderIcon:iconPath}:{}),
     createDesktopShortcut:true,createStartMenuShortcut:true,shortcutName:policy.productName,runAfterFinish:true,
@@ -85,7 +88,7 @@ const info=load(fs.readFileSync(latest,'utf8'),{schema:JSON_SCHEMA})
 const f=info.files?.[0]
 if(info.version!==version||f?.url!==name||f.size!==fs.statSync(installer).size||f.sha512!==await fileHash(installer))throw Error('Installer manifest digest mismatch')
 if(policy.enabled){
-  if(!await verifyInstallerSignature(policy,installer))throw Error('Actual installer Authenticode publisher/pin verification failed; no release manifest signed')
+  if(!acceptsReleaseSignature(policy,await inspectAuthenticode(installer,policy.mode==='fixture')))throw Error('Installer Authenticode status does not match compiled release mode')
   const maps=[{name:name+'.blockmap',sha512:bufferHash(fs.readFileSync(blockMap)),size:fs.statSync(blockMap).size}]
   const prior=arg('--prior')
   if(prior){
@@ -100,9 +103,11 @@ if(policy.enabled){
     }
   }
   info.manboBlockMaps=maps
-  const signed=signLatest(Buffer.from(dump(info,{lineWidth:-1,noRefs:true})),fs.readFileSync(arg('--sign-key')))
-  parseVerifiedLatest(signed,policy)
-  fs.writeFileSync(latest,signed)
+  info.manboTrust=releaseTrustFor(policy)
+  // Enabled production stages cannot accidentally expose latest.yml before
+  // independent offline sealing. Only the draft is retained.
+  fs.writeFileSync(path.join(release,'latest.unsigned.yml'),dump(info,{lineWidth:-1,noRefs:true}),{flag:'wx'})
+  fs.unlinkSync(latest)
 }
 const manifest={}
 for(const file of fs.readdirSync(release)){
@@ -110,4 +115,5 @@ for(const file of fs.readdirSync(release)){
   if(st.isFile())manifest[file]={bytes:st.size,sha512:await fileHash(p)}
 }
 fs.writeFileSync(path.join(stage,'installer-manifest.json'),JSON.stringify({version,policy:policy.mode,productName:policy.productName,appId:policy.appId,nsisGuid:guid,exeName:policy.exeName,updaterCacheDirName:updateConfig.updaterCacheDirName,updatesEnabled:policy.enabled,artifacts:manifest},null,2))
+if(policy.enabled&&isUpdateFixture(policy))await sealPreparedRelease({stage,signKey:arg('--sign-key'),allowFixture:true})
 console.log('Isolated installer stage: '+stage)

@@ -7,7 +7,10 @@ const server=http.createServer((req,res)=>{
     const name=url.pathname.slice(1)
     if(!['GET','HEAD'].includes(req.method)||!(/^(?:latest\.yml|Manbo-Agent-Fixture-[a-f0-9]+-Setup-\d+\.\d+\.\d+-x64\.exe(?:\.blockmap)?)$/.test(name)))return res.writeHead(404).end()
     const dir=path.resolve(config.release),file=path.join(dir,name)
-    if(!dir.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return res.writeHead(404).end()
+    if(!['manbo-installer-base','manbo-installer-next','manbo-installer-downgrade'].some(stage=>dir===path.join(root,stage,'release'))||
+      !['normal','badManifest','badInstaller','replayOld','replayTemporary','currentA','currentB'].includes(config.mode))return res.writeHead(404).end()
+    fs.appendFileSync(path.join(root,'request-log.ndjson'),JSON.stringify({mode:config.mode,name,method:req.method,range:!!req.headers.range})+'\n')
+    if(!fs.existsSync(file)||!fs.statSync(file).isFile())return res.writeHead(404).end()
     if(name==='latest.yml'&&config.mode==='badManifest'){
       const raw=fs.readFileSync(file);raw[0]^=1;res.writeHead(200,{'Content-Length':raw.length});return res.end(raw)
     }

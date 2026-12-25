@@ -4,15 +4,17 @@ import {Readable,Transform} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 import {gunzipSync} from 'node:zlib'
 import {bufferHash} from './release-manifest.mjs'
+import {isUpdateFixture,validReleasePolicy} from './release-policy.mjs'
 
 const permitted=(u,p)=>{
   const base=new URL(p.feed)
   if(u.username||u.password||u.hash)return false
-  if(p.mode==='fixture')return u.origin===base.origin
+  if(isUpdateFixture(p))return u.origin===base.origin
   return u.protocol==='https:'&&[base.hostname,...p.redirectHosts].includes(u.hostname)&&(!u.port||u.port==='443')
 }
 export async function releaseFetch(policy,name,{signal,range,send=fetch,method='GET'}={}){
-  if(typeof name!=='string'||!(/^[A-Za-z0-9.-]{1,160}$/.test(name))||name==='.'||name==='..')throw Error('更新路径无效')
+  if(!validReleasePolicy(policy)||typeof name!=='string'||!(/^[A-Za-z0-9.-]{1,160}$/.test(name))||name==='.'||name==='..')throw Error('更新路径无效')
+  if(!isUpdateFixture(policy)&&process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('更新禁止禁用 HTTPS TLS 证书校验')
   let u=new URL(name,policy.feed)
   const timeout=AbortSignal.timeout(range?60000:180000),s=signal?AbortSignal.any([timeout,signal]):timeout
   for(let i=0;i<5;i++){

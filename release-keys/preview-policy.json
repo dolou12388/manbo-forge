@@ -1,0 +1,14 @@
+{
+  "mode": "ed25519",
+  "enabled": true,
+  "appId": "cloud.manbo.agent",
+  "productName": "Manbo Forge",
+  "exeName": "Manbo Agent",
+  "artifactPrefix": "Manbo-Agent",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEARYNA1icpzr04CIp8jD2SshTGiDO6d4YnSipLYeud3gA=\n-----END PUBLIC KEY-----\n",
+  "feed": "https://dl.manbo.cloud/updates/preview/",
+  "redirectHosts": [
+    "cnb.cool",
+    "asset.cnb.cool"
+  ]
+}

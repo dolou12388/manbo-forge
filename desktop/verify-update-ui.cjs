@@ -6,25 +6,25 @@ const out=process.env.MANBO_UPDATE_UI_FIXTURE
 if(!out||!(path.isAbsolute(out)&&path.resolve(out).toLowerCase()===path.resolve(require('node:os').tmpdir()).toLowerCase()&&/^manbo-update-ui-[a-f\d]{32}$/i.test(path.basename(out)))||!fs.existsSync(path.join(out,'ui.js')))throw Error('Isolated temporary fixture required')
 app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('disable-background-networking')
 const browser={allowed:true,enabled:true,embedded:true,open:false,visible:false,nativeVisible:false,hostObscured:false,viewportEpoch:0,vision:false,runAccess:false,tabs:[],activeTab:null,origin:'',takeover:false}
-const base={currentVersion:'0.19.0',status:'disabled',message:'正式签名发布尚未配置，自动更新暂不可用。',checkingAllowed:false,downloadAllowed:false,installAllowed:false}
+const base={currentVersion:'0.19.0',status:'disabled',trustMode:'disabled',message:'正式签名发布尚未配置，自动更新暂不可用。',checkingAllowed:false,downloadAllowed:false,installAllowed:false}
 const state={revision:0,logged:true,account:'离线示例',active:'session-demo',sessions:[{id:'session-demo',title:'示例会话',model:'示例模型',messages:[],messageCount:0}],projects:[],models:['示例模型'],agentProfiles:[],taskLimit:3,tasks:[],recentTasks:[],permission:{mode:'default',available:false},skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',autoSessionTitles:true,interaction:{browser,computer:{windows:[],supported:true,target:null}},updates:{...base}}
 const calls=[],network=[],errors=[];let win
 const snap=()=>structuredClone({...state,revision:++state.revision}),update=()=>win.webContents.send('state',snap())
-const setUpdate=(status,fields={})=>{state.updates={...base,status,message:'',...fields};update()}
+const setUpdate=(status,fields={})=>{state.updates={...base,status,trustMode:status==='disabled'?'disabled':'authenticode',message:'',...fields};update()}
 ipcMain.handle('action',(e,t,v,owner)=>{
   assert.equal(e.sender,win.webContents)
   if(t==='state')return {state:snap()}
   assert.equal(owner,state.active);assert.equal(v,undefined);calls.push(t)
   if(t==='updateCheck'){
     assert.equal(state.updates.checkingAllowed,true)
-    state.updates={...base,status:'checking',message:'正在检查正式发布版本。'}
+    state.updates={...base,trustMode:state.updates.trustMode,status:'checking',message:'正在检查正式发布版本。'}
   }else if(t==='updateDownload'){
     assert.equal(state.updates.status,'available');assert.equal(state.updates.downloadAllowed,true)
-    state.updates={...base,status:'downloading',version:'0.19.1',progress:0}
+    state.updates={...base,trustMode:state.updates.trustMode,targetTrustMode:state.updates.targetTrustMode,status:'downloading',version:'0.19.1',progress:0}
   }else if(t==='updateInstall'){
     assert.equal(state.updates.status,'ready');assert.equal(state.updates.installAllowed,true)
     assert.equal(state.tasks.length,0);assert.ok(!state.busy&&!state.approval)
-    state.updates={...base,status:'ready',version:'0.19.1',message:'离线验收：已接收明确安装请求。'}
+    state.updates={...base,trustMode:state.updates.trustMode,targetTrustMode:state.updates.targetTrustMode,status:'ready',version:'0.19.1',message:'离线验收：已接收明确安装请求。'}
   }else throw Error('Unexpected action '+t)
   return {state:snap()}
 })
@@ -38,7 +38,7 @@ async function capture(name){
   win.webContents.invalidate();await wait(180);const img=await win.webContents.capturePage()
   assert.ok(!img.isEmpty());const buf=img.toPNG();assert.ok(buf.length>9000);fs.writeFileSync(path.join(out,name+'.png'),buf)
 }
-async function expectStatus(status){await until(async()=>(await text('.update-status-title')).includes(status),status)}
+async function expectStatus(status){await until(async()=>(await text('.update-status[role="status"] .update-status-title')).includes(status),status)}
 function callsEqual(want){assert.deepEqual(calls,want)}
 ;(async()=>{
   await app.whenReady();session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,cb)=>{network.push(details.url);cb({cancel:true})})
@@ -49,6 +49,7 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   assert.equal(await text('#current-version'),'v0.19.0')
   assert.match(await text('.update-status'),/正式签名发布尚未配置/)
   assert.equal(await visible('#update-install'),false);assert.equal(await visible('#update-download'),false)
+  assert.equal(await visible('#update-trust-notice'),false);assert.equal(await visible('#update-check'),false)
   assert.equal(await js('document.querySelectorAll(".update-settings input,.update-settings select,.update-settings a").length'),0,'no feed/cert setting')
   await capture('update-ui-disabled');callsEqual([])
   // Runtime drives transitions; entering the page never starts network or IPC.
@@ -91,8 +92,39 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   setUpdate('ready',{version:'0.19.2',installAllowed:true});await until(async()=>!await visible('#update-install-confirm'),'new release invalidated confirmation');callsEqual(beforeInstall)
   setUpdate('ready',{version:'0.19.1',installAllowed:true});await until(async()=>(await text('.update-status-title')).includes('v0.19.1'),'version restored')
   await wait(100);await click('#update-install');await until(()=>visible('#update-install-confirm'),'confirmation visible');await click('#update-install-confirm')
-  callsEqual(beforeInstall.concat('updateInstall'));assert.match(await text('.update-status'),/已接收明确安装请求/)
+  const normalInstall=beforeInstall.concat('updateInstall')
+  callsEqual(normalInstall);assert.match(await text('.update-status'),/已接收明确安装请求/)
+  assert.equal(await visible('#update-trust-notice'),false)
+  // The temporary trust caveat is visible before download and at explicit confirmation.
+  setUpdate('available',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',checkingAllowed:true,downloadAllowed:true});await expectStatus('有可用更新')
+  await until(()=>visible('#update-trust-notice'),'temporary notice')
+  assert.match(await text('#update-trust-notice'),/Ed25519/)
+  assert.match(await text('#update-trust-notice'),/尚不具备可信 Windows Authenticode/)
+  assert.equal(await visible('#update-trust-migration'),false);callsEqual(normalInstall)
+  await capture('update-ui-temporary-available')
+  setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',installAllowed:true});await expectStatus('更新已准备就绪')
+  callsEqual(normalInstall);assert.equal(await visible('#update-install-confirm'),false)
+  await click('#update-install');assert.match(await text('#update-trust-confirm'),/未验证可信 Windows Authenticode/)
+  assert.match(await text('#update-install-confirm'),/接受临时限制/)
+  callsEqual(normalInstall);await capture('update-ui-temporary-confirm')
+  await click('#update-cancel');assert.equal(await visible('#update-trust-confirm'),false);callsEqual(normalInstall)
+  await click('#update-install');await click('#update-install-confirm')
+  const temporaryInstall=normalInstall.concat('updateInstall');callsEqual(temporaryInstall)
+  // If the target trust mode changes on the same version, obtain fresh acknowledgement.
+  setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',installAllowed:true});await expectStatus('更新已准备就绪')
+  await click('#update-install');await until(()=>visible('#update-trust-confirm'),'temporary confirmation')
+  setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'authenticode',installAllowed:true})
+  await until(async()=>!await visible('#update-install-confirm'),'trust transition closes old confirmation')
+  assert.match(await text('#update-trust-migration'),/失败不会回退到临时模式/)
+  callsEqual(temporaryInstall);await click('#update-install')
+  assert.match(await text('#update-trust-confirm'),/不再接受临时模式更新/)
+  assert.doesNotMatch(await text('#update-install-confirm'),/接受临时限制/)
+  callsEqual(temporaryInstall);await capture('update-ui-migration-confirm')
+  await click('#update-install-confirm');callsEqual(temporaryInstall.concat('updateInstall'))
+  setUpdate('disabled');await expectStatus('自动更新暂不可用')
+  assert.equal(await visible('#update-trust-notice'),false);assert.equal(await visible('#update-install'),false)
+  callsEqual(temporaryInstall.concat('updateInstall'))
   assert.deepEqual(network,[]);assert.deepEqual(errors,[])
-  console.log('UPDATE RENDERER OK: disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version invalidation, 850/1240/1600 bounds, no network or installation.')
+  console.log('UPDATE RENDERER OK: disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version/trust invalidation, 850/1240/1600 bounds, Ed25519-only and dual-signature migration warnings, no network or installation.')
   app.quit()
 })().catch(e=>{console.error(e.stack);app.exit(1)})

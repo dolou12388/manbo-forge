@@ -1,5 +1,7 @@
 import {readFileSync,writeFileSync,unlinkSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
+import {relinkBunExecutable} from './relink-bun'
+const executablePath=relinkBunExecutable(process.env.MANBO_RELINK_BUN)
 const production=process.argv.includes('--production')
 let entry='desktop/worker.ts'
 if(production){
@@ -15,7 +17,7 @@ try{
   const result=await Bun.build({
     entrypoints:[entry],
     ...(production?{define:{'process.env.MANBO_RUNTIME_TEST':'undefined'}}:{}),
-    compile:{outfile:'build/agent.exe',autoloadDotenv:false,autoloadBunfig:false},
+    compile:{outfile:'build/agent.exe',autoloadDotenv:false,autoloadBunfig:false,...(executablePath?{executablePath}:{})},
     plugins:[{name:'omit-optional-claude-runtime',setup(build){
       // Interactive PTYs are intentionally unavailable. PowerShell runs via the approval broker.
       build.onResolve({filter:/^@opencode\/pty$/},()=>({path:'pty-disabled',namespace:'pty'}))
