@@ -99,6 +99,7 @@
 .ar-actions label{margin-right:7px}
 .ar-actions .pref-toggle{transform:scale(.84);transform-origin:right center}
 .ar-editor .ar-editor-foot label .pref-toggle{transform:scale(.9);transform-origin:left center}
+.ar-confirm-config{display:block;margin:11px 0 0 auto}
 @media(max-width:780px){
  .preferences[open]{grid-template-rows:auto minmax(0,1fr)}
  .preferences nav{display:grid;gap:6px;padding:8px 12px;overflow:visible;min-width:0}

@@ -8,12 +8,13 @@ import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
 import {teamIssue,eligibleAgents} from './agent-roster.jsx'
+import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library} from './library.jsx'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
-import {Settings,Users,Pin,Monitor,Globe2} from 'lucide-react'
+import {Settings,Users,Pin,Monitor,Globe2,GitBranch} from 'lucide-react'
 import {McpPanel} from './mcp-panel.jsx'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -50,16 +51,12 @@ function Login({run,local,device,warning}){
     </form>
   </section></div>
 }
-function Models({state,s,run}){
-  const [open,toggle]=useState(false),[q,set]=useState('')
-  const ref=useRef()
-  useEffect(()=>{const close=e=>{if(!ref.current?.contains(e.target)||e.key==='Escape')toggle(false)}
-    document.addEventListener('pointerdown',close);document.addEventListener('keydown',close)
-    return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}},[])
-  return <div className="models" ref={ref}>
-    <button id="model" disabled={!!state.busy} onClick={()=>{toggle(!open);set('')}}><span className="dot"/><span className="model-label">{s.model||'暂无可用模型'}</span><ChevronDown className="tiny"/></button>
+function Models({state,s,run,open,onToggle,onClose}){
+  const [q,set]=useState('')
+  return <div className="models" data-composer-menu="model">
+    <button id="model" aria-expanded={open} disabled={!!state.busy} onClick={()=>{onToggle();set('')}}><span className="dot"/><span className="model-label">{s.model||'暂无可用模型'}</span><ChevronDown className="tiny"/></button>
     {open&&<div className="menu"><div><Search/><input autoFocus placeholder="搜索模型" value={q} onChange={e=>set(e.target.value)}/><button title="刷新模型" disabled={!!state.tasks.length} onClick={()=>run('refresh')}><RefreshCw/></button></div>
-      <section>{state.models.filter(m=>m.toLowerCase().includes(q.toLowerCase())).map(m=><button key={m} onClick={()=>{run('model',m);toggle(false)}}>{m}{s.model===m&&<Check/>}</button>)}</section>
+      <section>{state.models.filter(m=>m.toLowerCase().includes(q.toLowerCase())).map(m=><button key={m} onClick={()=>{run('model',m);onClose()}}>{m}{s.model===m&&<Check/>}</button>)}</section>
     </div>}
   </div>
 }
@@ -398,8 +395,7 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
     <AccountMenu state={state} locked={!!state.tasks.length} navigate={navigate} run={run}/>
   </aside>
 }
-function Permissions({state,s,project,run}){
-  const [open,setOpen]=useState(false),ref=useRef()
+function Permissions({state,s,project,run,open,onToggle,onClose}){
   const full=state.permission?.mode==='full'
   const override=state.permission?.overrideMode||'inherit'
   const configuredFull=(state.permission?.configuredMode||state.permission?.mode)==='full'
@@ -411,18 +407,13 @@ function Permissions({state,s,project,run}){
   const displayFull=rootless?configuredFull:full
   const pendingReason=s.recoveryAvailable?'恢复期间实际使用默认权限':!s.root||!s.projectId?'未连接项目，实际使用默认权限':'工作区授权暂不可用，实际使用默认权限'
   const scope=state.permission?.projectName||project?.name||''
-  useEffect(()=>{
-    function close(e){if(e.key==='Escape'||(!e.key&&!ref.current?.contains(e.target)))setOpen(false)}
-    document.addEventListener('pointerdown',close);document.addEventListener('keydown',close)
-    return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}
-  },[])
   // The conversation surface is keyed by session; this control remounts on
   // navigation. Avoid a post-mount effect that could dismiss a user's first
   // fast click before the permission menu becomes visible.
-  async function choose(mode){setOpen(false);await run('permission',mode)}
+  async function choose(mode){onClose();await run('permission',mode)}
   const source=override==='inherit'?'全局默认':'当前对话配置'
-  return <div className="permission-picker" ref={ref}>
-    <button id="permission" className={'permission-button'+(full?' elevated':rootless&&pendingFull?' permission-configured':'')} aria-expanded={open} title={(displayFull?'完整访问权限':'默认权限')+' · '+source+(pendingFull?' · 已设置完整访问；'+pendingReason:'')} onClick={()=>setOpen(v=>!v)}>
+  return <div className="permission-picker" data-composer-menu="permission">
+    <button id="permission" className={'permission-button'+(full?' elevated':rootless&&pendingFull?' permission-configured':'')} aria-expanded={open} title={(displayFull?'完整访问权限':'默认权限')+' · '+source+(pendingFull?' · 已设置完整访问；'+pendingReason:'')} onClick={onToggle}>
       {displayFull?<ShieldAlert/>:<ShieldCheck/>}<span>{displayFull?'完整访问权限':'默认权限'}</span><ChevronDown className="tiny"/>
     </button>
     {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">本对话权限</div>
@@ -433,14 +424,81 @@ function Permissions({state,s,project,run}){
   </div>
 }
 
+const TEAM_LABELS={off:'不协同',auto:'自动协同',manual:'手动协同'}
+function TeamPicker({state,activeMode,chooseMode,openSettings,open,onToggle,onClose}){
+  const locked=!!state.busy,configured=activeMode!=='off'
+  function choose(mode){
+    if(locked||mode!=='off'&&!state.models.length)return
+    onClose();chooseMode(mode)
+  }
+  return <div className="team-picker" data-composer-menu="team">
+    <button type="button" id="team-mode" className={'mode-select'+(configured?' team-selected':'')} aria-label={'协同模式：'+TEAM_LABELS[activeMode]} aria-expanded={open} aria-haspopup="menu" title={TEAM_LABELS[activeMode]+(configured?' · 额外计费':'')} disabled={locked} onClick={onToggle}>
+      <Users/><span>{TEAM_LABELS[activeMode]}</span><ChevronDown className="tiny"/>
+    </button>
+    {open&&!locked&&<div className="team-menu" role="menu" aria-label="协同模式">
+      {['off','auto','manual'].map(mode=><button type="button" key={mode} id={'team-quick-'+mode} role="menuitemradio" aria-checked={mode===activeMode} className={mode===activeMode?'chosen':''} disabled={mode!=='off'&&!state.models.length} onClick={()=>choose(mode)}>
+        {mode==='off'?<MessageSquare/>:mode==='auto'?<GitBranch/>:<Users/>}<span><strong>{TEAM_LABELS[mode]}</strong></span>{mode===activeMode&&<Check/>}
+      </button>)}
+      <div className="team-menu-divider"/>
+      <button type="button" id="team-quick-settings" role="menuitem" onClick={()=>{onClose();openSettings()}}><Settings/><span>协同设置</span></button>
+    </div>}
+  </div>
+}
+// A single open menu state for the three adjacent controls. Keyboard and
+// mouse interactions cannot leave multiple overlapping composer popovers.
+function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings}){
+  const [menu,setMenu]=useState(null),root=useRef()
+  useEffect(()=>{
+    if(!menu)return
+    const trigger=menu==='model'?'#model':menu==='permission'?'#permission':'#team-mode'
+    const pointer=e=>{
+      if(!root.current?.querySelector('[data-composer-menu="'+menu+'"]')?.contains(e.target))setMenu(null)
+    }
+    const key=e=>{if(e.key==='Escape'){e.preventDefault();setMenu(null);root.current?.querySelector(trigger)?.focus({preventScroll:true})}}
+    document.addEventListener('pointerdown',pointer,true)
+    document.addEventListener('keydown',key)
+    return()=>{document.removeEventListener('pointerdown',pointer,true);document.removeEventListener('keydown',key)}
+  },[menu])
+  useEffect(()=>{if(state.busy&&(menu==='team'||menu==='model'))setMenu(null)},[state.busy,menu])
+  const control=key=>({open:menu===key,onToggle:()=>setMenu(current=>current===key?null:key),onClose:()=>setMenu(current=>current===key?null:current)})
+  return <div className="composer-tools" ref={root}>
+    <TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>
+    <Models state={state} s={s} run={run} {...control('model')}/>
+    <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
+  </div>
+}
+function TeamConfigDialog({mode,close,configure}){
+  const ref=useRef()
+  useEffect(()=>{const d=ref.current;d.showModal();return()=>d.close()},[])
+  return <dialog ref={ref} className="team-config-dialog" aria-labelledby="team-config-title" onCancel={e=>{e.preventDefault();close()}} onClick={e=>{
+    if(e.target!==ref.current)return
+    const rect=ref.current.getBoundingClientRect()
+    if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)close()
+  }}>
+    <h2 id="team-config-title">{TEAM_LABELS[mode]}尚未配置</h2>
+    <p>是否前往配置？</p>
+    <footer><button type="button" id="team-config-cancel" autoFocus onClick={close}>取消</button><button type="button" id="team-config-go" className="primary" onClick={configure}>前往配置</button></footer>
+  </dialog>
+}
 
 function Desktop({state,run}){
-  const [page,setPage]=useState(null),[team,setTeam]=useState(freshTeam),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null)
+  const [page,setPage]=useState(null),[teamStore,setTeamStore]=useState(()=>({id:null,value:freshTeam()})),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null)
   const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[viewportWidth,setViewportWidth]=useState(window.innerWidth)
   const narrow=viewportWidth<820
   const [operationView,setOperationView]=useState({})
   const setView=(key,open)=>setOperationView(previous=>previous[key]===open?previous:{...previous,[key]:open})
   const s=state.sessions.find(x=>x.id===state.active)
+  const team=teamStore.id===s?.id?teamStore.value:freshTeam()
+  function setTeam(next){
+    const owner=s?.id
+    if(!owner||currentSession.current!==owner)return
+    setTeamStore(previous=>{
+      if(currentSession.current!==owner)return previous
+      const current=previous.id===owner?previous.value:freshTeam()
+      return {id:owner,value:typeof next==='function'?next(current):next}
+    })
+  }
+  const [teamConfig,setTeamConfig]=useState(null)
   const locked=!!state.busy
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
@@ -469,9 +527,10 @@ function Desktop({state,run}){
   const visibleDocument=documentPreview&&documentPreview.sessionId===s?.id&&!state.approval?documentPreview:null
   const visibleImage=lightbox&&lightbox.sessionId===s?.id&&!state.approval?lightbox:null
   const currentSession=useRef();currentSession.current=s?.id
+  const visibleTeamConfig=teamConfig?.sessionId===s?.id&&!state.approval?teamConfig:null
   function previewImage(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setLightbox({sessionId:id,ref,index})})}
   function previewDocument(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setDocumentPreview({sessionId:id,ref,index})})}
-  useEffect(()=>{setLightbox(null);setDocumentPreview(null)},[s?.id,state.approval?.id])
+  useEffect(()=>{setLightbox(null);setDocumentPreview(null);setTeamConfig(previous=>previous?.sessionId===s?.id&&!state.approval?previous:null)},[s?.id,state.approval?.id])
   const browser=state.interaction?.browser, browserAllowed=browser?.allowed??browser?.enabled??false
   function suspendNative(fn){
     if(browser?.embedded&&browser.open&&browser.visible!==false){
@@ -479,6 +538,22 @@ function Desktop({state,run}){
     }else fn()
   }
   function navigate(next){if(next!==null)suspendNative(()=>setPage(next));else setPage(null)}
+  function openTeamSettings(){
+    const id=s?.id
+    suspendNative(()=>{if(id&&currentSession.current===id)setPage('team')})
+  }
+  function chooseTeamMode(mode){
+    if(!s||locked)return
+    const candidate=selectTeamMode(team,mode,state)
+    if(mode==='off'||teamConfigured(candidate,state)){setTeam(candidate);return}
+    const id=s.id
+    suspendNative(()=>{if(currentSession.current===id)setTeamConfig({sessionId:id,mode})})
+  }
+  function configureTeam(){
+    if(!visibleTeamConfig||locked)return
+    setTeam(t=>selectTeamMode(t,visibleTeamConfig.mode,state))
+    setTeamConfig(null);openTeamSettings()
+  }
   function setWorkspacePanel(next){if(next)suspendNative(()=>setWorkspace(next));else setWorkspace(false)}
   function setRename(next){if(next)suspendNative(()=>renameTarget(next));else renameTarget(null)}
   function openTasks(next){if(next)suspendNative(()=>setTaskTab(next));else setTaskTab(null)}
@@ -508,14 +583,14 @@ function Desktop({state,run}){
     return ok
   }
   useEffect(()=>{if(!feedback)return;const timer=setTimeout(()=>setFeedback(null),6500);return()=>clearTimeout(timer)},[feedback])
-  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!state.approval){e.preventDefault();showLibrary('search')}}
+  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleTeamConfig&&!state.approval){e.preventDefault();showLibrary('search')}}
     window.addEventListener('keydown',shortcut);return()=>window.removeEventListener('keydown',shortcut)
-  },[page,taskTab,workspacePanel,rename,state.approval,narrow])
+  },[page,taskTab,workspacePanel,rename,visibleTeamConfig,state.approval,narrow])
   useEffect(()=>{
-    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel){e.preventDefault();navigate(p=>p||'general')}}
+    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel&&!visibleTeamConfig){e.preventDefault();navigate(p=>p||'general')}}
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
-  },[locked,rename,workspacePanel,taskTab])
+  },[locked,rename,workspacePanel,taskTab,visibleTeamConfig])
   const [deferred,defer]=useState(null)
   const running=state.busy===s?.id
   const pending=state.tasks.filter(t=>t.approvalId)
@@ -534,9 +609,9 @@ function Desktop({state,run}){
   const reviewing=!!state.approval&&state.approval.id!==deferred&&!view&&!taskTab&&!page&&!workspacePanel&&!rename
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
-  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&(!reviewing||inlineReview)
+  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&(!reviewing||inlineReview)
   useEffect(()=>{if(showDock&&viewportWidth<1240)collapse(true)},[showDock,viewportWidth])
-  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
+  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
@@ -560,7 +635,7 @@ function Desktop({state,run}){
     requestAnimationFrame(()=>{const el=input.current;if(el&&document.activeElement===el)el.setSelectionRange(el.value.length,el.value.length)})
   }
   useEffect(()=>{const resize=()=>setViewportWidth(window.innerWidth);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[])
-  useEffect(()=>{follow.current=true;input.current?.focus();setWorkspacePanel(false);navigate(null);setTeam(freshTeam());setRename(null);if(narrow)collapse(true)},[s?.id])
+  useEffect(()=>{follow.current=true;input.current?.focus();setWorkspacePanel(false);navigate(null);setTeamStore(previous=>previous.id===s?.id?previous:{id:s?.id,value:freshTeam()});setRename(null);if(narrow)collapse(true)},[s?.id])
   useEffect(()=>{if(narrow)collapse(true)},[narrow])
   useEffect(()=>{if(follow.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight},[state])
   const command=text.trim().match(/^\/(github|search|bing|baidu|ddg)(?:\s+([\s\S]*))?$/i)
@@ -604,6 +679,8 @@ function Desktop({state,run}){
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
   const messages=s.messages||[]
+  const runningAnswer=running&&!state.localBusy?messages.findLast(m=>m.role==='assistant'&&m.turnId===state.tasks.find(t=>t.id===s.id)?.runId):null
+  const activeTeamMode=running?(runningAnswer?.autoLimit?'auto':runningAnswer?.team?'manual':'off'):teamMode(team)
   const full=state.permission?.mode==='full'
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')}>
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} navigate={navigate} onClose={()=>collapse(true)}/>}
@@ -641,7 +718,9 @@ function Desktop({state,run}){
           </div>}
           <AttachmentNotice images={refs} documents={docRefs} capability={state.imageCapability} command={command} team={team.enabled||team.auto}/>
           <SkillSelection skills={state.skills} locked={locked} onOpen={()=>navigate('skills')}/>
-          {(team.enabled||team.auto)&&<div className="team-chip"><button disabled={locked} onClick={()=>navigate('team')}><Users/>{teamProblem?'协同配置待调整':peerTurn?'成员联调 · 最多 '+rosterLimit+' 名助手 · 额外计费':rosterTurn?'按能力分工 · 最多 '+rosterLimit+' 名助手 · 额外计费':team.auto?'自动调度 · 最多 '+team.limit+' 名助手 · 额外计费':'手动分工 · 2 名助手 · 额外计费'}</button><button aria-label="取消并行分析" onClick={()=>setTeam({...team,enabled:false,auto:false,peerCollaboration:false})}><X/></button></div>}
+          {!locked&&(team.enabled||team.auto)&&<div className="team-chip team-compact-note" role="status">
+            {teamProblem?<button type="button" className="team-config-needed" onClick={openTeamSettings}><AlertCircle/>{teamProblem}<Settings/></button>:<span>{peerTurn?'成员联调 · ':rosterTurn?'按能力分工 · ':''}{team.auto?'最多 '+(rosterTurn?rosterLimit:team.limit):'2'} 名助手 · 额外计费</span>}
+          </div>}
           {!refs.length&&!docRefs.length&&!attachmentWorking&&!images.view.failed&&!documents.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
           {!refs.length&&!docRefs.length&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
           <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder="描述任务，输入 / 使用搜索命令…" onChange={e=>draft(e.target.value)} onPaste={images.paste}
@@ -651,7 +730,7 @@ function Desktop({state,run}){
             <DocumentPicker documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
-            <div className="composer-tools"><button className="mode-select" id="team-mode" aria-label="协同设置" title="协同设置" disabled={locked} onClick={()=>navigate('team')}><Users/><span>{running?(messages.at(-1)?.autoLimit?'自动协同':messages.at(-1)?.team?'手动协同':'协同'):team.auto?'自动协同':team.enabled?'手动协同':'协同'}</span></button><Models state={state} s={s} run={run}/><Permissions state={state} s={s} project={project} run={run}/></div>
+            <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings}/>
             <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
@@ -673,6 +752,7 @@ function Desktop({state,run}){
     </SettingsPage>}
     {visibleImage&&<ImageLightbox key={visibleImage.sessionId+':'+visibleImage.ref.id} sessionId={visibleImage.sessionId} item={visibleImage} close={()=>setLightbox(null)}/>}
     {visibleDocument&&<DocumentPreview key={visibleDocument.sessionId+':'+visibleDocument.ref.id} sessionId={visibleDocument.sessionId} item={visibleDocument} close={()=>setDocumentPreview(null)}/>}
+    {visibleTeamConfig&&<TeamConfigDialog key={visibleTeamConfig.sessionId+':'+visibleTeamConfig.mode} mode={visibleTeamConfig.mode} close={()=>setTeamConfig(null)} configure={configureTeam}/>}
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
   </div>
 }

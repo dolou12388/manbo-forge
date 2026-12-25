@@ -36,7 +36,7 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   }
   assert.equal(phase,'p51-roster');assert.deepEqual(state().agentProfiles,[])
   const original=noteCount()
-  await click('#team-mode');await create(front,modelA,fc);await create(back,modelB,bc)
+  await click('#team-mode');await click('#team-quick-settings');await create(front,modelA,fc);await create(back,modelB,bc)
   const fi=prof(front).id,bi=prof(back).id
   await click(attr('enabled',bi));await until(()=>!prof(back).enabled,'disable member')
   await click('#auto-enable');assert.equal(await val('#auto-route'),'roster')
@@ -53,13 +53,14 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   await click(attr('edit',fi));await snap('roster-editor','#agent-editor',780,650)
   await input('#agent-name',back);assert.equal(await js('document.querySelector("#agent-save").disabled'),true)
   await input('#agent-name',front);await click('#agent-save');await until(async()=>!await has('#agent-editor'),'saved duplicate correction')
-  await click('#settings-back');assert.ok((await text('.team-chip')).includes('按能力分工'))
+  assert.equal(await val('#auto-route'),'roster','capability-based dispatch remains selected')
+  await click('#settings-back');assert.equal(await text('#team-mode'),'自动协同');assert.match(await text('.team-chip'),/最多 2 名助手.*额外计费/)
   assert.equal(noteCount(),original);assert.equal(state().tasks.length,0,'editing does not create a model turn')
   await send('P58_ROUTE_FRONT_BACK');await settled('P58_ROUTE_MERGED')
   assert.deepEqual(answer().team.map(p=>[p.agentId,p.name,p.model,p.capability,p.task,p.result]),[
     [bi,back,modelB,bc,'检查后端接口','P58_BACK_OK'],[fi,front,modelA,fc,'检查前端界面','P58_FRONT_OK']])
   assert.equal(await has('.team-chip'),false,'next-turn opt-in consumed')
-  await click('#team-mode');await click(attr('edit',fi));await input('#agent-name',renamed);await input('#agent-capability','交互研究与设计');await click('#agent-save')
+  await click('#team-mode');await click('#team-quick-settings');await click(attr('edit',fi));await input('#agent-name',renamed);await input('#agent-capability','交互研究与设计');await click('#agent-save')
   await until(()=>prof(renamed)?.id===fi,'rename preserved id')
   await click(attr('remove',bi));await click('#agent-delete-confirm');await until(()=>!prof(back),'delete')
   await click('#settings-back');assert.equal(answer().team[0].name,back);assert.equal(answer().team[1].capability,fc)

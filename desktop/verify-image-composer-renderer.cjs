@@ -7,12 +7,12 @@ if(!out||path.dirname(path.resolve(out)).toLowerCase()!==fs.realpathSync.native(
 app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-device-scale-factor','1.5')
 const Sessions=['a','b'].map(id=>({id,title:'合成会话 '+id,model:'合成模型',messages:[],messageCount:0}))
 const state={logged:true,revision:0,account:'UI fixture',active:'a',sessions:Sessions,projects:[],models:['合成模型'],agentProfiles:[],permission:{mode:'default',available:false},tasks:[],recentTasks:[],taskLimit:3,skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',interaction:{browser:{allowed:false,embedded:false,tabs:[]},computer:{windows:[]}}}
-const refs={a:[],b:[]},pixels=new Map(),calls=[],permissionOps=[],failedIds=new Set()
+const refs={a:[],b:[]},pixels=new Map(),calls=[],actionLog=[],permissionOps=[],failedIds=new Set()
 const docRefs={a:[],b:[]},docContents=new Map(),docOps=[],missingDocs=new Set()
 let capability={status:'unknown',source:'unknown'},win,seq=0,network=0,errors=[],delayImport=false,delaySend=false,delayDoc=false
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),snap=()=>structuredClone({...state,revision:++state.revision,imageDraft:refs[state.active],documentDraft:docRefs[state.active],imageCapability:capability}),update=()=>win.webContents.send('state',snap())
 ipcMain.handle('action',async(_,type,v,owner)=>{
-  if(type==='state')return {state:snap()};assert.equal(owner,state.active)
+  if(type==='state')return {state:snap()};assert.equal(owner,state.active);actionLog.push({type,owner})
   if(type==='select'){state.active=v;update();return {state:snap()}}
   if(type==='permission'){
     assert.ok(['default','full','inherit'].includes(v));permissionOps.push({id:owner,value:v});state.permission={mode:'default',available:false,configAvailable:!Sessions.find(s=>s.id===owner).recoveryAvailable,globalMode:'default',overrideMode:v,configuredMode:v==='full'?'full':'default'};update();return {state:snap()}
@@ -290,7 +290,7 @@ async function baselineConversationDrop(){
   await text('/search do-not-send');await until(()=>js('document.querySelector("#send").disabled'),'file search blocked')
   assert.ok(await js('document.querySelector(".composer")?.innerText.includes("搜索")'))
   await text('保留关键警示')
-  await click('#team-mode');await until(()=>visible('dialog.preferences[open] #auto-enable'),'collaboration options')
+  await click('#team-mode');await until(()=>visible('#team-quick-settings'),'quick team menu');await click('#team-quick-settings');await until(()=>visible('dialog.preferences[open] #auto-enable'),'collaboration options')
   await click('#auto-enable');await click('#settings-back')
   await until(()=>js('document.querySelector(".team-chip")?.innerText.includes("额外计费")'),'visible additional cost warning')
   assert.match(await js('document.querySelector(".attachment-route").innerText'),/仅主模型.*助手仅接收文字/)
@@ -301,6 +301,202 @@ async function baselineConversationDrop(){
   pass('key unsupported/unknown/search/fee warnings survive, no navigation or automatic send')
   fs.writeFileSync(path.join(out,'drop-after.json'),JSON.stringify({checks,counts:dropCounts(),intentionalSends:calls.length,network,navAttempts,viewportWidths:[760,1240],devicePixelRatio:await js('devicePixelRatio'),synthetic:true},null,2))
   console.log('CONVERSATION DROP AFTER ACCEPTANCE OK')
+}async function teamQuickFixture(){
+  const report={checks:[],viewportWidths:[760,1240]}
+  const pass=(name)=>{report.checks.push(name);console.log('TEAM QUICK PASS '+name)}
+  const chosen=()=>js('Array.from(document.querySelectorAll("#team-quick-off,#team-quick-auto,#team-quick-manual")).find(e=>e.getAttribute("aria-checked")==="true")?.id||""')
+  const menu=()=>visible('#team-quick-off')
+  async function press(sel){
+    await until(()=>js('!!document.querySelector('+JSON.stringify(sel)+')&&!document.querySelector('+JSON.stringify(sel)+').disabled'),'enabled '+sel)
+    await js('(()=>{const el=document.querySelector('+JSON.stringify(sel)+');el.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerType:"mouse"}));el.click()})()')
+    await wait(35)
+  }
+  const modeLabel=()=>js('document.querySelector("#team-mode").innerText')
+  const option=(sel,v)=>js('(()=>{const e=document.querySelector('+JSON.stringify(sel)+');e.value='+JSON.stringify(v)+';e.dispatchEvent(new Event("change",{bubbles:true}))})()')
+  const fill=(sel,value)=>js('(()=>{const e=document.querySelector('+JSON.stringify(sel)+');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+JSON.stringify(value)+');e.dispatchEvent(new Event("input",{bubbles:true}))})()')
+  const val=sel=>js('document.querySelector('+JSON.stringify(sel)+')?.value')
+  const settings=()=>visible('dialog.preferences[open]')
+  const noExternal=()=>{assert.equal(calls.length,0);assert.equal(network,0);assert.deepEqual(actionLog.filter(x=>x.type!=='select'),[],'quick choice and local detailed config issue no action IPC')}
+  const showMenu=async()=>{if(!await menu())await press('#team-mode');await until(menu,'quick collaboration menu open');assert.equal(await settings(),false)}
+  const closeMenu=async()=>{if(await menu())await press('#team-mode');await until(async()=>!await menu(),'quick collaboration menu closed')}
+  const quick=async(id)=>{await showMenu();await press('#team-quick-'+id);await until(async()=>!await menu(),'quick mode selected');assert.equal(await settings(),false,'configured quick choice must not open settings');assert.equal(await visible('#team-config-go'),false,'configured mode must not prompt');noExternal()}
+  const detail=async()=>{await showMenu();await press('#team-quick-settings');await until(settings,'explicit details button opens settings');assert.equal(await menu(),false);noExternal()}
+  const done=async()=>{await press('#settings-back');await until(async()=>!await settings(),'settings closed')}
+  const askConfiguration=async(id)=>{
+    await showMenu();const previous=await modeLabel();await press('#team-quick-'+id)
+    await until(()=>visible('#team-config-go'),'unconfigured mode asks before navigating')
+    assert.equal(await settings(),false,'selecting unconfigured mode does not silently open settings')
+    assert.equal(await modeLabel(),previous,'prompt does not change current mode')
+    assert.ok(await visible('#team-config-cancel'));noExternal();return previous
+  }
+  const cancelConfig=async(previous)=>{
+    await press('#team-config-cancel');await until(async()=>!await visible('#team-config-go'),'cancel configuration prompt')
+    assert.equal(await modeLabel(),previous,'cancel preserves mode');assert.equal(await settings(),false);noExternal()
+  }
+  const enterConfig=async()=>{
+    await press('#team-config-go');await until(settings,'only explicit go enters detailed configuration')
+    assert.equal(await visible('#team-config-go'),false);noExternal()
+  }
+  const finishConfig=async()=>{
+    if(await visible('#team-config-apply'))await press('#team-config-apply')
+    if(await settings())await done()
+    await until(async()=>!await settings(),'explicit configuration completed')
+    assert.equal(await visible('#team-config-go'),false);noExternal()
+  }
+  const scrollFree=()=>js('document.documentElement.scrollWidth<=innerWidth+1')
+  async function resize(width){win.setContentSize(width,780);await until(()=>js('innerWidth==='+width),'viewport '+width);await js('window.dispatchEvent(new Event("resize"))');await wait(120);if(width===760){await until(()=>visible('.app.narrow.sidebar-collapsed'),'narrow conversation visible')}}
+  await resize(1240)
+  await showMenu()
+  assert.equal(await chosen(),'team-quick-off')
+  assert.equal(await js('document.querySelectorAll("#team-quick-off,#team-quick-auto,#team-quick-manual").length'),3)
+  assert.equal(await js('document.querySelector("#team-mode").getAttribute("aria-expanded")'),'true')
+  await dropShot('team-quick-default-1240')
+  const freshAuto=await askConfiguration('auto')
+  await dropShot('team-quick-auto-unconfigured')
+  await cancelConfig(freshAuto);assert.equal(freshAuto,'不协同')
+  await askConfiguration('auto');await enterConfig()
+  assert.equal(await js('document.querySelector("#auto-enable").checked'),true)
+  assert.equal(await val('#auto-route'),'model')
+  // Going to settings is not confirmation. Back out once without applying
+  // and verify that the proposed defaults cannot admit a model request.
+  await until(()=>visible('#team-config-apply'),'explicit default confirmation for auto')
+  await done();await text('仅用于未确认配置的合成草稿')
+  await until(()=>js('document.querySelector("#send").disabled'),'unconfirmed default is not dispatchable')
+  assert.match(await js('document.querySelector(".team-config-needed").innerText'),/完成协同配置/)
+  await key('textarea',{key:'Enter'});noExternal()
+  await text('');await detail()
+  await until(()=>visible('#team-config-apply'),'unconfirmed defaults still need explicit confirmation')
+  await finishConfig()
+  await until(()=>js('document.querySelector("#team-mode").innerText==="自动协同"'),'confirmed auto mode')
+  assert.match(await js('document.querySelector(".team-chip").innerText'),/额外计费/)
+  const freshManual=await askConfiguration('manual');assert.equal(freshManual,'自动协同')
+  await dropShot('team-quick-manual-unconfigured')
+  await cancelConfig(freshManual)
+  await askConfiguration('manual');await enterConfig()
+  assert.equal(await js('document.querySelector("#team-enable").checked'),true)
+  await until(()=>visible('#team-config-apply'),'fresh manual text is not preauthorized')
+  await fill('textarea[aria-label="助手 1 分工"]','合成前端任务')
+  await fill('textarea[aria-label="助手 2 分工"]','合成后端任务')
+  await finishConfig()
+  await until(()=>js('document.querySelector("#team-mode").innerText==="手动协同"'),'configured manual mode')
+  assert.match(await js('document.querySelector(".team-chip").innerText'),/额外计费/)
+  pass('fresh auto/manual request confirmation; cancel leaves prior mode and no IPC; explicit go and configure allows selection')
+  await quick('off');await until(async()=>!await visible('.team-chip'),'off no team chip')
+  assert.equal(await modeLabel(),'不协同')
+  await quick('auto');assert.equal(await modeLabel(),'自动协同');await showMenu();assert.equal(await chosen(),'team-quick-auto');await closeMenu()
+  await quick('manual');assert.equal(await modeLabel(),'手动协同');await showMenu();assert.equal(await chosen(),'team-quick-manual');await closeMenu()
+  await quick('off');noExternal()
+  pass('configured off / auto / manual direct choices; checked state, costs and zero IPC, no settings or repeat confirmation')
+
+  await showMenu()
+  await key('#team-mode',{key:'Escape'})
+  await until(async()=>!(await menu()),'Esc closes menu')
+  await showMenu();await press('textarea');await until(async()=>!(await menu()),'outside click closes menu')
+  await showMenu();await press('#model')
+  await until(()=>visible('.models .menu'),'model menu opens')
+  assert.equal(await menu(),false,'model closes quick menu')
+  await press('#team-mode');await until(menu,'quick menu reopens from model')
+  assert.equal(await visible('.models .menu'),false,'quick menu closes model menu')
+  await press('#permission');await until(()=>visible('.permission-menu'),'permission menu opens')
+  assert.equal(await menu(),false,'permission closes quick menu')
+  await press('#team-mode');await until(menu,'quick menu reopens from permissions')
+  assert.equal(await visible('.permission-menu'),false,'quick menu closes permission menu')
+  await closeMenu();noExternal()
+  pass('Escape, click outside and adjacent model/permission menus mutually exclusive')
+
+  // Same-turn quick mode changes preserve detailed configuration, except
+  // explicit peer opt-ins are cleared by switching away from auto as before.
+  await quick('auto');await detail()
+  assert.equal(await js('document.querySelector("#auto-enable").checked'),true)
+  assert.equal(await val('#auto-route'),'model','no roster defaults to selected model')
+  await option('#auto-limit','2');assert.equal(await val('#auto-limit'),'2');await done()
+  await quick('manual');await detail()
+  assert.equal(await js('document.querySelector("#team-enable").checked'),true)
+  await fill('textarea[aria-label="助手 1 分工"]','合成前端任务');await fill('textarea[aria-label="助手 2 分工"]','合成后端任务');await done()
+  await quick('off');await quick('auto')
+  assert.match(await js('document.querySelector(".team-chip").innerText'),/2 名助手.*额外计费/)
+  await detail();assert.equal(await val('#auto-limit'),'2');await done()
+  await quick('manual');await detail()
+  assert.equal(await val('textarea[aria-label="助手 1 分工"]'),'合成前端任务')
+  assert.equal(await val('textarea[aria-label="助手 2 分工"]'),'合成后端任务')
+  await fill('textarea[aria-label="助手 1 分工"]','')
+  await done();await text('不应该提交的合成草稿')
+  await until(()=>js('document.querySelector("#send").disabled'),'missing manual task blocks send')
+  assert.match(await js('document.querySelector(".team-chip").innerText'),/配置|分工|任务/)
+  await showMenu()
+  const quickMissing=await js('document.querySelector("#team-quick-manual").closest("[role=menu]")?.innerText||""')
+  assert.match(quickMissing,/协同设置/,'quick menu retains the explicit configuration entry')
+  assert.match(await js('document.querySelector(".team-config-needed").innerText'),/分工|配置/,'actionable missing-config notice outside menu')
+  await dropShot('team-quick-missing-config')
+  await press('#team-quick-settings');await until(settings,'repair through settings')
+  assert.match(await js('document.querySelector(".ar-status").innerText'),/填写.*分工/)
+  await fill('textarea[aria-label="助手 1 分工"]','合成前端任务');await done()
+  await until(()=>js('!document.querySelector("#send").disabled'),'config repair makes next turn available')
+  noExternal();pass('detailed settings opened only from dedicated entry; configuration retained through quick mode toggles; incomplete manual configuration blocks send')
+
+  // An explicitly selected roster can become unavailable; do not silently
+  // route it to some other model. The quick entry must preserve invalid state.
+  await quick('auto');await detail();await option('#auto-route','roster')
+  await until(()=>visible('.ar-status'),'empty roster invalid')
+  assert.match(await js('document.querySelector(".ar-status").innerText'),/没有可派的成员/)
+  await done();await until(()=>js('document.querySelector("#send").disabled'),'active missing roster still blocks send')
+  await quick('off')
+  const invalidAuto=await askConfiguration('auto');assert.equal(invalidAuto,'不协同')
+  await cancelConfig(invalidAuto)
+  await askConfiguration('auto');await enterConfig()
+  assert.equal(await val('#auto-route'),'roster','invalid roster preserved instead of silent provider substitution')
+  await option('#auto-route','model');await finishConfig()
+  assert.ok(await js('!document.querySelector("#send").disabled'))
+  noExternal();pass('missing auto roster is not silently substituted; valid detailed route can be restored')
+
+  // Clearing an opt-in must also clear the consent to more expensive member
+  // peer rounds, even while keeping the selected roster and assistant limit.
+  state.agentProfiles=[{id:'fixture-front',name:'合成前端',model:'合成模型',capability:'UI检查',enabled:true},{id:'fixture-back',name:'合成后端',model:'合成模型',capability:'接口检查',enabled:true}];update()
+  await detail();await option('#auto-route','roster');await option('#auto-limit','2')
+  await until(()=>js('!document.querySelector("#peer-collaboration")?.disabled'),'two eligible synthetic peer members')
+  await press('#peer-collaboration');await until(()=>js('document.querySelector("#peer-collaboration")?.checked'),'explicit peer opt-in')
+  await done();assert.match(await js('document.querySelector(".team-chip").innerText'),/成员联调.*额外计费/)
+  await quick('manual');await quick('auto');await detail()
+  assert.equal(await val('#auto-route'),'roster');assert.equal(await val('#auto-limit'),'2')
+  assert.equal(await js('document.querySelector("#peer-collaboration").checked'),false,'switching modes cannot carry hidden peer cost opt-in')
+  await option('#auto-route','model');await done()
+  noExternal();pass('switching away from auto clears the extra peer-billing opt-in while preserving roster and limit')
+  await quick('manual');await press('[data-session-select="b"]');await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==="b"'),'B conversation')
+  await until(async()=>!await visible('.team-chip'),'B fresh team defaults off');await showMenu();assert.equal(await chosen(),'team-quick-off')
+  await press('#team-quick-auto');await until(()=>visible('.team-chip'),'B distinct auto selection from available account roster')
+  assert.equal(await visible('#team-config-go'),false,'eligible roster allows direct auto without a prior conversation template')
+  assert.match(await js('document.querySelector(".team-chip").innerText'),/额外计费/)
+  await detail();assert.equal(await val('#auto-route'),'roster','available account roster selects capability routing');await done()
+  await press('[data-session-select="a"]');await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==="a"'),'A conversation')
+  await until(async()=>!await visible('.team-chip'),'return session resets next-turn opt-in')
+  await showMenu();assert.equal(await chosen(),'team-quick-off');await closeMenu()
+  assert.deepEqual(actionLog,[{type:'select',owner:'a'},{type:'select',owner:'b'}])
+  pass('navigation resets next-turn team selection; no mode leaks between conversations')
+
+  await quick('auto');await showMenu()
+  state.busy='a';state.tasks=[{id:'a',runId:'fixture-running',title:'合成运行中'}];update()
+  await until(()=>js('document.querySelector("#team-mode").disabled'),'running turn disables quick control')
+  if(await menu()){
+    assert.ok(await js('Array.from(document.querySelectorAll("#team-quick-off,#team-quick-auto,#team-quick-manual,#team-quick-settings")).every(e=>e.disabled)'),'open menu cannot switch during a task')
+    await js('document.querySelector("#team-quick-off")?.click()')
+  }
+  await js('document.querySelector("#team-mode").click()')
+  state.busy=null;state.tasks=[];update()
+  await until(()=>js('!document.querySelector("#team-mode").disabled'),'quick mode enabled when idle')
+  await showMenu();assert.equal(await chosen(),'team-quick-auto');await closeMenu()
+  noExternal();pass('busy tasks cannot change quick mode even if menu was already open; selection retained')
+
+  for(const width of [760,1240]){
+    await resize(width);await showMenu()
+    assert.ok(await js('(()=>{const m=document.querySelector("#team-quick-off").closest("[role=menu]"),r=m.getBoundingClientRect(),b=document.querySelector("#send").getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1&&b.right<=innerWidth+1&&b.bottom<=innerHeight+1})()'),'quick menu fits viewport '+width)
+    assert.ok(await scrollFree(),'no horizontal overflow '+width)
+    assert.ok(await js('devicePixelRatio>=1.45'))
+    await dropShot('team-quick-'+width+'-dpi150');await closeMenu()
+  }
+  assert.deepEqual(errors,[]);noExternal()
+  pass('760/1240 DIP at 150% DPI: menu visible and send reachable without overflow')
+  fs.writeFileSync(path.join(out,'team-quick.json'),JSON.stringify({...report,ipc:actionLog,modelsSent:calls.length,network,devicePixelRatio:await js('devicePixelRatio')},null,2))
+  console.log('TEAM QUICK COMPOSER ACCEPTANCE OK')
 };(async()=>{
   // Synthetic preload exposes only these fixture-bound channels: no Node, no clipboard,
   // no arbitrary URL/file lookup, no access to a signed-in application.
@@ -314,6 +510,7 @@ async function baselineConversationDrop(){
   await win.loadFile(path.join(out,'index.html'));await until(()=>visible('textarea'),'composer')
   if(dropMode==='before'){await baselineConversationDrop();app.quit();return}
   if(dropMode==='after'){await conversationDropAfter();app.quit();return}
+  if(dropMode==='team-quick'){await teamQuickFixture();app.quit();return}
   await paste({plainOnly:true});await text('保留这个草稿');await paste({bad:true})
   await until(()=>visible('[aria-label="关闭图片提示"]'),'bad file local feedback')
   assert.equal(await desk(),'保留这个草稿');assert.equal(await js('document.querySelector("#send").disabled'),true)

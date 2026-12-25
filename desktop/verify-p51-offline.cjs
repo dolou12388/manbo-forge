@@ -174,7 +174,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await assert.rejects(action('approve',{id:first.id,allow:true}),/过期/)
     assert.equal(state().tasks.length,2)
     await click('#later');await select(cid)
-    await click('#team-mode');await click('#team-enable');await click('#settings-back')
+    await click('#team-mode');await click('#team-quick-settings');await click('#team-enable');await click('#settings-back')
     await send('P56_WAIT')
     await until(()=>state().tasks.length===3&&answer().team?.length===2,'parallel')
     const previous=state().tasks.find(t=>t.id===cid)
@@ -409,7 +409,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
   }
   if(phase==='p51-auto'){
     async function auto(){
-      await click('#team-mode');await click('#auto-enable')
+      await click('#team-mode');await click('#team-quick-settings');await click('#auto-enable')
       await wait(200)
       await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await wait(240)
       fs.writeFileSync(path.join(store,'auto.png'),(await win.webContents.capturePage()).resize({width:960}).toPNG())
@@ -417,7 +417,9 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     }
     await auto();await send('P55_SIMPLE');await settled('DIRECT_OK')
     assert.equal(answer().team,undefined)
-    await auto();await send('P55_COMPLEX')
+    await click('#team-mode');await click('#team-quick-auto')
+    assert.equal(await js('!!document.querySelector("dialog.preferences[open]")'),false,'quick auto never opens detailed settings')
+    await send('P55_COMPLEX')
     await until(()=>answer().team?.length===3||!state().busy,'dispatch')
     await settled('P55_MERGED')
     await verifyP57Team({win,store,stage:'auto'})
@@ -471,7 +473,8 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.ok(answer().localGuidance)
     await verifyP57Team({win,store,stage:'complete'})
     assert.equal(await js('!!document.querySelector(".team-chip")'),false)
-    await click('#settings-open');await click('#team-open');await click('#team-enable');await click('#settings-back')
+    await click('#team-mode');await click('#team-quick-manual')
+    assert.equal(await js('!!document.querySelector("dialog.preferences[open]")'),false,'quick manual never opens detailed settings')
     await send('P53_STOP')
     await until(()=>answer().team?.every(t=>t.status==='分析中'),'both active')
     await verifyP57Team({win,store,stage:'running'})

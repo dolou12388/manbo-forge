@@ -1,19 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Pencil,Plus,Trash2,Users} from 'lucide-react'
+import {selectTeamMode,eligibleTeamMembers,teamDraftIssue,teamConfigured,confirmTeamConfiguration,teamMode,teamIssue} from './team-draft.mjs'
 
 // The roster describes expertise, never tool permissions. Only IDs cross the
 // send boundary; the main process validates availability and takes a snapshot.
-export const eligibleAgents=state=>(state.agentProfiles||[]).filter(p=>p.enabled&&state.models.includes(p.model))
-export function teamIssue(team,state){
-  const pool=eligibleAgents(state)
-  if(team.auto&&team.route==='roster'&&!pool.length)return '没有可派的成员，请启用一位使用可用模型的成员，或切换调度方式。'
-  if(team.auto&&team.route==='roster'&&team.peerCollaboration&&Math.min(team.limit,pool.length)<2)return '成员联调至少需要两位可用成员，请调整人数上限或关闭联调。'
-  if(!team.enabled)return ''
-  if(team.tasks.some(r=>!r.task.trim()))return '请填写两位助手的分工。'
-  if(team.tasks.some(r=>r.agentId&&!pool.some(p=>p.id===r.agentId)))return '所选成员已停用、已删除或模型不可用，请重新选择。'
-  if(team.tasks[0].agentId&&team.tasks[0].agentId===team.tasks[1].agentId)return '两项分工不能指定同一位成员。'
-  return ''
-}
+export const eligibleAgents=eligibleTeamMembers
+export {teamIssue}
 function Roster({state,run,locked}){
   const profiles=state.agentProfiles||[],models=state.models
   const [draft,setDraft]=useState(null),[confirm,setConfirm]=useState(null),[saving,busy]=useState(false),[notice,notify]=useState('')
@@ -74,22 +66,26 @@ export function AgentTeamSettings({state,session,team,setTeam,run}){
   const models=state.models,profiles=state.agentProfiles||[],pool=eligibleAgents(state)
   const locked=!!state.busy
   const options=models.map(m=><option key={m} value={m}>{m}</option>)
-  const problem=teamIssue(team,state)
-  function choose(i,patch){setTeam(t=>({...t,tasks:t.tasks.map((r,n)=>n===i?{...r,...patch}:r)}))}
+  const problem=teamDraftIssue(team,state),needsConfirmation=teamMode(team)!=='off'&&!teamConfigured(team,state)
+  // Intentional interaction in detailed settings confirms a valid template.
+  // Entering from an unconfigured quick-selection prompt does not.
+  const edit=patch=>setTeam(t=>confirmTeamConfiguration({...t,...patch},state))
+  const chooseMode=mode=>setTeam(t=>confirmTeamConfiguration(selectTeamMode(t,mode,state),state))
+  function choose(i,patch){setTeam(t=>confirmTeamConfiguration({...t,tasks:t.tasks.map((r,n)=>n===i?{...r,...patch}:r)},state))}
   return <section className="ar-settings"><h1>协同</h1>
     <section className="ar-turn" aria-labelledby="ar-turn-title"><h2 id="ar-turn-title">下一条消息</h2>
       <div className="ar-choice" role="radiogroup" aria-labelledby="ar-turn-title">
-        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>setTeam({...team,auto:false,enabled:false,peerCollaboration:false})}/><span>不协同</span></label>
-        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!models.length} onChange={()=>setTeam({...team,auto:true,route:team.route||(profiles.length?'roster':'model'),enabled:false,peerCollaboration:false})}/><span>自动调度</span></label>
-        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!models.length} onChange={()=>setTeam({...team,enabled:true,auto:false,peerCollaboration:false})}/><span>手动分工</span></label>
+        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>不协同</span></label>
+        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
+        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
       </div>
       {team.auto&&<div className="ar-mode-fields">
-        <label className="pref-row">调度方式<select id="auto-route" value={team.route} onChange={e=>setTeam({...team,route:e.target.value,peerCollaboration:false})}><option value="roster">按成员能力分工</option><option value="model">统一使用同一模型</option></select></label>
-        {team.route==='roster'?<p className="ar-pool" id="auto-pool">{pool.length?'候选成员：'+pool.map(p=>p.name).join('、'):'没有可用成员。'}</p>:<label className="pref-row">助手模型<select aria-label="自动调度助手模型" value={team.model} onChange={e=>setTeam({...team,model:e.target.value})}><option value="">跟随主模型</option>{options}</select></label>}
-        <label className="pref-row">人数上限<select id="auto-limit" value={team.limit} onChange={e=>setTeam({...team,limit:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>{n} 名助手</option>)}</select></label>
+        <label className="pref-row">调度方式<select id="auto-route" value={team.route} onChange={e=>edit({route:e.target.value,peerCollaboration:false})}><option value="roster">按成员能力分工</option><option value="model">统一使用同一模型</option></select></label>
+        {team.route==='roster'?<p className="ar-pool" id="auto-pool">{pool.length?'候选成员：'+pool.map(p=>p.name).join('、'):'没有可用成员。'}</p>:<label className="pref-row">助手模型<select aria-label="自动调度助手模型" value={team.model} onChange={e=>edit({model:e.target.value})}><option value="">跟随主模型</option>{options}</select></label>}
+        <label className="pref-row">人数上限<select id="auto-limit" value={team.limit} onChange={e=>edit({limit:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>{n} 名助手</option>)}</select></label>
         {team.route==='roster'&&<div className="ar-peer-setting">
           <label className="pref-row ar-mode" title="允许只读成员相互提问、回复及复核"><b>成员联调</b>
-            <input className="pref-toggle" type="checkbox" id="peer-collaboration" aria-describedby={team.peerCollaboration||Math.min(team.limit,pool.length)<2?'ar-peer-note':undefined} checked={!!team.peerCollaboration} disabled={locked||(!team.peerCollaboration&&Math.min(team.limit,pool.length)<2)} onChange={e=>setTeam({...team,peerCollaboration:e.target.checked})}/></label>
+            <input className="pref-toggle" type="checkbox" id="peer-collaboration" aria-describedby={team.peerCollaboration||Math.min(team.limit,pool.length)<2?'ar-peer-note':undefined} checked={!!team.peerCollaboration} disabled={locked||(!team.peerCollaboration&&Math.min(team.limit,pool.length)<2)} onChange={e=>edit({peerCollaboration:e.target.checked})}/></label>
           {(team.peerCollaboration||Math.min(team.limit,pool.length)<2)&&<p className="ar-peer-note" id="ar-peer-note">{team.peerCollaboration?'仅向选中的只读成员发送联调信息，最多 '+Math.min(team.limit,pool.length)*3+' 次助手运行，额外计费。':'至少需要两位可用成员。'}</p>}
         </div>}
       </div>}
@@ -104,5 +100,6 @@ export function AgentTeamSettings({state,session,team,setTeam,run}){
         </section>})}</div>}
       {problem&&<p className="ar-status" role="alert">{problem}</p>}
       {(team.auto||team.enabled)&&<p className="ar-footnote">助手只读，可接收本轮问题及相关工作区资料；额外模型请求按量计费。</p>}
+      {needsConfirmation&&<button type="button" id="team-config-apply" className="ar-primary ar-confirm-config" disabled={locked||!!problem} onClick={()=>setTeam(t=>confirmTeamConfiguration(t,state))}>完成配置</button>}
     </section><Roster state={state} run={run} locked={locked}/></section>
 }

@@ -14,7 +14,7 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   const current='.answer:last-child ',pane=current+'.tw-pane',launch=current+'.tw-launch',tab=i=>current+'[data-member="'+i+'"]'
   const shown=async()=>{await until(()=>exists('#team-mode'),'ready for composer');assert.equal(state().tasks.length,0)}
   async function startMode(usePeer){
-    await click('#team-mode')
+    await click('#team-mode');await click('#team-quick-settings')
     if(!await property('#auto-enable','checked'))await click('#auto-enable')
     assert.equal(await property('#auto-route','value'),'roster')
     const limit=await property('#auto-limit','value')

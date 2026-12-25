@@ -55,7 +55,7 @@ async function shot(name,selector,width){
   win=new BrowserWindow({show:false,width:1240,height:790,useContentSize:true,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false,preload}})
   win.webContents.on('console-message',e=>{if(e.level==='error')errors.push(e.message)})
   await win.loadFile(path.join(out,'index.html'));await until(()=>has('#team-mode'),'composer')
-  await click('#team-mode');await until(()=>has('dialog.preferences[open] #auto-enable'),'settings')
+  await click('#team-mode');await until(()=>has('#team-quick-settings'),'quick team menu');await click('#team-quick-settings');await until(()=>has('dialog.preferences[open] #auto-enable'),'settings')
   await click('#general-open');await until(()=>has('#auto-session-titles'),'general')
   await shot('general-1240','.pref-content h1',1240);await shot('general-760','#global-permission',760)
   assert.ok(await js('Array.from(document.querySelectorAll(".pref-nav-links button")).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1})'),'narrow nav without hidden categories')

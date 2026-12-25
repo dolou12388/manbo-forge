@@ -746,3 +746,31 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
   .composer-attachments .mf-doc-card{flex-basis:min(286px,100%)}
   .mf-drop-overlay{top:11px}
 }
+
+/* The next-turn collaboration picker uses the same visual language as model
+   and permission popovers, with just the three choices and detailed setup. */
+.team-picker{position:relative;flex:0 0 auto;min-width:0}
+.team-picker #team-mode{white-space:nowrap;color:#60695f;font-size:12px;max-width:112px}
+.composer-tools .team-picker #team-mode span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.team-picker #team-mode>svg:first-child{width:15px;height:15px;flex:none}
+.team-picker #team-mode.team-selected{color:#9a623e;background:#f7eee7}
+.team-picker #team-mode.team-selected:disabled{opacity:.62}
+.team-menu{position:absolute;bottom:40px;right:0;width:min(194px,75vw);padding:5px;background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 30px #0002;z-index:12}
+.team-menu>button{display:flex;align-items:center;width:100%;gap:8px;text-align:left;justify-content:flex-start;padding:9px 8px;white-space:nowrap;font-size:12px}
+.team-menu>button>svg:first-child{width:16px;height:16px;flex:none;color:#687265}
+.team-menu>button>span{flex:1;min-width:0}
+.team-menu>button>svg:last-child:not(:first-child){width:15px;height:15px;flex:none}
+.team-menu>button strong{font-size:12px;font-weight:550}
+.team-menu>button.chosen{background:#f0f2ee}
+.team-menu-divider{border-top:1px solid var(--line);margin:4px 3px}
+.team-menu #team-quick-settings{color:#687265}
+.team-compact-note{max-width:100%;margin:2px 5px 7px;padding:4px 7px;background:#f7eee7;color:#8b532e;font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
+.team-compact-note .team-config-needed{padding:1px 0;gap:5px;white-space:normal;text-align:left;justify-content:flex-start;color:#8b532e}
+.team-config-needed svg{width:14px;height:14px;flex:none}
+.team-config-dialog{width:min(360px,90vw);max-width:90vw;border:1px solid var(--line);border-radius:15px;background:white;padding:21px;box-shadow:0 16px 54px #0003;color:var(--ink)}
+.team-config-dialog::backdrop{background:#16181675}
+.team-config-dialog h2{margin:0 0 8px;font-size:17px;font-weight:620}
+.team-config-dialog p{margin:0;color:var(--muted);font-size:13px}
+.team-config-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+.team-config-dialog footer button{min-height:34px;padding:7px 12px}
+@media(max-width:880px){.team-picker #team-mode{max-width:98px;font-size:11.5px;padding-inline:4px}.team-menu{width:min(188px,70vw)}}

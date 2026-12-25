@@ -59,7 +59,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms))
   const img=await win.webContents.capturePage();assert.ok(img.getSize().width>=w-2)
   fs.writeFileSync(path.join(out,name+'.png'),img.toPNG())}
  await until(()=>has('#team-mode'),'initial renderer')
- assert.equal(await get('#team-mode'),'协同')
+ assert.equal(await get('#team-mode'),'不协同')
  await click('#interaction-shortcut');assert.equal(await has('#interaction-panel'),true)
  assert.equal(await has('#ix-url'),false);assert.equal(log.length,0,'opening panel does not grant or navigate')
  await click('#ix-browser-enable');await until(()=>has('#ix-url'),'browser enabled')
