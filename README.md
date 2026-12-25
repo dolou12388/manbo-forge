@@ -2,16 +2,17 @@
 
 Manbo Forge 是面向 Windows 的开源 AI Agent 桌面客户端，基于 OpenCode SDK 构建，接入 ManboAPI 提供的对话模型。它在同一个桌面工作空间内组织项目、聊天、工具操作和多 Agent 协同。
 
-当前源码基线：**0.18.4**（临时更新预览候选）。本仓库仅包含客户端源码及构建、测试所需的材料；不包含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
+当前源码基线：**0.18.4**（临时 Ed25519 自动更新预览版）。本仓库仅包含客户端源码及构建、测试所需的材料；不包含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
 
 ## 下载与安装
 
-- 下载入口：[dl.manbo.cloud](https://dl.manbo.cloud/)
+- **0.18.4 预览版**：[说明与下载](https://dl.manbo.cloud/preview) · [直接下载安装器](https://dl.manbo.cloud/download/preview) · [对应源码](https://dl.manbo.cloud/preview/sources)
+- 历史 0.18.3 下载：[dl.manbo.cloud](https://dl.manbo.cloud/)
 - 发布附件：[CNB Releases](https://cnb.cool/manbo-forge/releases)
 
 适用于 Windows 11 x64（其他 Windows 版本未在本次源码发布中确认）。下载对应版本的 Setup EXE，核对发布页面公布的完整性校验值（SHA-256），按安装向导选择目录。为了兼容既有安装与历史数据，内部可执行文件仍名为 `Manbo Agent.exe`。
 
-**签名状态：** 已发布的 0.18.3 安装包没有可信 Windows Authenticode 签名，自动更新仍禁用。0.18.4 源码预览候选支持独立 Ed25519 临时更新通道：在首次人工下载安装并核对来源后，客户端会验证固定公钥签名、安装包完整性并要求确认安装。临时模式不构成可信 Windows Authenticode 签名；仅当完整发布审查结束后才启用对应下载通道。Windows 可能显示未知发布者提示；请勿关闭系统防护、绕过安全警告或将来历不明的证书导入系统。不能确认来源时，请不要运行安装包。详见 [SIGNING.md](SIGNING.md)。历史二进制附件与当前整理后的源码是两个独立交付物；当前源码可重新构建，不声明与历史附件的字节级一致性。
+**签名状态：** 已发布的 0.18.3 安装包没有可信 Windows Authenticode 签名，自动更新仍禁用。已发布 0.18.4 预览版启用独立 Ed25519 临时更新通道：在首次人工下载安装并核对来源后，客户端会验证固定公钥签名、安装包完整性并要求确认安装。临时模式不构成可信 Windows Authenticode 签名。通过 [GitHub 固定校验记录](https://github.com/dolou12388/manbo-forge/blob/f84dd2d20bc4f32e8f57f29bc8f9d1d74bdfaf09/release-keys/v0.18.4-bootstrap.json) 核对首次下载安装包 SHA-256。Windows 可能显示未知发布者提示；请勿关闭系统防护、绕过安全警告或将来历不明的证书导入系统。不能确认来源时，请不要运行安装包。详见 [SIGNING.md](SIGNING.md)。历史二进制附件与当前整理后的源码是两个独立交付物；当前源码可重新构建，不声明与历史附件的字节级一致性。
 
 ## 快速开始
 
@@ -93,4 +94,4 @@ bun run installer
 
 Manbo Forge is an open-source Windows AI agent client powered by OpenCode SDK and ManboAPI. It provides project-based conversations, reviewable file and terminal actions, multi-agent coordination, source-aware research, controlled browser/desktop interaction, Skills and MCP.
 
-The client source is MIT-licensed; third-party components retain their own licenses. See the Windows build instructions above. Published v0.18.3 installers are unsigned and have updates disabled. The 0.18.4 source preview supports a separately pinned Ed25519 update channel after release review; this is not Windows Authenticode trust. The default local build still disables updates. Tool approvals are application-level controls, not an OS sandbox.
+The client source is MIT-licensed; third-party components retain their own licenses. See the Windows build instructions above. Published v0.18.3 installers are unsigned and have updates disabled. The published 0.18.4 preview at https://dl.manbo.cloud/preview uses a separately pinned Ed25519 update channel; this is not Windows Authenticode trust. The default local build still disables updates. Tool approvals are application-level controls, not an OS sandbox.
