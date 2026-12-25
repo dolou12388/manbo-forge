@@ -25,6 +25,63 @@ export function fixtureTransport(){
     }
     count++
 
+    // P71 uses only these fake roster names. Assertions inspect the actual
+    // native SDK provider-bound request, not just the renderer or schedule DB.
+    if(model==='fixture-schedule-p71'||model==='fixture-schedule-p71-alt'){
+      const textParts=(content:unknown):string=>typeof content==='string'?content:Array.isArray(content)?content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const prompt=messages.filter(m=>m.role==='user'&&textParts(m.content).includes('Current request:')).at(-1)
+      const current=textParts(prompt?.content),tools=body.tools?.map(t=>t.function?.name||'')||[]
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions'&&request.method==='POST','P71 exact authorized endpoint')
+      expect(!/data:image\/|image_url|MANBO_USER_DOCUMENTS_V1|P71_UNSENT_ATTACHMENT_PRIVATE|P71_[AB]_DRAFT_NEVER_SENT/.test(all),'P71 never attaches unsent source or text drafts')
+      const scheduled=current.includes('P71_SCHEDULE_')
+      if(scheduled){
+        expect(model==='fixture-schedule-p71','P71 pinned A model selected')
+        expect(request.headers.get('authorization')==='Bearer offline-fixture-key','P71 pinned account key')
+        expect(all.includes('MANBO_SCHEDULED_TURN'),'P71 native worker carries schedule policy')
+        expect(!tools.some(n=>/^(?:browser_|computer_|call_mcp_tool$|list_mcp_tools$|delegate_tasks$|peer_|list_skills$|load_skill$|read_skill_resource$)/.test(n)),'P71 scheduled tool schema restricts interaction, MCP, skills and collaboration')
+        expect(!all.includes('P71_FOREGROUND_HOLD')&&!all.includes('P71_B_INITIAL'),'P71 A native history excludes B')
+      }else{
+        expect(model==='fixture-schedule-p71-alt','P71 B selected model is not switched by background schedule')
+        expect(!all.includes('MANBO_SCHEDULED_TURN')&&!all.includes('P71_SCHEDULE_')&&!all.includes('P71_A_INITIAL'),'P71 background context never crosses foreground session')
+      }
+      if(current.includes('P71_FOREGROUND_HOLD')){
+        if(count===1)return tool('edit_file',{path:'view.txt',oldText:'P71_B_INITIAL',newText:'P71_B_MUST_NOT_WRITE'})
+        expect(/拒绝|未执行|未批准/.test(all),'P71 foreground denial');return say('P71_FOREGROUND_DENIED_OK')
+      }
+      if(current.includes('P71_FOREGROUND_POST')){
+        expect(all.includes('P71_FOREGROUND_HOLD'),'P71 B native history retained')
+        return say('P71_FOREGROUND_POST_OK')
+      }
+      if(current.includes('P71_SCHEDULE_MUST_NOT_RUN'))throw Error('fixture P71 missed/invalid schedule was incorrectly admitted')
+      if(current.includes('P71_SCHEDULE_OK')){
+        if(count===1)return tool('read_file',{path:'view.txt'})
+        expect(all.includes('P71_A_INITIAL'),'P71 scheduled root A was actually read')
+        return say('P71_SCHEDULE_READ_OK')
+      }
+      if(current.includes('P71_SCHEDULE_WRITE')){
+        if(count===1)return tool('edit_file',{path:'view.txt',oldText:'P71_A_INITIAL',newText:'P71_A_CHANGED'})
+        expect(all.includes('P71_A_CHANGED'),'P71 approved edit result')
+        return say('P71_SCHEDULE_WRITE_OK')
+      }
+      if(current.includes('P71_SCHEDULE_DENY')){
+        if(count===1)return tool('edit_file',{path:'view.txt',oldText:'P71_A_CHANGED',newText:'P71_A_UNAPPROVED'})
+        expect(/拒绝|未执行|未批准/.test(all),'P71 scheduled denial delivered')
+        return say('P71_SCHEDULE_DENY_OK')
+      }
+      if(current.includes('P71_SCHEDULE_TERMINAL')){
+        if(count===1)return tool('run_terminal',{command:"Write-Output 'P71_TERMINAL_RESULT'",cwd:'.',timeoutSeconds:10})
+        expect(all.includes('P71_TERMINAL_RESULT'),'P71 approved synthetic terminal query')
+        return say('P71_SCHEDULE_TERMINAL_OK')
+      }
+      if(current.includes('P71_SCHEDULE_FAIL')){
+        expect(count===1,'P71 scheduled HTTP 429 must not retry actual provider wire')
+        return new Response(JSON.stringify({error:{message:'Offline scheduled fixture HTTP 429'}}),{status:429,headers:{'content-type':'application/json','retry-after':'0'}})
+      }
+      if(current.includes('P71_SCHEDULE_HOLD'))return tool('write_file',{path:'cancelled-no-write.txt',content:'P71_MUST_NOT_WRITE'})
+      if(current.includes('P71_SCHEDULE_CRASH'))return tool('write_file',{path:'crashed-no-write.txt',content:'P71_MUST_NOT_WRITE'})
+      if(current.includes('P71_SCHEDULE_MANUAL_OK'))return say('P71_SCHEDULE_MANUAL_OK')
+      throw Error('Unknown scheduled fixture request')
+    }
     // Offline P68.2 only. Every assertion is against actual provider-bound
     // OpenCode requests, never the renderer's copy of local metadata.
     if(model.startsWith('fixture-doc-p682-')){

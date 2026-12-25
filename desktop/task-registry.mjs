@@ -50,7 +50,7 @@ export class TaskRegistry extends Map {
       const children=(j.answer?.team||[]).map(({name,task,status,model})=>({name,task,status,model}))
       const tool=j.answer?.tools?.findLast(t=>['requested','executing','awaiting_approval'].includes(t.phase))
       return {id:j.id,runId:j.runId,title:j.session.title,prompt:j.localOnly?j.prompt:j.session.messages.at(-2)?.text?.slice(0,120),projectId:j.session.projectId,model:j.answer?.model||j.kind,
-        startedAt:j.startedAt,stopping:!!j.stopping,approvalId:j.approval?.info.id,request:j.approval?.info.title,
+        startedAt:j.startedAt,stopping:!!j.stopping,...(j.scheduleRun?{scheduleId:j.scheduleRun.id}:{}),approvalId:j.approval?.info.id,request:j.approval?.info.title,
         status:j.stopping?'正在停止':j.finalizing?'保存中':j.approval?'待审批':children.some(c=>c.status==='分析中')?'并行分析':tool?.status||'运行中',children}
     })
   }

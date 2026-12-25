@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {Activity,ShieldCheck,ChevronRight,X,Clock3,CheckCircle2,CircleAlert,LoaderCircle,GitBranch,Square} from 'lucide-react'
+import {Activity,ShieldCheck,ChevronRight,X,Clock3,CheckCircle2,CircleAlert,LoaderCircle,GitBranch,Square,CalendarClock} from 'lucide-react'
+import {SchedulePanel} from './schedules.jsx'
 import {MessagesSquare} from 'lucide-react'
 import {phaseLabel,peerLabel,PeerTranscript,PeerRounds} from './peer-transcript.jsx'
 
@@ -11,23 +12,25 @@ function TaskTime({start}){
 }
 export function TaskLinks({state,open}){
   const pending=state.tasks.filter(t=>t.approvalId).length
+  const enabled=(state.schedules||[]).filter(t=>t.enabled).length
   return <div className="task-links">
     <button id="task-manager" onClick={()=>open('active')}><Activity/>任务管理器{state.tasks.length>0&&<b>{state.tasks.length}</b>}</button>
     <button id="approval-center" onClick={()=>open('pending')}><ShieldCheck/>审批中心{pending>0&&<b className="pending-count">{pending}</b>}</button>
+    <button id="scheduled-tasks" onClick={()=>open('scheduled')}><CalendarClock/>定时任务{enabled>0&&<b>{enabled}</b>}</button>
   </div>
 }
 export function TaskCenter({state,tab,choose,close,visit,run}){
   const ref=useRef()
   useEffect(()=>{const d=ref.current;d.showModal();return()=>d.close()},[])
   const pending=state.tasks.filter(t=>t.approvalId)
-  const lists={active:state.tasks,pending,recent:state.recentTasks}
+  const lists={active:state.tasks,pending,recent:state.recentTasks,scheduled:state.schedules||[]}
   const rows=lists[tab]
-  const titles={active:'进行中',pending:'待审批',recent:'最近结束'}
+  const titles={active:'进行中',pending:'待审批',recent:'最近结束',scheduled:'定时任务'}
   const history=tab==='recent'
-  return <dialog ref={ref} className="tasks-dialog" aria-label="任务管理器" onCancel={close}>
+  return <dialog ref={ref} className={'tasks-dialog'+(tab==='scheduled'?' schedule-dialog':'')} aria-label="任务管理器" onCancel={e=>{e.preventDefault();close()}}>
     <header><h2>{tab==='pending'?'审批中心':'任务管理器'}</h2><button className="icon-btn" onClick={close} aria-label="关闭任务管理器"><X/></button></header>
-    <div className="task-tabs">{Object.keys(lists).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>choose(k)}>{titles[k]} <span>{lists[k].length}</span></button>)}</div>
-    <div className="task-scroll">
+    <div className="task-tabs">{Object.keys(lists).map(k=><button key={k} id={'task-tab-'+k} aria-pressed={tab===k} onClick={()=>choose(k)}>{titles[k]} <span>{lists[k].length}</span></button>)}</div>
+    {tab!=='scheduled'&&<div className="task-scroll">
       {!rows.length&&<div className="no-tasks">{tab==='pending'?<ShieldCheck/>:<Activity/>}<p>{tab==='pending'?'没有等待审批的请求':history?'还没有结束的任务':'当前没有运行中的任务'}</p></div>}
       {rows.map(t=><section key={t.runId} data-task={t.id}>
         <div className="task-origin"><span>{state.projects.find(p=>p.id===t.projectId)?.name||'独立聊天'} · {t.model}</span>
@@ -40,8 +43,9 @@ export function TaskCenter({state,tab,choose,close,visit,run}){
           <button className={t.approvalId?'primary':''} data-task-view={t.id} onClick={()=>visit(t)}>{t.approvalId?'查看审批':'打开会话'}<ChevronRight/></button>
         </footer>
       </section>)}
-    </div>
-    <div className="task-foot">运行中 {state.tasks.length} / {state.taskLimit} 个主会话 · 退出应用会停止任务</div>
+    </div>}
+    <div className="task-scroll schedule-scroll" hidden={tab!=='scheduled'}><SchedulePanel state={state} run={run} visit={visit} visible={tab==='scheduled'}/></div>
+    <div className="task-foot">{tab==='scheduled'?'仅应用运行、账号登录且电脑唤醒时触发；需审批的操作仍须确认，错过不补跑。':<>运行中 {state.tasks.length} / {state.taskLimit} 个主会话 · 退出应用会停止任务</>}</div>
   </dialog>
 }
 function TeamIcon({status}){

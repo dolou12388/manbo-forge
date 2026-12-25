@@ -65,14 +65,14 @@ function Approval({a,run,permission,later,inline=false}){
   return <div className={inline?"browser-review":"shade"}><article role={inline?"region":"dialog"} aria-label={inline?"浏览器审批":undefined} aria-modal={inline?undefined:true}>
     <h2>{file?<FilePenLine/>:a.kind==='browser'?<Globe2/>:a.kind==='computer'?<Monitor/>:<Terminal/>}{file?(a.transaction?.undo?'批准撤销文件变更？':a.delete?'批准删除文件？':a.create?'批准创建文件？':'批准修改文件？'):a.kind==='research'?'允许联网查询？':a.kind==='mcp'?'批准 MCP 调用？':a.kind==='browser'?'允许本次浏览器操作？':a.kind==='computer'?'允许本次窗口操作？':'批准执行命令？'}</h2>
     {a.policyReason&&<p className="approval-policy"><ShieldAlert/>{a.policyReason}</p>}
-    {a.permissionMode!==permission?.mode&&<p className="transaction-note">权限已切换；本次待审批操作仍需明确确认。</p>}
+    {!a.scheduled&&a.permissionMode!==permission?.mode&&<p className="transaction-note">权限已切换；本次待审批操作仍需明确确认。</p>}
 {a.transaction&&<p className="transaction-note">第 {a.transaction.index} / {a.transaction.total} 个文件 · 全部批准且内容未变化后才执行；任一拒绝则不写入。</p>}
     {!interactive&&<div className="path">{a.root}</div>}
     <b>{a.title}</b>
     <pre>{String(a.detail||'').split('\n').map((line,i)=><div key={i} className={file&&line.startsWith('+')?'plus':file&&line.startsWith('-')?'minus':''}>{line||' '}</div>)}</pre>
     {interactive&&<div className="shell-risk"><small>{a.readOrigin?'授权范围':'仅此操作有效'}</small><p>{a.risk||'读取的内容可能发送给当前模型。未批准的操作不会执行。'}</p></div>}
     {!file&&!interactive&&<div className="shell-risk"><small>{a.kind==='research'?'请求地址':a.kind==='mcp'?'服务目标':'工作目录'}：{a.cwd||a.root} · 超时：{a.timeoutSeconds||60} 秒</small><p>{a.risk||'命令以当前 Windows 用户身份执行，可访问工作空间外的文件和网络。'}</p></div>}
-    <footer>{inline?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
+    <footer>{inline||a.scheduled?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
       {a.readOrigin&&<button id="allow-site-read" onClick={()=>run('approve',{id:a.id,allow:true,siteRead:true})}>本次任务允许读取此网站</button>}
       <button id="allow" className="primary"  onClick={()=>run('approve',{id:a.id,allow:true})}>仅允许本次</button></footer>
   </article></div>
@@ -198,7 +198,7 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
 
     {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div></div>
   const items=m.tools||[]
-  return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
+  return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})}/>
     {!!items.length&&<OperationGroup m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
     {m.plain&&<div className="search-output">{m.text}</div>}
