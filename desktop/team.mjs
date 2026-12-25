@@ -1,5 +1,6 @@
 import {routePlan,exactFields,taskKey} from './agent-roster.mjs'
 import {memberResearchMeta} from './research-team.mjs'
+import {safeGraphReceipt} from './advanced-team.mjs'
 export const readTools=['list_files','read_file','search_files','git_diff']
 export function planTeam(tasks,models,limit){
   if(!Array.isArray(tasks)||(!limit&&tasks.length!==2)||(limit&&(![1,2,3].includes(limit)||!tasks.length||tasks.length>limit)))throw Error('请检查分工数量')
@@ -52,6 +53,7 @@ export function runAssistant({row,signal,launch,retire,send,input,read,redact,up
     async function receive(msg){
       if(done||msg.runId!==input.runId)return
       if(msg.type==='complete'){
+        if(row.allocation){row.budget=safeGraphReceipt(msg.teamBudget,row.allocation);if(row.budget?.exhausted&&msg.outcome!=='succeeded'){finish('预算已达',msg.error);return}}
         if(msg.outcome==='succeeded'&&typeof msg.text==='string'&&msg.text.trim())finish('已完成',msg.text)
         else finish('失败')
         return

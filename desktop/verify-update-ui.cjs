@@ -115,11 +115,11 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   const normalInstall=beforeInstall.concat('updateInstall')
   callsEqual(normalInstall);assert.match(await text('.update-status'),/已接收明确安装请求/)
   assert.equal(await visible('#update-trust-notice'),false)
-  // The temporary trust caveat is visible before download and at explicit confirmation.
+  // The user requested removing the redundant status-area banner, not the
+  // installation caveat or any signature/failure enforcement.
   setUpdate('available',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',checkingAllowed:true,downloadAllowed:true});await expectStatus('有可用更新')
-  await until(()=>visible('#update-trust-notice'),'temporary notice')
-  assert.match(await text('#update-trust-notice'),/Ed25519/)
-  assert.match(await text('#update-trust-notice'),/尚不具备可信 Windows Authenticode/)
+  assert.equal(await visible('#update-trust-notice'),false)
+  assert.doesNotMatch(await text('.update-settings'),/临时签名 · Ed25519|以固定公钥核验发布签名及完整性/)
   assert.equal(await visible('#update-trust-migration'),false);callsEqual(normalInstall)
   await capture('update-ui-temporary-available')
   setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',installAllowed:true});await expectStatus('更新已准备就绪')
@@ -132,6 +132,7 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   const temporaryInstall=normalInstall.concat('updateInstall');callsEqual(temporaryInstall)
   // If the target trust mode changes on the same version, obtain fresh acknowledgement.
   setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'ed25519',installAllowed:true});await expectStatus('更新已准备就绪')
+  await until(()=>js('!!'+sel('#update-install')+'&&!'+sel('#update-install')+'.disabled'),'temporary re-confirm enabled after previous fixture request')
   await click('#update-install');await until(()=>visible('#update-trust-confirm'),'temporary confirmation')
   setUpdate('ready',{version:'0.19.1',trustMode:'ed25519',targetTrustMode:'authenticode',installAllowed:true})
   await until(async()=>!await visible('#update-install-confirm'),'trust transition closes old confirmation')
@@ -145,6 +146,6 @@ function callsEqual(want){assert.deepEqual(calls,want)}
   assert.equal(await visible('#update-trust-notice'),false);assert.equal(await visible('#update-install'),false)
   callsEqual(temporaryInstall.concat('updateInstall'))
   assert.deepEqual(network,[]);assert.deepEqual(errors,[])
-  console.log('UPDATE RENDERER OK: account badge verified newer only, passive progress/ready and narrow navigation, disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version/trust invalidation, 850/1240/1600 bounds, Ed25519-only and dual-signature migration warnings, no network or installation.')
+  console.log('UPDATE RENDERER OK: account badge verified newer only, passive progress/ready and narrow navigation, disabled formal config, current version, explicit checks, latest/available, progress/errors/retry, download-ready, confirmation/cancel/busy/version/trust invalidation, 850/1240/1600 bounds, redundant Ed25519 banner absent but installation and migration warnings retained, no network or installation.')
   app.quit()
 })().catch(e=>{console.error(e.stack);app.exit(1)})

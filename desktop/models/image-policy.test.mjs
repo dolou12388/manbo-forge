@@ -71,3 +71,10 @@ test('text and explicit image order; unknown ordinary send allowed, known unsupp
  expect(restoreFailedAttachments([{id:two}],[{id:one}])).toEqual([{id:two}])
  expect(restoreFailedAttachments([],refs)).toEqual(refs)
 })
+
+test('advanced graph budget admitted only as explicit graph routing field',()=>{
+ expect(turnInput('autoSend',{text:'graph',mode:'graph',limit:2,budget:128000},[],unknown)).toEqual({text:'graph',refs:[]})
+ expect(()=>turnInput('autoSend',{text:'graph',mode:'roster',limit:2,budget:128000},[],unknown)).toThrow()
+ expect(()=>turnInput('send',{text:'graph',budget:128000},[],unknown)).toThrow()
+ expect(()=>turnInput('teamSend',{text:'graph',budget:128000},[],unknown)).toThrow()
+})

@@ -51,7 +51,7 @@ export function TaskCenter({state,tab,choose,close,visit,run}){
 function TeamIcon({status}){
   const Icon=status==='分析中'||status==='进行中'||status==='汇总中'?LoaderCircle:
     status==='已完成'?CheckCircle2:status==='等待中'?Clock3:
-    ['失败','超时','已拦截','已中断'].includes(status)?CircleAlert:Square
+    ['失败','超时','已拦截','已中断','文件冲突','预算已达','依赖未完成'].includes(status)?CircleAlert:Square
   return <Icon aria-hidden="true" className={Icon===LoaderCircle?'spin':''}/>
 }
 
@@ -79,18 +79,19 @@ function MemberEvidence({record,sources}){
   const valid=declared.filter(id=>sources.some(source=>source.id===id))
   return <p className="tw-evidence" role="note">{valid.length?'主 Agent 提供资料：'+valid.join('、')+'。助手未独立联网核验。':'本轮没有已匹配的调研资料，结论需核实。'}{valid.length>0&&valid.length<declared.length?' 部分编号未匹配。':''}</p>
 }
-function TeamWorkspace({rows,model,stop,answer,live,researchSources=[]}){
+function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGraph}){
   const [open,setOpen]=useState(false),[pick,setPick]=useState(null)
   const uid=React.useId(),tabs=useRef(null)
   const running=rows.filter(r=>r.status==='分析中').length
   const working=rows.filter(r=>r.status==='分析中'||r.status==='等待中').length
   const done=rows.filter(r=>r.status==='已完成').length
   const peers=!!answer?.peerCollaboration
+  const graph=answer?.graph
   const peerStatus=peers?peerLabel(answer.peerStatus):''
   const aligning=peers&&['reply','review'].includes(answer.peerStatus)
   const mainStatus=live?(aligning?'联调中':working?'进行中':'汇总中'):(mainStates[answer?.runState]||(answer?.error?'失败':answer?.text?'已回复':'已结束'))
   const firstActive=rows.findIndex(r=>r.status==='分析中')
-  const defaultTab=peers&&(answer.peerMessages?.length||!rows.length)?-2:firstActive<0?0:firstActive
+  const defaultTab=graph?-1:peers&&(answer.peerMessages?.length||!rows.length)?-2:firstActive<0?0:firstActive
   const selected=pick===null||pick>=rows.length?defaultTab:pick
   const isMain=selected===-1,isPeer=selected===-2,row=rows[selected]
   const reads=Array.isArray(row?.reads)?row.reads:[]
@@ -128,16 +129,17 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[]}){
       <div className="tw-tabs" ref={tabs} role="tablist" aria-label="协同成员">
         {branch(-1,'主 Agent',mainStatus)}
         {peers&&branch(-2,'联调记录',peerStatus)}
-        {rows.map((r,i)=>branch(i,r.name,r.status))}
+        {rows.map((r,i)=>branch(i,(r.taskId?r.taskId+' · ':'')+r.name,r.status))}
       </div>
       <div key={selected} className="tw-pane" id={uid+'-panel'} role="tabpanel" tabIndex={0} aria-labelledby={uid+'-member-'+selected}>
         {isPeer?<PeerTranscript data={answer} live={live}/>:<>
         <div className="tw-meta"><span>{isMain?'主 Agent · 汇总':'只读助手'}</span><span>{(isMain?model:row.model)||'未记录模型'}</span><span>{isMain?mainStatus:row.status}</span>{!isMain&&phaseLabel(row.phase)&&<span>{phaseLabel(row.phase)}</span>}</div>
-        {isMain?<>{answer?.text?<button type="button" className="tw-jump" onClick={goToAnswer}>查看本轮主回复<ChevronRight/></button>:
+        {isMain?<>{graph&&<GraphSummary rows={rows} graph={graph} retry={retryGraph} live={live} answer={answer}/ >}{answer?.text?<button type="button" className="tw-jump" onClick={goToAnswer}>查看本轮主回复<ChevronRight/></button>:
             <p className="tw-empty">{live?'正在汇总…':'本轮没有主回复。'}</p>}
         </>:<>
           {row.capability&&<p className="tw-capability">擅长：{row.capability}</p>}
           <h3>{row.task||row.name}</h3>
+          {row.taskId&&<div className="tw-graph-meta"><span>{roleLabels[row.role]||row.role} · {row.taskId}</span>{row.dependsOn?.length>0&&<span>依赖 {row.dependsOn.join('、')}</span>}{row.reused&&<span>复用报告</span>}{row.writes?.length>0&&<small>拟改 · {row.writes.join('、')}</small>}{row.conflicts?.length>0&&<small className="tw-graph-conflict">冲突 · {row.conflicts.join('、')}</small>}{row.allocation&&<small>预算 {row.allocation.toLocaleString()} · 已报告 {row.budget?row.budget.providerTokens.toLocaleString():'未结算'} Token{row.budget?.unknownRequests?' · '+row.budget.unknownRequests+' 次用量未知':''}</small>}</div>}
           <MemberEvidence record={row.researchEvidence} sources={researchSources}/>
           {row.result?<div className="tw-report-wrap"><h4>{peers?'最近一次报告':'报告'}</h4><p className="tw-report">{row.result}</p></div>:
             <p className="tw-empty">{row.status==='分析中'?'分析中…':row.status==='等待中'?'等待开始':'未返回报告'}</p>}
@@ -151,8 +153,13 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[]}){
     </div>}
   </details>
 }
-export function TeamProgress({rows,stop,model,answer,live=false,compact=false,researchSources}){
-  if(!rows?.length&&(compact||!answer?.peerCollaboration||answer.peerStatus==='not-used'))return null
+const roleLabels={design:'设计',implement:'实施方案',verify:'验证方案',review:'审查',analysis:'分析'}
+function GraphSummary({rows,graph,retry,live,answer}){
+  const receipts=[graph.leaderReceipt,...rows.map(r=>r.budget)].filter(Boolean),reserved=receipts.reduce((a,r)=>a+r.reserved,0),known=receipts.reduce((a,r)=>a+r.providerTokens,0),unknown=receipts.reduce((a,r)=>a+r.unknownRequests,0)
+  return <section className="tw-graph" aria-label="依赖任务与Token预算"><div className="tw-graph-budget"><b>Token 预算 {graph.budget.toLocaleString()}</b><span>{reserved.toLocaleString()} 已预留</span><span>{known.toLocaleString()} 已报告{unknown?' · '+unknown+' 次用量未知':''}</span></div><progress max={graph.budget} value={Math.min(reserved,graph.budget)}/>{graph.error&&<p className="tw-graph-conflict" role="status">{graph.error}</p>}<ol>{rows.map(row=><li key={row.taskId}><TeamIcon status={row.status}/><b>{row.taskId} · {roleLabels[row.role]||row.role}</b><span>{row.name}</span><small>{row.dependsOn?.length?'依赖 '+row.dependsOn.join('、'):'独立任务'}</small><em>{row.status}{row.reused?' · 复用':''}</em></li>)}</ol>{!live&&retry&&answer.runState==='succeeded'&&graph.status==='partial'&&!graph.leaderChanged&&<button className="tw-jump" type="button" data-graph-retry onClick={retry}>重试未完成<ChevronRight/></button>}</section>
+}
+export function TeamProgress({rows,stop,model,answer,live=false,compact=false,researchSources,retryGraph}){
+  if(!rows?.length&&(compact||!answer?.peerCollaboration&&!answer?.graph||answer.peerStatus==='not-used'))return null
   rows=rows||[]
-  return compact?<CompactTeam rows={rows} stop={stop} live={live}/>:<TeamWorkspace rows={rows} model={model} stop={stop} answer={answer} live={live} researchSources={researchSources}/>
+  return compact?<CompactTeam rows={rows} stop={stop} live={live}/>:<TeamWorkspace rows={rows} model={model} stop={stop} answer={answer} live={live} researchSources={researchSources} retryGraph={retryGraph}/>
 }

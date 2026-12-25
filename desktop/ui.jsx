@@ -6,6 +6,7 @@ import {documentSendIssue,isImageFile,planAttachments} from './document-input.mj
 import {useAttachmentDrop} from './attachment-drop.jsx'
 import {useReferenceDraft,usePromptPicker,PromptPicker,ReferenceDraftChips,HistoryReferences} from './composer-reference-picker.jsx'
 import {directCommand,referenceSendIssue} from './prompt-references.mjs'
+import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,RetractionDialog} from './reply-ui.jsx'
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
@@ -15,6 +16,7 @@ import {Library,PermanentDeleteDialog} from './library.jsx'
 import {sessionDeletionPlan,pruneSessionMap} from './session-delete-ui.mjs'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
+import {TaskProgressNotices} from './task-notices.jsx'
 import {ContextMeter} from './context-ui.jsx'
 import {MemoryRefs} from './project-memory.jsx'
 import {UsageHeatmap} from './usage-heatmap.jsx'
@@ -84,7 +86,7 @@ function Approval({a,run,permission,later,inline=false}){
   </article></div>
 }
 const interactionLabels={browser_open:'打开网页',browser_read:'读取网页',browser_follow:'访问链接',browser_screenshot:'截取网页画面',browser_click_at:'按坐标点击网页',browser_request_takeover:'请求手动接管',browser_click:'点击网页控件',browser_type:'向网页输入',browser_select:'选择网页选项',browser_scroll:'滚动网页',browser_key:'网页按键',browser_back:'网页后退',browser_forward:'网页前进',browser_reload:'刷新网页',browser_tab:'管理浏览器标签页',browser_tabs:'列出浏览器标签页',browser_new_tab:'新建浏览器标签页',browser_switch_tab:'切换浏览器标签页',browser_close_tab:'关闭浏览器标签页',computer_observe:'读取窗口控件',computer_click:'点击窗口控件',computer_type:'向窗口输入',computer_scroll:'滚动窗口'}
-const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
+const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
 function Wallet({state,run,close}){
   const [pending,wait]=useState(false),[failed,fail]=useState(false)
   const {account,bill}=state
@@ -190,7 +192,7 @@ function ChangeSummary({items,changes,run,turnKey,setView}){
     {row.c.files.map(f=><div key={f.path}><span>{f.path}</span>{f.stats&&<small><b>+{f.stats.added}</b> −{f.stats.removed}</small>}</div>)}
   </div>)}</div>
 }
-function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText}){
+function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -201,14 +203,14 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     card.focus({preventScroll:true})
     card.scrollIntoView({block:'nearest'})
   }
-  if(m.role==='user')return <div className="user-wrap"><div className="user">{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
+  if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}><div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/>{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
     {!!m.documents?.length&&<HistoryDocuments refs={m.documents} sessionId={sessionId} turnId={m.turnId} reuse={reuseDocument} preview={previewDocument} blocked={attachmentBlocked}/>}
     <HistoryReferences refs={m.references}/>
 
-    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div></div>
+    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div><MessageActions index={messageIndex} target={replyTarget} onReply={onReply}/></div>
   const items=m.tools||[]
-  return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
-    <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})}/>
+  return <section className="answer" data-run={m.turnId} data-message-index={messageIndex} tabIndex={-1}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
+    <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
     {!!items.length&&<OperationGroup m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
     {m.plain&&<div className="search-output">{m.text}</div>}
     {!m.plain&&m.text&&<div className="message-text"><Markdown remarkPlugins={[gfm]} rehypePlugins={[[sourceCitations,sources]]} components={{img:()=>null,span:({node,children})=>{const id=node?.properties?.['data-source-citation'],source=sources.find(s=>s.id===id);return source?<button type="button" className="source-citation" aria-label={'查看来源 '+id+'：'+source.title} title={'查看本轮来源 '+id+'：'+source.title} onClick={()=>showCitation(id)}>{children}</button>:<span>{children}</span>},a:({href,children})=>{let url=null;try{const parsed=new URL(href);if(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href}catch{}return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:<span>{children}</span>}}}>{m.text}</Markdown></div>}
@@ -217,6 +219,7 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     {!locked&&<ChangeSummary items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
     {working&&<div className="working"><LoaderCircle className="spin"/><span>正在处理</span></div>}
     {m.error&&<p className="message-error"><AlertCircle/>{m.error}</p>}
+    <MessageActions index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked}/>
   </section>
 }
 
@@ -542,6 +545,8 @@ function Desktop({state,run}){
   const currentSession=useRef();currentSession.current=s?.id
   const visibleTeamConfig=teamConfig?.sessionId===s?.id&&!state.approval?teamConfig:null
   const visibleDelete=deletion&&!state.approval?deletion:null
+  const [retractOpen,openRetraction]=useState(null)
+  const visibleRetract=retractOpen?.sessionId===s?.id&&!state.approval?retractOpen:null
   function previewImage(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setLightbox({sessionId:id,ref,index})})}
   function previewDocument(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setDocumentPreview({sessionId:id,ref,index})})}
   useEffect(()=>{setLightbox(null);setDocumentPreview(null);setTeamConfig(previous=>previous?.sessionId===s?.id&&!state.approval?previous:null)},[s?.id,state.approval?.id])
@@ -606,14 +611,14 @@ function Desktop({state,run}){
     return ok
   }
   useEffect(()=>{if(!feedback)return;const timer=setTimeout(()=>setFeedback(null),6500);return()=>clearTimeout(timer)},[feedback])
-  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleTeamConfig&&!visibleDelete&&!state.approval){e.preventDefault();showLibrary('search')}}
+  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval){e.preventDefault();showLibrary('search')}}
     window.addEventListener('keydown',shortcut);return()=>window.removeEventListener('keydown',shortcut)
-  },[page,taskTab,workspacePanel,rename,visibleTeamConfig,visibleDelete,state.approval,narrow])
+  },[page,taskTab,workspacePanel,rename,visibleTeamConfig,visibleDelete,visibleRetract,state.approval,narrow])
   useEffect(()=>{
-    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel&&!visibleTeamConfig&&!visibleDelete){e.preventDefault();navigate(p=>p||'general')}}
+    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract){e.preventDefault();navigate(p=>p||'general')}}
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
-  },[locked,rename,workspacePanel,taskTab,visibleTeamConfig,visibleDelete])
+  },[locked,rename,workspacePanel,taskTab,visibleTeamConfig,visibleDelete,visibleRetract])
   const [deferred,defer]=useState(null)
   const running=state.busy===s?.id
   const pending=state.tasks.filter(t=>t.approvalId)
@@ -632,16 +637,30 @@ function Desktop({state,run}){
   const reviewing=!!state.approval&&state.approval.id!==deferred&&!view&&!taskTab&&!page&&!workspacePanel&&!rename
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
-  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&(!reviewing||inlineReview)
+  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&(!reviewing||inlineReview)
   useEffect(()=>{if(showDock&&viewportWidth<1240)collapse(true)},[showDock,viewportWidth])
-  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
+  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
   const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
   const input=useRef(),feed=useRef(),follow=useRef(true)
   const referenceDraft=useReferenceDraft(state,s)
-  const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
+  const replyDraft=useReplyDraft(state,s)
+  const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
+  function selectReply(index){if(replyDraft.choose(index))input.current?.focus()}
+  function jumpReply(index){
+    if(!Number.isSafeInteger(index)||index<0)return
+    const target=feed.current?.querySelector('[data-message-index="'+index+'"]')
+    if(target){follow.current=false;target.scrollIntoView({block:'center'});target.focus({preventScroll:true})}
+  }
+  async function requestRetraction(turnId){
+    const row=state.messageRetraction
+    if(!s||row?.turnId!==turnId||(!row.available&&!row.recovery))return
+    openRetraction({sessionId:s.id,turnId})
+    if(row.recovery!=='unknown')await run('retractPreview',{turnId})
+  }
+  useEffect(()=>{if(retractOpen&&retractOpen.sessionId!==s?.id)openRetraction(null)},[s?.id,retractOpen?.sessionId])
   function restoreImageText(value){
     if(!s||currentSession.current!==s.id||text||typeof value!=='string'||!value||value.length>24000)return
     version.current.set(s.id,(version.current.get(s.id)||0)+1)
@@ -681,16 +700,19 @@ function Desktop({state,run}){
     images.prune(current);documents.prune(current)
   },[validSessionKey])
   const override=command&&Object.hasOwn(engines,command[1].toLowerCase())?command[1].toLowerCase():undefined
-  const teamProblem=teamIssue(team,state)
+  const graphTurn=team.auto&&team.route==='graph'
+  const graphProblem=graphTurn&&(refs.length||docRefs.length||referenceDraft.entries.length||replyDraft.target||command)?'依赖调度仅用于普通文字回合，请移除附件、引用或关闭协同。':''
+  const teamProblem=graphProblem||teamIssue(team,state)
   const rosterTurn=team.auto&&team.route==='roster'
   const rosterLimit=Math.min(team.limit,eligibleAgents(state).length)
   const peerTurn=rosterTurn&&team.peerCollaboration
   const imageIssue=imageSendIssue({count:refs.length,command,capability:state.imageCapability?.status,working:images.view.working,failed:images.view.failed})
   const documentIssue=documentSendIssue({count:docRefs.length,command,working:attachmentWorking,failed:documents.view.failed})
   const refIssue=referenceSendIssue(referenceDraft.entries,command,team.enabled||team.auto)
+  const replyIssue=replySendIssue(replyDraft.target,command,team.enabled||team.auto)
   async function send(){
     const id=s?.id,stamp=version.current.get(id)||0
-    if(!id||locked||picker.open||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||refIssue||sendLocks.current.has(id))return
+    if(!id||locked||visibleRetract||picker.open||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||refIssue||replyIssue||graphProblem||sendLocks.current.has(id))return
     sendLocks.current.add(id)
     const clearSentText=()=>{if(validSessionsRef.current.has(id)&&(version.current.get(id)||0)===stamp)setDrafts(previous=>(previous[id]||'')===text?{...previous,[id]:''}:previous)}
     try{
@@ -706,15 +728,18 @@ function Desktop({state,run}){
       follow.current=true
       const tasks=team.tasks.map(row=>row.agentId?{agentId:row.agentId,task:row.task}:{model:row.model||s.model,task:row.task})
       const referenceTokens=referenceDraft.entries.map(ref=>ref.token),referenceScope=referenceDraft.binding
-      const attachments={...(refs.length?{attachmentIds:refs.map(ref=>ref.id)}:{}),...(docRefs.length?{documentIds:docRefs.map(ref=>ref.id)}:{}),...(referenceTokens.length?{referenceTokens}:{})}
+      const replyToken=replyDraft.target?.token,replyScope=replyDraft.binding
+      const attachments={...(refs.length?{attachmentIds:refs.map(ref=>ref.id)}:{}),...(docRefs.length?{documentIds:docRefs.map(ref=>ref.id)}:{}),...(referenceTokens.length?{referenceTokens}:{}),...(replyToken?{replyToken}:{})}
       const failed=message=>{
         if(refs.length)images.notice(message||'图片发送失败，草稿已保留。')
         if(docRefs.length)documents.notice(message||'文件发送失败，草稿已保留。')
         if(referenceTokens.length)referenceDraft.fail(message||'引用发送失败，请检查选择。')
+        if(replyToken)replyDraft.fail(replyScope,replyToken,message||'回复发送失败，请重新检查引用。')
       }
-      if(await (team.auto?run('autoSend',rosterTurn?{text,...attachments,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,...attachments,limit:team.limit,model:team.model||s.model},failed):team.enabled?run('teamSend',{tasks,text,...attachments},failed):run('send',refs.length||docRefs.length||referenceTokens.length?{text,...attachments}:text,failed))){
+      if(await (team.auto?run('autoSend',graphTurn?{text,limit:team.limit,mode:'graph',budget:team.budget||128000}:rosterTurn?{text,...attachments,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,...attachments,limit:team.limit,model:team.model||s.model},failed):team.enabled?run('teamSend',{tasks,text,...attachments},failed):run('send',refs.length||docRefs.length||referenceTokens.length||replyToken?{text,...attachments}:text,failed))){
         clearSentText()
         if(referenceTokens.length)referenceDraft.consume(referenceScope,referenceTokens)
+        if(replyToken)replyDraft.consume(replyScope,replyToken)
         if(currentSession.current===id)setTeam(t=>({...t,enabled:false,auto:false,peerCollaboration:false}))
       }
     }
@@ -750,12 +775,16 @@ function Desktop({state,run}){
         {!messages.length?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
           {s.root&&<div className="welcome-suggestions">{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
             <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
-        </div>:<div className="thread">{messages.map((m,i)=><Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)}/>)}</div>}
+        </div>:<div className="thread">{messages.map((m,i)=>{
+          const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
+          return <Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='assistant'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+        })}</div>}
       </section>
       <div className="bottom">
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
+        {state.messageRetraction?.recovery&&<div className="resume-notice" role="status"><span><AlertCircle/>上次撤回结果需要核对。</span><button id="retract-recovery" onClick={()=>requestRetraction(state.messageRetraction.turnId)}>核对结果</button></div>}
         {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
         <div className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
           {(refs.length>0||docRefs.length>0||images.view.note||documents.view.note)&&<div className="composer-attachments">
@@ -763,13 +792,14 @@ function Desktop({state,run}){
             <DocumentDraft key={s.id+':documents'} refs={docRefs} documents={documents} preview={previewDocument} blocked={attachmentWorking}/>
           </div>}
           <AttachmentNotice images={refs} documents={docRefs} capability={state.imageCapability} command={command} team={team.enabled||team.auto}/>
+          <ReplyDraft draft={replyDraft} issue={replyIssue} jump={jumpReply}/>
           <ReferenceDraftChips draft={referenceDraft} issue={refIssue} blocked={false}/>
           <SkillSelection skills={state.skills} locked={locked} onOpen={()=>navigate('skills')}/>
           {!locked&&(team.enabled||team.auto)&&<div className="team-chip team-compact-note" role="status">
-            {teamProblem?<button type="button" className="team-config-needed" onClick={openTeamSettings}><AlertCircle/>{teamProblem}<Settings/></button>:<span>{peerTurn?'成员联调 · ':rosterTurn?'按能力分工 · ':''}{team.auto?'最多 '+(rosterTurn?rosterLimit:team.limit):'2'} 名助手 · 额外计费</span>}
+            {teamProblem?<button type="button" className="team-config-needed" onClick={openTeamSettings}><AlertCircle/>{teamProblem}<Settings/></button>:<span>{graphTurn?'依赖调度 · '+(team.budget||128000)/1000+'K Token · ':peerTurn?'成员联调 · ':rosterTurn?'按能力分工 · ':''}{team.auto?'最多 '+(rosterTurn||graphTurn?rosterLimit:team.limit):'2'} 名助手 · 额外计费</span>}
           </div>}
-          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!attachmentWorking&&!images.view.failed&&!documents.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
-          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
+          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&!attachmentWorking&&!images.view.failed&&!documents.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
+          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
           <div className="prompt-entry" ref={picker.wrapper}>
             <PromptPicker picker={picker} inline={window.innerHeight<650}/>
             <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder="描述任务，/ 技能与命令，@ 引用项目文件…" {...picker.fieldProps} onPaste={images.paste}
@@ -781,7 +811,7 @@ function Desktop({state,run}){
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
             <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
-            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
+            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
         {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'高风险操作及读取本地指令后的写入、终端仍需批准。':s.recoveryAvailable?'恢复期间按默认权限执行。':'已设置完整访问，连接项目后生效。'}</div>}
@@ -805,6 +835,8 @@ function Desktop({state,run}){
     {visibleTeamConfig&&<TeamConfigDialog key={visibleTeamConfig.sessionId+':'+visibleTeamConfig.mode} mode={visibleTeamConfig.mode} close={()=>setTeamConfig(null)} configure={configureTeam}/>}
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
     {visibleDelete&&<PermanentDeleteDialog key={visibleDelete.id} target={visibleDelete} state={deletionState} run={navRun} close={()=>setDeletion(null)}/>}
+    {visibleRetract&&<RetractionDialog key={visibleRetract.sessionId+':'+visibleRetract.turnId} sessionId={visibleRetract.sessionId} turnId={visibleRetract.turnId} state={state} run={run} close={()=>openRetraction(null)}/>}
+    <TaskProgressNotices state={state} run={run} visit={visit}/>
   </div>
 }
 function App(){

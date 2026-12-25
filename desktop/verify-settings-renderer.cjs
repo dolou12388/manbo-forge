@@ -7,11 +7,15 @@ if(!out||path.dirname(path.resolve(out)).toLowerCase()!==fs.realpathSync.native(
 app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-device-scale-factor','1.5')
 const roster=[{id:'front',name:'界面设计师',model:'fixture-claude',capability:'页面布局、组件和交互',enabled:true},{id:'backend',name:'后端工程师',model:'fixture-gpt',capability:'API 接口、数据库和联调',enabled:true}]
 const state={logged:true,revision:0,account:'合成账号',active:'a',sessions:[{id:'a',title:'合成会话',model:'fixture-gpt',messages:[],messageCount:0}],projects:[],models:['fixture-gpt','fixture-claude'],agentProfiles:roster,permission:{mode:'default',globalMode:'default',available:false},tasks:[],recentTasks:[],taskLimit:3,skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',autoSessionTitles:true,interaction:{browser:{allowed:true,enabled:true,embedded:true,tabs:[],open:false,vision:false},computer:{windows:[],supported:true}},updates:{status:'available',checkingAllowed:true,downloadAllowed:true,currentVersion:'0.19.0',version:'0.19.1',trustMode:'ed25519',message:'已找到可用更新。'}}
+Object.assign(state,{taskNotifications:true,taskNotices:[]})
 let win,network=0;const errors=[],calls=[]
 const snap=()=>structuredClone({...state,revision:++state.revision}),update=()=>win.webContents.send('state',snap())
 ipcMain.handle('action',async(_,type,v,owner)=>{
   if(type==='state')return {state:snap()};assert.equal(owner,state.active);calls.push({type,value:v})
   if(type==='autoSessionTitles')state.autoSessionTitles=v
+  else if(type==='taskNotifications'){assert.equal(typeof v,'boolean');state.taskNotifications=v;if(!v)state.taskNotices=[]}
+  else if(type==='taskNotificationDismiss')state.taskNotices=state.taskNotices.filter(x=>x.id!==v)
+  else if(type==='taskNotificationOpen'){assert.ok(state.taskNotices.some(x=>x.id===v));state.taskNoticeNavigation={nonce:'synthetic-nav',id:'a',runId:'run-a'};state.taskNotices=[]}
   else if(type==='searchEngine')state.searchEngine=v
   else if(type==='model')state.sessions[0].model=v
   else if(type==='globalPermission')state.permission.globalMode=v
@@ -58,6 +62,12 @@ async function shot(name,selector,width){
   await click('#team-mode');await until(()=>has('#team-quick-settings'),'quick team menu');await click('#team-quick-settings');await until(()=>has('dialog.preferences[open] #auto-enable'),'settings')
   await click('#general-open');await until(()=>has('#auto-session-titles'),'general')
   await shot('general-1240','.pref-content h1',1240);await shot('general-760','#global-permission',760)
+  assert.equal(await js(node('#task-notifications')+'.checked'),true)
+  await click('#task-notifications');await until(()=>state.taskNotifications===false,'task notification opt-out')
+  await shot('general-notifications-off-760','#task-notifications',760)
+  await click('#task-notifications');await until(()=>state.taskNotifications===true,'task notification re-enable')
+  await fill('.pref-search input','提醒');await until(()=>has('#general-open'),'notification setting search')
+  await fill('.pref-search input','');await until(()=>has('#team-open'),'notification search cleared')
   assert.ok(await js('Array.from(document.querySelectorAll(".pref-nav-links button")).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1})'),'narrow nav without hidden categories')
   await fill('.pref-search input','mcp');await until(()=>has('#mcp-open'),'narrow search')
   assert.equal(await has('#team-open'),false);await fill('.pref-search input','');await until(()=>has('#team-open'),'search cleared')
@@ -91,6 +101,19 @@ async function shot(name,selector,width){
   await shot('update-confirm-760','#update-install-confirm',760)
   await click('#update-cancel');await until(async()=>!(await has('#update-install-confirm')),'cancel confirmation')
   await click('#settings-back');await until(async()=>!(await has('dialog.preferences')),'return to chat')
+  // Check actual, uncluttered product popup at the narrowest desktop width.
+  win.setContentSize(760,560);await until(()=>js('innerWidth===760'),'narrow popup')
+  state.taskNotices=[{id:'fixture-popup',kind:'approval',text:'任务等待你的审批'}];update()
+  await until(()=>has('[data-task-notice="approval"]'),'narrow task popup')
+  assert.ok(await js('(()=>{const e=document.querySelector(".task-progress-notices"),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight})()'))
+  assert.equal(await js(node('.task-progress-note')+'.textContent'),'任务等待你的审批')
+  await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await win.webContents.capturePage();await wait(200)
+  fs.writeFileSync(path.join(out,'task-notification-760.png'),(await win.webContents.capturePage()).toPNG())
+  const opened=calls.length;await click('[data-task-notice="approval"] .task-progress-open');await until(async()=>!await has('.task-progress-notices'),'notification click handled')
+  assert.deepEqual(calls.slice(opened),[{type:'taskNotificationOpen',value:'fixture-popup'}])
+  state.taskNotices=[{id:'fixture-dismiss',kind:'succeeded',text:'任务已完成'}];update()
+  await until(()=>has('[data-task-notice="succeeded"]'),'new completion')
+  await click('[data-task-notice="succeeded"] button[aria-label="关闭任务提醒"]');await until(async()=>!await has('.task-progress-notices'),'dismiss completion')
   assert.equal(network,0);assert.deepEqual(errors,[])
   assert.ok(!calls.some(c=>c.type==='updateInstall'||c.type==='send'))
   console.log('SETTINGS UI OK: 1240/760 150% DPI; general preference actions; auto/manual roster, peer cost and member editor; browser toggle/vision; computer list/select/clear; update check/download/cancel confirm; zero network traffic or real operations.')

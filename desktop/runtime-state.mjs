@@ -55,6 +55,7 @@ export function appendRecovery(session,turnId){
 export function markInterrupted(session,answer,reason){
   answer.runState='interrupted'
   if(['planning','initial','reply','review'].includes(answer.peerStatus))answer.peerStatus='stopped'
+  if(answer.graph&&['planning','running'].includes(answer.graph.status))answer.graph.status='stopped'
   for(const message of answer.peerMessages||[])if(message.status==='queued')message.status='undelivered'
   for(const row of answer.team||[]){
     if(['等待中','分析中'].includes(row.status))row.status='已停止'

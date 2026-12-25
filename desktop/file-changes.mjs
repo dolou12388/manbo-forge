@@ -270,6 +270,69 @@ export async function undoFileChange(workspace,original,ask,signal,hooks){
   if(result.receipt?.state==='applied')result.text='已撤销变更：'+plans.map(p=>p.relative).join('、')
   return result
 }
+// A user-confirmed message retraction is one journaled net transaction, never
+// a loop of individual undos. Each same-path chain must join by exact saved
+// file identity and contents; the newest post-image must still be on disk.
+// An already manually undone change may appear as a later, proven undo receipt.
+export const maxRetractionFiles=32
+export function prepareTurnRollback(workspace,receipts){
+  const root=workspaceRoot(workspace),chains=new Map()
+  check(Array.isArray(receipts)&&receipts.length<=128,'本轮变更记录超过安全回撤上限')
+  for(const r of receipts){
+    validateReceipt(r)
+    check(r.root===root&&['applied','undone'].includes(r.state),'本轮变更记录不完整')
+    const found=new Set()
+    for(const f of r.files){
+      check(f.state==='applied'&&typeof f.path==='string','本轮存在未确认的文件变更')
+      const target=snapshot(root,f.path,true),key=target.relative.toLowerCase()
+      check(!found.has(key),'本轮变更记录含重复文件')
+      found.add(key)
+      const before=restoreBytes(f.before)
+      const prior=chains.get(key)
+      if(prior){check(same(prior.latest,f.before,true),'同一文件的变更链不连续：'+target.relative);prior.latest=f.after}
+      else {check(chains.size<maxRetractionFiles,'一次安全回撤最多涉及 '+maxRetractionFiles+' 个文件');chains.set(key,{relative:target.relative,original:before,latest:f.after})}
+    }
+  }
+  const plans=[],unchanged=[],unchangedChecks=[]
+  for(const chain of chains.values()){
+    const current=snapshot(root,chain.relative,true)
+    if(!same(chain.latest,current.info,true))throw new Conflict('撤回冲突：文件已在本轮之后改变或被替换：'+chain.relative+'，不会修改任何文件')
+    // Even net-zero chains are validated, so an already-undone file is not
+    // silently accepted if an external editor changed it after that undo.
+    if(sameBytes(current.bytes,chain.original)){unchanged.push(chain.relative);unchangedChecks.push({path:chain.relative,after:current.info})}
+    else plans.push({relative:chain.relative,before:current,after:chain.original,operations:['turn_retract']})
+  }
+  const files=plans.map(p=>{
+    const diff=diffFor(p),body=diff.slice(diff.indexOf('@@ '))
+    return {path:p.relative,operation:p.after===null?'remove':p.before.bytes===null?'recreate':'restore',diff,stats:{added:(body.match(/^\+/gm)||[]).length,removed:(body.match(/^-/gm)||[]).length}}
+  })
+  check(Buffer.byteLength(JSON.stringify(files))<=768*1024,'本轮撤回差异过大，不能完整安全预览')
+  const fingerprint=sha(JSON.stringify({root,chains:[...chains.values()].map(c=>[c.relative,c.latest,info(c.original)]),files}))
+  return {root,plans,files,unchanged,unchangedChecks,fingerprint}
+}
+export async function applyTurnRollback(prepared,ask,signal,hooks){
+  signal.throwIfAborted()
+  const root=workspaceRoot(prepared.root)
+  check(root===prepared.root&&Array.isArray(prepared.plans)&&prepared.plans.length<=maxRetractionFiles,'撤回范围无效')
+  return transact(root,prepared.plans,'turn_retract',ask,signal,hooks)
+}
+export function verifyTurnRollback(workspace,receipt,unchanged=[]){
+  const root=workspaceRoot(workspace)
+  check(receipt?.version===changeVersion&&receipt.kind==='turn_retract'&&receipt.state==='applied'&&receipt.root===root&&Array.isArray(receipt.files)&&receipt.files.length>0&&receipt.files.length<=maxRetractionFiles,'撤回记录未能确认全部恢复')
+  const seen=new Set()
+  for(const f of receipt.files){
+    const now=snapshot(root,f.path,true),key=now.relative.toLowerCase()
+    check(!seen.has(key)&&f.state==='applied'&&same(f.after,now.info,true),'已恢复的文件之后发生变化：'+now.relative)
+    seen.add(key)
+  }
+  check(Array.isArray(unchanged)&&unchanged.length+seen.size<=maxRetractionFiles,'已恢复的文件清单不完整')
+  for(const f of unchanged){
+    const now=snapshot(root,f.path,true),key=now.relative.toLowerCase()
+    check(!seen.has(key)&&same(f.after,now.info,true),'此前已撤销的文件之后发生变化：'+now.relative)
+    seen.add(key)
+  }
+  return true
+}
 export function readTextFile(workspace,name,startLine,endLine){
   const root=workspaceRoot(workspace),s=snapshot(root,name,false)
   const text=utf8.decode(s.bytes)

@@ -65,7 +65,7 @@ export function routePlan(args,profiles,models,limit){
   })
 }
 export function prepareRosterReference(policy,guidance){
-  if(policy?.mode!=='roster')return []
+  if(!['roster','graph'].includes(policy?.mode))return []
   // Even if the leader never delegates, these labels enter native history.
   // The established guidance gate must require approval for side effects
   // both now and on future turns. Never mark user-controlled data as system.

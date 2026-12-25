@@ -36,7 +36,17 @@ module.exports=async({win,db,store,action,update,state,app})=>{
     return answer(s.id)
   }
   async function select(id){await act('select',id);await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(id)),'renderer selected')}
-  async function snap(name){await wait(200);const image=await win.webContents.capturePage();if(!image.isEmpty())fs.writeFileSync(path.join(evidence,name+'.png'),image.toPNG())}
+  async function snap(name){
+    // Hidden Electron windows may transiently lack a Viz copy-output surface
+    // under concurrent fixture painting. Keep the capture requirement;
+    // wait for a real compositor frame and retry only this exact rendering error.
+    for(let attempt=0;attempt<3;attempt++){
+      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await wait(250+attempt*250)
+      try{const image=await win.webContents.capturePage();if(!image.isEmpty()){fs.writeFileSync(path.join(evidence,name+'.png'),image.toPNG());return}}
+      catch(e){if(!String(e?.message||e).includes('UnknownVizError')||attempt===2)throw e}
+    }
+    throw Error('P693 screenshot unavailable: '+name)
+  }
   async function fillComposer(value){
     await until(()=>js('!!document.querySelector("textarea[aria-label=输入消息]")'),'composer')
     await js('(()=>{const e=document.querySelector("textarea[aria-label=输入消息]"); e.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+JSON.stringify(value)+');e.setSelectionRange(e.value.length,e.value.length);e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("select",{bubbles:true}))})()')

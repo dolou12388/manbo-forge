@@ -63,3 +63,9 @@ test('unsupported store and malformed/oversize native transfer fail closed',()=>
  const t=transfer();t.messages.push({type:'user',text:'x'.repeat(25*1024*1024)})
  expect(()=>makeNative(db,s,t,[])).toThrow()
 })
+
+test('cold interrupted dependency graph marks real pending members stopped without re-running completed reports',()=>{
+ const s=session(),m={role:'assistant',turnId:'turn-graph',runState:'running',graph:{status:'running'},team:[{status:'已完成',result:'report'},{status:'分析中'},{status:'等待中'}],tools:[]}
+ markInterrupted(s,m,'interrupted')
+ expect(m.graph.status).toBe('stopped');expect(m.team.map(t=>t.status)).toEqual(['已完成','已停止','已停止']);expect(m.team[0].result).toBe('report');expect(s.recovery).toEqual(['turn-graph'])
+})

@@ -99,7 +99,7 @@ export function turnInput(kind,value,draft,capability){
   const obj=value&&typeof value==='object'&&!Array.isArray(value)?value:null
   const rawText=kind==='send'&&!obj?value:obj?.text
   if(typeof rawText!=='string'||rawText.length>24000)throw Error('消息格式无效或超过 24000 字符')
-  if(obj&&Object.keys(obj).some(k=>!({send:['text','attachmentIds'],autoSend:['text','attachmentIds','limit','mode','model','peerCollaboration'],teamSend:['text','attachmentIds','tasks']}[kind]||[]).includes(k)))throw Error('消息中包含不支持的字段')
+  if(obj&&Object.keys(obj).some(k=>!({send:['text','attachmentIds'],autoSend:['text','attachmentIds','limit','mode','model','peerCollaboration',...(obj.mode==='graph'?['budget']:[])],teamSend:['text','attachmentIds','tasks']}[kind]||[]).includes(k)))throw Error('消息中包含不支持的字段')
   const ids=obj&&Object.hasOwn(obj,'attachmentIds')?obj.attachmentIds:[]
   if(!Array.isArray(ids)||ids.length>8||ids.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))||new Set(ids).size!==ids.length)throw Error('图片列表无效')
   if(draft.length!==ids.length||ids.some((id,i)=>id!==draft[i]?.id))throw Error('附件草稿已变化，请确认当前图片后再发送')

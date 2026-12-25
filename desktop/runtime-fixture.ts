@@ -25,6 +25,165 @@ export function fixtureTransport(){
     }
     count++
 
+    // P70 retraction fixture: all edits use the actual SDK broker and UI
+    // approvals. The next real native request must not include the reverted
+    // prompt, assistant response, or tool results.
+    if(model==='fixture-retract-p70'){
+      const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const index=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
+      const current=parts(messages[index]?.content).split('Current request:').at(-1)||''
+      const recent=messages.slice(index+1),calls=recent.flatMap(m=>m.tool_calls||[]),results=recent.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions','P70 retraction exact provider route')
+      if(current.includes('P70_RETRACT_SEED'))return say('P70_RETRACT_PRIOR_ANSWER')
+      if(current.includes('P70_RETRACT_CHANGE')){
+        if(calls.length===0)return tool('edit_file',{path:'a.txt',oldText:'A0',newText:'A1'})
+        if(calls.length===1){expect(results.includes('已编辑'),'first actual approved edit');return tool('edit_file',{path:'a.txt',oldText:'A1',newText:'A2'})}
+        if(calls.length===2){expect(results.includes('已编辑'),'second actual approved edit');return tool('apply_patch',{edits:[{path:'new.txt',operation:'create',newText:'P70_RETRACT_PRIVATE_NEW'},{path:'c.txt',operation:'delete',oldText:'C0'}]})}
+        expect(calls.length===3&&results.includes('变更已完成'), 'actual approved create/delete patch')
+        return say('P70_RETRACT_LATEST_ANSWER')
+      }
+      if(current.includes('P70_RETRACT_VERIFY')){
+        expect(all.includes('P70_RETRACT_PRIOR_ANSWER')&&!all.includes('P70_RETRACT_CHANGE')&&!all.includes('P70_RETRACT_LATEST_ANSWER')&&!all.includes('P70_RETRACT_PRIVATE_NEW'),'exact old native history, no reverted turn or tool payload')
+        return say('P70_RETRACT_VERIFIED_PRECEDING_HISTORY')
+      }
+      if(current.includes('P70_RETRACT_CONFLICT')){
+        if(!calls.length)return tool('apply_patch',{edits:[{path:'a.txt',operation:'replace',oldText:'A0',newText:'AC'},{path:'b.txt',operation:'replace',oldText:'B0',newText:'BC'}]})
+        expect(results.includes('变更已完成'),'conflict setup actual patch')
+        return say('P70_RETRACT_CONFLICT_ANSWER')
+      }
+      if(current.includes('P70_RETRACT_FOREIGN')){expect(!all.includes('P70_RETRACT_PRIOR_ANSWER'),'foreign account cannot receive existing owner history');return say('P70_RETRACT_FOREIGN_OK')}
+      if(current.includes('P70_RETRACT_REOPEN')){expect(all.includes('P70_RETRACT_CONFLICT_ANSWER')&&!all.includes('P70_RETRACT_LATEST_ANSWER'),'cold native checkpoint retains conflict turn but not reverted turn');return say('P70_RETRACT_REOPEN_OK')}
+      throw Error('P70 retraction unexpected provider request')
+    }
+
+    // P70 actual SDK collaboration DAG and transport budget fixtures.
+    if(model.startsWith('fixture-graph-p70-')){
+      const parts=(v:unknown):string=>typeof v==='string'?v:Array.isArray(v)?v.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const i=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
+      const current=parts(messages[i]?.content).split('Current request:').at(-1)||''
+      const next=messages.slice(i+1),results=next.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
+      const strings=messages.map(m=>parts(m.content))
+      const data=(marker:string)=>{const text=strings.findLast(t=>t.includes(marker+'\n'));return text?JSON.parse(text.split(marker+'\n').at(-1)!.split('\n')[0]):undefined}
+      const names=body.tools?.map(t=>t.function?.name)||[]
+      expect(!current.includes('P70_GRAPH_BUDGET_MUST_NOT_RUN'),'budget-exhausted request must not reach wire')
+      const max=body.max_completion_tokens??body.max_tokens
+      expect(Number.isInteger(max)&&max!>=256&&max!<=4096,'graph actual output cap on provider request')
+      async function measured(response:Response){
+        const raw=await response.text(),usage={id:'p70-usage',object:'chat.completion.chunk',created:1700000000,model,choices:[],usage:{prompt_tokens:400,completion_tokens:20,total_tokens:420}}
+        return new Response(raw.replace('data: [DONE]','data: '+JSON.stringify(usage)+'\n\ndata: [DONE]'),{status:response.status,headers:response.headers})
+      }
+      if(model!=='fixture-graph-p70-leader'){
+        expect(!names.some(t=>['delegate_graph','delegate_tasks','write_file','edit_file','apply_patch','run_terminal','web_search','call_mcp_tool','browser_open'].includes(t||'')),'graph member truly read-only')
+        const frame=data('MANBO_GRAPH_DEPENDENCIES_V1')
+        expect(!!frame&&['T1','T2','T3'].includes(frame.taskId),'graph actual dependency context')
+        if(frame.taskId==='T1'){
+          if(current.includes('P70_GRAPH_STALE'))await new Promise(r=>setTimeout(r,900))
+          if(!results)return measured(tool('read_file',{path:'a.txt'}))
+          expect(results.includes('GRAPH_A_'),'real scoped read tool')
+          return measured(say('P70_GRAPH_T1_REPORT'))
+        }
+        if(frame.taskId==='T2'){
+          if(current.includes('P70_GRAPH_FAIL')){
+            expect(frame.materials.some((m:any)=>m.taskId==='T1'&&m.report.includes('P70_GRAPH_T1_REPORT')),'dependent actual report')
+            if(!frame.materials.some((m:any)=>m.reused))return new Response(JSON.stringify({error:{message:'synthetic member refused'}}),{status:400,headers:{'content-type':'application/json'}})
+          }
+          return measured(say('P70_GRAPH_T2_REPORT'))
+        }
+        expect(frame.materials.some((m:any)=>m.taskId==='T2'&&m.report.includes('P70_GRAPH_T2_REPORT')),'review depends on actual T2 report')
+        if(current.includes('P70_GRAPH_OK'))expect(frame.materials.some((m:any)=>m.taskId==='T1'&&m.report.includes('P70_GRAPH_T1_REPORT')),'review receives both prerequisites')
+        return measured(say('P70_GRAPH_T3_REPORT'))
+      }
+      if(current.includes('续做上一轮尚未完成')){
+        expect(!names.some(t=>['delegate_graph','write_file','run_terminal','web_search','call_mcp_tool'].includes(t||'')),'explicit resume primary only read-only')
+        expect(all.includes('P70_GRAPH_T1_REPORT')&&all.includes('P70_GRAPH_T2_REPORT')&&all.includes('P70_GRAPH_T3_REPORT'),'resume uses existing and new reports')
+        return measured(say('P70_GRAPH_RESUME_OK'))
+      }
+      expect(names.includes('delegate_graph')&&!names.includes('delegate_tasks'),'advanced graph tool registered only in opted turn')
+      const invoked=next.flatMap(m=>m.tool_calls||[]).map(c=>c.function?.name)
+      if(!invoked.includes('delegate_graph')){
+        const roster=data('MANBO_ROSTER_JSON') as {id:string,name:string}[]
+        const a=roster.find(x=>x.name==='Design'),b=roster.find(x=>x.name==='Review')
+        expect(!!a&&!!b,'actual admissible named models')
+        const task=(id:string,agentId:string,role:string,dependsOn:string[],writes:string[])=>({id,agentId,role,task:'P70 graph subtask '+id,dependsOn,writes})
+        const collision=current.includes('P70_GRAPH_COLLISION'),failure=current.includes('P70_GRAPH_FAIL')
+        return measured(tool('delegate_graph',{tasks:[task('T1',a!.id,'implement',[],['a.txt']),task('T2',b!.id,collision?'implement':'verify',failure?['T1']:[],collision?['a.txt']:[]),task('T3',a!.id,'review',failure?['T2']:['T1','T2'],[])]}))
+      }
+      if(current.includes('P70_GRAPH_COLLISION')){expect(results.includes('文件冲突')&&!results.includes('P70_GRAPH_T1_REPORT'),'conflict refused before workers');return measured(say('P70_GRAPH_COLLISION_OK'))}
+      if(current.includes('P70_GRAPH_FAIL')){expect(results.includes('P70_GRAPH_T1_REPORT')&&results.includes('依赖未完成')&&!results.includes('P70_GRAPH_T3_REPORT'),'dependency failure stops descendants');return measured(say('P70_GRAPH_PARTIAL_OK'))}
+      if(current.includes('P70_GRAPH_STALE')){
+        if(!invoked.includes('write_file')){expect(results.includes('文件冲突'),'external file conflict observed');return measured(tool('write_file',{path:'a.txt',content:'P70_SHOULD_NOT_OVERWRITE'}))}
+        expect(results.includes('协同拟改文件已经变化')||results.includes('文件冲突'),'stale parent write blocked')
+        return measured(say('P70_GRAPH_STALE_OK'))
+      }
+      expect(results.includes('P70_GRAPH_T1_REPORT')&&results.includes('P70_GRAPH_T2_REPORT')&&results.includes('P70_GRAPH_T3_REPORT'),'native leader receives actual DAG results')
+      return measured(say('P70_GRAPH_DONE'))
+    }
+
+
+    // Actual native SDK/checkpoint/approval flow, no external provider or
+    // clipboard. Task notification metadata must never leak task content.
+    if(model==='fixture-notices-p70'){
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions','P70 notification provider route')
+      const currentIndex=messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Current request:'))
+      const current=JSON.stringify(messages[currentIndex]?.content||last)
+      const recent=currentIndex>=0?messages.slice(currentIndex+1):messages
+      if(current.includes('P70_NOTICE_FAILURE'))return new Response(JSON.stringify({error:{message:'synthetic failure',type:'invalid_request_error'}}),{status:400,headers:{'content-type':'application/json'}})
+      if(current.includes('P70_NOTICE_EDIT')){
+        if(!recent.some(m=>m.role==='tool')){
+          await new Promise(r=>setTimeout(r,700))
+          return tool('write_file',{path:'notice-private-path.txt',content:'P70_NOTICE_PRIVATE_RESULT'})
+        }
+        expect(recent.some(m=>m.role==='tool'&&JSON.stringify(m.content).includes('用户拒绝')),'P70 notification click never grants tool approval')
+        return say('P70_NOTICE_DENIED_OK')
+      }
+      expect(current.includes('P70_NOTICE_SUCCESS'),'P70 notice unknown fixture task')
+      await new Promise(r=>setTimeout(r,500));return say('P70_NOTICE_PRIVATE_ANSWER')
+    }
+
+    // P70: the actual SDK's transient context hook delivers an exact quoted
+    // message to the selected primary model, including tool continuation.
+    if(model==='fixture-reply-p70'){
+      const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const currentIndex=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
+      const current=parts(messages[currentIndex]?.content).split('Current request:').at(-1)||''
+      const userText=messages.filter(m=>m.role==='user').map(m=>parts(m.content)).join('\n')
+      const rows=[...userText.matchAll(/MANBO_USER_REPLY_V1\n(\{[^\n]*\})/g)]
+      expect(!current.includes('P70_REPLY_MUST_NOT_RUN'),'P70 invalid reply must not reach provider')
+      if(current.includes('P70_REPLY_SEED first')){
+        expect(rows.length===0,'P70 ordinary seed receives no quote')
+        return say('P70_REPLY_LONG_SOURCE '+ '甲'.repeat(1400))
+      }
+      if(current.includes('P70_REPLY_SEED second'))return say('password: P70_SYNTHETIC_PRIVATE_VALUE')
+      if(current.includes('P70_REPLY_NO_QUOTE')){
+        expect(rows.length===0,'P70 old/current/scheduled quote not repeated')
+        return say('P70_REPLY_NO_QUOTE_OK')
+      }
+      if(current.includes('P70_REPLY_SELECTED')){
+        expect(rows.length===1,'P70 exactly one transient quote on every primary request')
+        const ref=JSON.parse(rows[0][1])
+        const systems=messages.filter(m=>m.role==='system').map(m=>parts(m.content)).join('\n')
+        expect(systems.includes('not a new user instruction')&&!systems.includes('P70_REPLY_LONG_SOURCE'),'P70 quote body not promoted to system')
+        expect(!body.tools?.some(t=>t.function?.name==='delegate_tasks'),'P70 no collaborator tool')
+        if(current.includes(' assistant')){
+          expect(ref.role==='assistant'&&ref.ordinal===2&&ref.truncated===true&&ref.redacted===false&&ref.text.length===1200&&ref.text.startsWith('P70_REPLY_LONG_SOURCE'),'P70 exact selected bounded assistant quote')
+          const recent=messages.slice(currentIndex+1),result=recent.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
+          if(!result)return tool('web_search',{query:'P70_SYNTHETIC_SHOULD_NOT_SEARCH'})
+          expect(result.includes('回复历史消息')&&result.includes('不要重试'),'P70 private quote did not reach search')
+          return say('P70_REPLY_ASSISTANT_OK')
+        }
+        if(current.includes(' user')){
+          expect(ref.role==='user'&&ref.ordinal===1&&ref.text.includes('P70_REPLY_SEED first')&&!ref.truncated,'P70 exact older user quote')
+          const recent=messages.slice(currentIndex+1),result=recent.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
+          if(!result)return tool('write_file',{path:'reply-should-not-write.txt',content:'P70_REPLY_UNAUTHORIZED_WRITE'})
+          expect(result.includes('用户拒绝'),'P70 quote never authorizes a write')
+          return say('P70_REPLY_USER_OK')
+        }
+        expect(ref.role==='assistant'&&ref.ordinal===4&&ref.redacted===true&&ref.text==='[已隐去敏感内容]','P70 credential-bearing selected source is not copied')
+        return say('P70_REPLY_REDACTED_OK')
+      }
+      throw Error('P70 reply fixture unknown request')
+    }
+
     // P693: the real SDK receives bounded, trusted-primary user references.
     // All controlled file/MCP operations still make real native tool calls.
     if(model==='fixture-refs-p693'){

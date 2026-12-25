@@ -47,8 +47,12 @@ if(packaging){
   finally{unlinkSync(entry)}
   const bundle=readFileSync('build/main.cjs','utf8')
   if(!fixture&&['MANBO_INSTALLER_FIXTURE_REPORT','installer-fixture.mjs'].some(marker=>bundle.includes(marker)))throw Error('Installer fixture leaked into production')
+  if(['verify-p70-notifications.cjs','P70 NOTIFICATIONS ACCEPTANCE OK','P70 NOTIFICATIONS REOPEN ACCEPTANCE OK','p70-notifications-reopen'].some(marker=>bundle.includes(marker)))throw Error('Task-notification acceptance fixture leaked into production')
   if(['verify-p69-delete.cjs','P69 DELETE ACCEPTANCE OK','P69 DELETE REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Deletion acceptance fixture leaked into production')
   if(['verify-p693-references.cjs','P693 REFERENCES ACCEPTANCE OK','P693 REFERENCES REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Quick-reference acceptance fixture leaked into production')
+  if(['verify-p70-graph.cjs','P70 GRAPH ACCEPTANCE OK','P70 GRAPH REOPEN ACCEPTANCE OK','p70-graph-reopen'].some(marker=>bundle.includes(marker)))throw Error('Advanced collaboration fixture leaked into production')
+  if(['verify-p70-reply.cjs','P70 REPLY ACCEPTANCE OK','P70 REPLY REOPEN ACCEPTANCE OK','p70-reply-reopen'].some(marker=>bundle.includes(marker)))throw Error('Message-reply acceptance fixture leaked into production')
+  if(['verify-p70-retract.cjs','P70 RETRACT ACCEPTANCE OK','P70 RETRACT REOPEN ACCEPTANCE OK','p70-retract-reopen'].some(marker=>bundle.includes(marker)))throw Error('Message-retraction acceptance fixture leaked into production')
   if(['verify-p69-context.cjs','P69 CONTEXT ACCEPTANCE OK','P69 CONTEXT REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Context acceptance fixture leaked into production')
   if(['verify-p71-schedules.cjs','P71 SCHEDULE ACCEPTANCE OK','P71 SCHEDULE REOPEN ACCEPTANCE OK','P71 SCHEDULE CRASH','P71 SCHEDULE CLOCK AND DISK ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Schedule acceptance fixture leaked into production')
   if(['verify-p682-documents.cjs','P682 DOCUMENT ACCEPTANCE OK','P682 DOCUMENT REOPEN OK'].some(marker=>bundle.includes(marker)))throw Error('Document acceptance fixture leaked into production')

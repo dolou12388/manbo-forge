@@ -17,7 +17,7 @@ const overlaps=(a,b)=>{
   const x=norm(a),y=norm(b);return x.startsWith(y)||y.startsWith(x)
 }
 export function scheduleScopeValid(db,s,protectedStore){
-  if(!db?.key||!s||s.archived||!Array.isArray(db.models)||!db.models.includes(s.model)||s.recovery?.length||
+  if(!db?.key||!s||s.archived||!Array.isArray(db.models)||!db.models.includes(s.model)||s.recovery?.length||s.retractJournal||
     db.sessions?.filter(row=>row.id===s.id).length!==1||!db.sessions.includes(s))return false
   if(!s.root)return !s.projectId
   try{

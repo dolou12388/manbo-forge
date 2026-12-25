@@ -29,6 +29,7 @@ function list(db){
   return db.sessions
 }
 function pending(s){
+  if(s.retractJournal)return true
   if(s.contextCompaction?.outcome==='running')return true
   if(s.messages!==undefined&&!Array.isArray(s.messages)||s.changes!==undefined&&!Array.isArray(s.changes))return true
   if((s.messages||[]).some(m=>!object(m)||m.role==='assistant'&&(m.runState==='running'||

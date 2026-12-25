@@ -4,7 +4,7 @@ import {createUpdates} from './update-runtime.mjs'
 import {createUpdateScheduler} from './update-scheduler.mjs'
 import {titleInput,provisionalTitle,requestSessionTitle} from './session-title.mjs'
 import {ImageVault,validateImageTurn} from './attachments/vault.mjs'
-import {createImageBroker,imageScope,recoverImageScopes} from './image-broker.mjs'
+import {createImageBroker,imageScope,imageRefs,recoverImageScopes} from './image-broker.mjs'
 import {DocumentVault,validateDocumentTurn} from './document-vault.mjs'
 import {createDocumentBroker,documentScope,recoverDocumentScopes} from './document-broker.mjs'
 import {sessionDeletionView,deleteSessionsLocally,reclaimDeletedSessionScopes} from './session-deletion.mjs'
@@ -26,6 +26,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {execute,cleanEnv,toolNames,mutatingTools} from './tools.mjs'
 import {undoFileChange} from './file-changes.mjs'
+import {captureRetraction,sealRetraction,invalidateRetraction,retractionView,buildRetractionPreview,confirmRetraction,dismissRetraction,normalizeRetractions} from './message-retraction.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
@@ -33,7 +34,9 @@ import {permissionScope,samePermissionScope,permissionDecision} from './permissi
 import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
 import {ComposerReferences,referenceScope,referencePayload,checkReferenceSend,commandReferences} from './composer-references.mjs'
+import {MessageReplies,replyPayload,visibleReplySession} from './message-reply.mjs'
 const composerReferences=new ComposerReferences()
+const messageReplies=new MessageReplies()
 
 app.commandLine.appendSwitch('disable-quic')
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy','disable_non_proxied_udp')
@@ -70,6 +73,7 @@ app.setPath('userData',store)
 const globalSkillRoot=installerFixture?path.join(distribution.fixtureRoot,'skills'):testing?path.join(store,'skills-global'):path.join(app.getPath('appData'),'Manbo Agent Skills')
 import {MCP,mcpNames} from './mcp-runtime.mjs'
 import {TaskRegistry} from './task-registry.mjs'
+import {createTaskNotices,taskNoticeOwner,taskNotificationsEnabled,setTaskNotifications} from './task-notifications.mjs'
 import {refreshContextCapabilities,refreshPublicContextCapabilities,workerContextPolicy,autoContextPreference,setAutoContextPreference} from './models/context-policy.mjs'
 import {contextView,safeContextUsage,recordCompaction,normalizeContextSessions,verifyNativeCompaction,newCompactionCount,nativeCompactionProviderUsage} from './context-state.mjs'
 import {normalizeProjectMemory,projectMemoryView,mutateProjectMemory,retrieveProjectMemory} from './project-memory.mjs'
@@ -85,6 +89,7 @@ let guidanceCache=null
 if(!app.requestSingleInstanceLock()){ app.quit(); process.exit(0) }
 let win,runtime,inspection,changeNotice
 let scheduleFixture=false
+let taskNoticeFixture=false,fixtureTaskNative=[],fixtureTaskForeground=true,fixtureTaskPresenter=null
 let debugFixture=false,fixtureTitleDefaults=false,computerOptions={helperPath:path.join(app.getAppPath(),'computer-uia.ps1')},browserOptions={BrowserWindow,WebContentsView,session:electronSession,parent:()=>win,onChange:()=>update()},browserFactory=createBrowserRuntime
 // MANBO_DEV_ONLY_BEGIN interaction-fixture
 // Existing offline cases explicitly start with title generation disabled;
@@ -93,6 +98,16 @@ if(offlineTesting)fixtureTitleDefaults=true
 if(v6Testing&&['p71-schedules','p71-schedules-reopen','p71-schedules-clock'].includes(process.env.MANBO_V6_TEST_PHASE)){scheduleFixture=true;debugFixture=true}
 if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p70-notifications','p70-notifications-reopen'].includes(process.env.MANBO_V6_TEST_PHASE)){
+  taskNoticeFixture=true
+  fixtureTaskPresenter=(payload,events)=>{
+    const entry={payload,events,closed:false};fixtureTaskNative.push(entry)
+    return ()=>{entry.closed=true}
+  }
+}
 if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='p51-research')debugFixture=true
 if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='p51-p60-interaction'){
   computerOptions={...computerOptions,invoke:require('../desktop/p60-computer-fixture.cjs').invoke}
@@ -120,6 +135,7 @@ const record=path.join(store,'sessions.dat')
 const home=path.join(app.getAppPath(),'index.html')
 let db={key:'',models:[],sessions:[],projects:[],active:'',profile:'none',schemaVersion:5,profiles:{}}
 let rendererOwner=null,rendererScope=randomUUID(),deletionInProgress=false
+let retractionInProgress=false,retractionPreview=null,retractionController=null
 const pendingTitles=new Map()
 const contextFaultOwners=new Set(),memoryFaultScopes=new Set()
 const scheduleClock=new ScheduleClock()
@@ -127,20 +143,98 @@ let scheduleLock=Promise.resolve(),scheduleStorageFault=false,scheduleGap=false,
 const scheduleFixtureNotices=[]
 // Notifications contain no task names, prompts, file paths, account names or result details.
 const scheduleNotifications=new Set()
+let scheduleNoticeOwner=null
+function clearScheduleNotifications(){
+  for(const notice of [...scheduleNotifications]){scheduleNotifications.delete(notice);try{notice.close()}catch{}}
+}
 function scheduleNotify(kind){
+  const owner=taskNoticeOwner(db)
   const note=scheduleNoticeText(kind)
-  if(!note||quitting)return
-  if(offlineTesting||isUpdateFixture(distribution)){if(scheduleFixture)scheduleFixtureNotices.push(note);return}
+  if(!note||quitting||installHandoff||!owner||!taskNotificationsEnabled(db))return
+  if(owner!==scheduleNoticeOwner){clearScheduleNotifications();scheduleNoticeOwner=owner}
+  if(offlineTesting||isUpdateFixture(distribution)){if(scheduleFixture||taskNoticeFixture)scheduleFixtureNotices.push(note);return}
   try{
     if(!Notification.isSupported())return
     const notice=new Notification({title:note.title,body:note.body,silent:true})
     const release=()=>scheduleNotifications.delete(notice)
-    notice.once('click',()=>{release();if(win&&!win.isDestroyed()){win.restore();win.show();win.focus()}})
+    notice.once('click',()=>{const current=scheduleNotifications.has(notice);release();if(current&&!quitting&&!installHandoff&&owner===taskNoticeOwner(db)&&taskNotificationsEnabled(db)&&win&&!win.isDestroyed()){win.restore();win.show();win.focus()}})
     notice.once('close',release);notice.once('failed',release)
     if(scheduleNotifications.size>=10)return
     scheduleNotifications.add(notice)
     notice.show()
   }catch{/* Local task/history remains available if notifications are disabled. */}
+}
+// Keep the task receiver in main; renderer never receives a native callback,
+// task prompt, path, credentials, or a permission/approval capability.
+let taskNoticeNavigation=null,taskNoticeNavigationTimer,taskNoticeUpdateQueued=false
+function taskNoticeTargetValid(t){
+  if(!t||t.owner!==taskNoticeOwner(db)||!db.sessions.includes(t.session)||t.session.id!==t.sessionId||
+    t.session.archived||db.sessions.filter(s=>s.id===t.sessionId).length!==1||
+    t.projectId!==t.session.projectId||t.root!==t.session.root||
+    (t.session.projectId&&(!projectFor(db,t.session)||projectFor(db,t.session).archived)))return false
+  if(t.terminal)return !jobs.has(t.sessionId)||jobs.owns(t.job)
+  const owns=jobs.owns(t.job)&&t.job.runId===t.runId
+  if(t.kind==='tracking')return owns
+  return owns&&!t.job.stopping&&!t.job.finalizing&&
+    (t.kind!=='approval'||t.job.approval?.info?.id===t.approvalId)
+}
+const taskNotices=createTaskNotices({
+  context:()=>({owner:taskNoticeOwner(db),enabled:(!offlineTesting||taskNoticeFixture)&&!isUpdateFixture(distribution)&&taskNotificationsEnabled(db),
+    closed:quitting||installHandoff,foreground:taskNoticeFixture?fixtureTaskForeground:!!win&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized()&&win.isFocused()}),
+  valid:taskNoticeTargetValid,
+  presentNative:(payload,events)=>{
+    if(fixtureTaskPresenter)return fixtureTaskPresenter(payload,events)
+    if(offlineTesting||!app.isReady()||!Notification.isSupported())return null
+    const notice=new Notification({title:payload.title,body:payload.body,silent:true})
+    notice.once('click',events.open);notice.once('close',events.close);notice.once('failed',events.failed)
+    try{notice.show()}catch{notice.close();return null}
+    return ()=>{notice.removeAllListeners();notice.close()}
+  },
+  open:id=>openTaskNotification(id).catch(()=>{}),changed:()=>{
+    if(taskNoticeUpdateQueued||quitting)return
+    taskNoticeUpdateQueued=true
+    queueMicrotask(()=>{taskNoticeUpdateQueued=false;if(!quitting)update()})
+  }
+})
+function clearTaskNoticeNavigation(){
+  clearTimeout(taskNoticeNavigationTimer);taskNoticeNavigation=null
+}
+function taskNoticeNavigationView(){
+  const entry=taskNoticeNavigation
+  if(!entry||entry.target.sessionId!==db.active||!taskNotificationsEnabled(db)||!taskNoticeTargetValid(entry.target)){
+    if(entry)clearTaskNoticeNavigation()
+    return null
+  }
+  return {nonce:entry.nonce,id:entry.target.sessionId,runId:entry.target.runId,approvalId:entry.target.kind==='approval'?entry.target.approvalId:undefined}
+}
+async function openTaskNotification(id){
+  if(quitting||installHandoff||changing||deletionInProgress||nativeDialogs>0)return
+  const target=taskNotices.take(id)
+  if(!target||!taskNoticeTargetValid(target))return
+  if(!taskNoticeFixture&&win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}
+  if(db.active!==target.sessionId)await action('select',target.sessionId)
+  if(db.active!==target.sessionId||!taskNotificationsEnabled(db)||!taskNoticeTargetValid(target))return
+  clearTaskNoticeNavigation()
+  taskNoticeNavigation={nonce:randomUUID(),target}
+  taskNoticeNavigationTimer=setTimeout(()=>{clearTaskNoticeNavigation();update()},10_000)
+  update()
+}
+async function taskNotificationPreference(value){
+  if(changing)throw Error('另一个操作正在进行，请稍候')
+  const owner=taskNoticeOwner(db)
+  if(!owner||typeof value!=='boolean')throw Error('请登录后设置任务提醒')
+  changing=true
+  try{
+    setTaskNotifications(db,value)
+    if(!value){taskNotices.clear();clearScheduleNotifications();clearTaskNoticeNavigation()}
+    // Do not re-enable a previously disabled popup preference after a local
+    // write failure. A best-effort second, durable save records the opt-out.
+    if(!await save(true)){
+      setTaskNotifications(db,false);taskNotices.clear();clearScheduleNotifications();clearTaskNoticeNavigation()
+      await save(true)
+      throw Error('任务提醒设置未能安全保存，已暂停本次运行的弹窗；请检查本机存储后重试')
+    }
+  }finally{doneChanging();update()}
 }
 function withScheduleLock(work){
   const next=scheduleLock.then(work)
@@ -210,10 +304,13 @@ function state(){
   const observed=db.key?db.profile:null
   if(observed!==rendererOwner){rendererOwner=observed;rendererScope=randomUUID()}
   const sessionDeletion=sessionDeletionView(db,deletionAdmission())
+  const messageRetraction=currentRetractionView(),retractPreview=retractionPreview&&retractionPreview.internal.scope.profile===db.profile&&retractionPreview.internal.scope.session===db.active&&retractionPreview.view.turnId===messageRetraction.turnId&&retractionPreview.view.revision===messageRetraction.revision&&Date.now()-retractionPreview.internal.createdAt<=120000?retractionPreview.view:null
   const job=jobs.get(db.active),approval=job?.approval,scope=runtimeBinding(active()),view=interaction.view(scope)
+  const replyScope=currentReferenceScope(),replySecrets=rosterSecrets()
+  const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,sessionDeletion,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>viewSession(s,s.id===db.active)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -222,6 +319,11 @@ function state(){
     changeNotice:changeNotice?.binding===runtimeBinding(active())?changeNotice.text:''}
 }
 function update(){
+  // Observe only admitted local jobs. This observer never dispatches another
+  // update synchronously and excludes scheduled and unrelated local actions.
+  taskNotices.observe()
+  const owner=taskNoticeOwner(db)
+  if(owner!==scheduleNoticeOwner||!taskNotificationsEnabled(db)||quitting||installHandoff){clearScheduleNotifications();scheduleNoticeOwner=owner}
   interaction.setObscured(quitting||nativeDialogs>0||[...jobs.values()].some(j=>!!j.approval&&(!j.scheduleRun||j.id===db.active)))
   if(win && !win.isDestroyed())win.webContents.send('state',state())
 }
@@ -448,7 +550,9 @@ async function autoRefresh(){
 }
 function doneChanging(){
   changing=false
+  if(retractionPreview&&(!db.key||retractionPreview.internal.scope.profile!==db.profile||retractionPreview.internal.scope.session!==db.active||retractionPreview.internal.scope.root!==(active()?.root||'')||retractionPreview.internal.scope.model!==active()?.model))retractionPreview=null
   composerReferences.reconcile(currentReferenceScope())
+  messageReplies.reconcile(currentReferenceScope())
   interaction.reconcile(runtimeBinding(active()))
   if(permissionGrant&&!samePermissionScope(permissionGrant,validatedPermissionScope(active())))clearPermission()
   reconcileRuntime()
@@ -767,15 +871,17 @@ async function performUndo(s,id){
   if(!s||!matchingChange(db,s,original)||original.state!=='applied'||original.undoPending||original.kind==='undo')throw Error('撤销记录已过期或不属于当前会话')
   const j=jobs.add({id:s.id,session:s,kind:'撤销',localOnly:true,permissionScope:validatedPermissionScope(s),secrets:[db.key,db.account?.refresh],controller:new AbortController()})
   const item={name:'undo',status:'准备中',phase:'requested'}
-  changeNotice=null;update()
+  let notificationOutcome='failed'
+  taskNotices.track(j);changeNotice=null;update()
   try{
     const result=await undoFileChange(s.root,original,info=>askApproval(j,item,info),j.controller.signal,{checkpoint:receipt=>checkpointChange(j,item,receipt)})
     changeNotice={binding:runtimeBinding(s),text:redactString(result.text,j.secrets)}
     if(db.active===j.id&&result.receipt&&['unknown','partial'].includes(result.receipt.state))clearPermission()
     if(!await save())throw Error('撤销操作日志保存失败，请核对工作区')
     if(result.receipt&&!['applied','rejected'].includes(result.receipt.state))throw Error(result.text)
+    notificationOutcome=result.receipt?.state==='rejected'?'stopped':'succeeded'
   }finally{
-    jobs.finish(j)
+    if(jobs.finish(j))taskNotices.finish(j,j.stopping?(j.stopReason==='已停止'?'stopped':'interrupted'):notificationOutcome)
     j.controller.abort();cancelApproval(j);update()
     if(quitting)app.quit()
   }
@@ -807,6 +913,8 @@ async function processTool(j,msg){
     }
   }
   if(j.stopping){send('任务已停止，未执行新的工具。');return}
+  if(j.graphMode&&!graphRootMatches(j.session.root,j.answer.graph.rootIdentity)){send('协同工作区物理身份已变化，未执行工具');requestStop(j,'协同工作区归属已变化');return}
+  if(j.graphResume&&!['list_files','read_file','search_files','git_diff'].includes(msg.name)){send('本次续做仅限未完成的只读协同分工和汇总，不执行写入或外部操作。');return}
   if(j.scheduleRun){
     if(j.scheduleIssue){send('定时任务前一步失败、被拒绝或结果未知，未执行新的工具；请报告已有结果，不要重试。');return}
     if(!scheduledToolAllowed(msg.name,!!j.session.root)){
@@ -818,12 +926,13 @@ async function processTool(j,msg){
     }
   }
   const interactiveTool=interactionNames.includes(msg.name)
-  if(!Number.isSafeInteger(msg.id)||(!interactiveTool&&!searchNames.includes(msg.name)&&!(msg.name==='delegate_tasks'&&j.delegate)&&!toolNames.includes(msg.name)&&!guidanceTools.includes(msg.name)&&!mcpNames.includes(msg.name))||
+  if(!Number.isSafeInteger(msg.id)||(!interactiveTool&&!searchNames.includes(msg.name)&&!(['delegate_tasks','delegate_graph'].includes(msg.name)&&j.delegate&&(msg.name==='delegate_graph')===!!j.graphMode)&&!toolNames.includes(msg.name)&&!guidanceTools.includes(msg.name)&&!mcpNames.includes(msg.name))||
     !msg.args||typeof msg.args!=='object'||Array.isArray(msg.args)||Buffer.byteLength(JSON.stringify(msg.args))>256*1024){
     send('工具请求格式无效，未执行。');return
   }
   if((j.imageTurn||j.documentTurn)&&searchNames.includes(msg.name)){send('带附件的回合不能将附件内容发送到搜索引擎；请另起纯文字查询。不要重试。');return}
   if(j.referenceTurn&&searchNames.includes(msg.name)){send('带项目或工具引用的回合不会将引用信息发送到外部搜索引擎；请另起纯文字查询。不要重试。');return}
+  if(j.replyTurn&&searchNames.includes(msg.name)){send('回复历史消息的回合不向外部搜索引擎传送引用内容；如需公开查询，请另起纯文字请求。不要重试。');return}
   if(j.memoryRefs?.length&&searchNames.includes(msg.name)){send('本轮引用项目记忆，不会将其内容传给外部搜索引擎。请用户另起公开关键词查询；不要重试或换源。');return}
   const prior=j.calls.get(msg.id)
   if(prior){
@@ -907,8 +1016,8 @@ async function processTool(j,msg){
         item.phase='not_executed';item.status='已拒绝'
         result='用户拒绝查询，未联网，不要重试、换源或编造数据。'
       }
-    }else if(msg.name==='delegate_tasks'){
-      item.label='并行分析';item.status='等待助手';item.phase='executing'
+    }else if(msg.name==='delegate_tasks'||msg.name==='delegate_graph'){
+      item.label=msg.name==='delegate_graph'?'任务图':'并行分析';item.status='等待助手';item.phase='executing'
       result=await j.delegate(msg.args)
       item.phase='completed';item.status='已收集报告'
     }else if(mcpNames.includes(msg.name)){
@@ -928,7 +1037,10 @@ async function processTool(j,msg){
         result='未执行任何写入或命令：适用 AGENTS.md 是本轮新发现、更新或移除的参考。先核对下面的当前范围；如果当前用户任务仍需要这个操作，可以新提交申请，原审批与权限仍有效。'
         item.phase='not_executed';item.status='未执行 · 先核对项目说明'
       }else{
-        result=await execute(j.session.root,msg.name,msg.args,info=>askApproval(j,item,info),toolSignal,{
+        const graphPaths=j.graphMode?graphWritePaths(msg.name,msg.args):[]
+        const checkGraph=()=>{if(j.graphMode&&!graphRootMatches(j.session.root,j.answer.graph.rootIdentity)){item.phase='not_executed';item.status='未执行 · 工作区变化';throw Error('协同工作区物理身份已变化，未执行操作')}const stale=graphPaths.length?graphChanged(j.session.root,j.graphWriteBaseline,graphPaths):[];if(stale.length){item.phase='not_executed';item.status='未执行 · 文件冲突';throw Error('协同拟改文件已经变化：'+stale.join('、')+'。请核对，不会覆盖。')}}
+        checkGraph()
+        result=await execute(j.session.root,msg.name,msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
           checkpoint:receipt=>checkpointChange(j,item,receipt),
           onOutput:text=>terminalProgress(j,item,text)
         })
@@ -941,6 +1053,11 @@ async function processTool(j,msg){
         }else{
           item.phase='completed'
           item.status=msg.name==='run_terminal'&&!result.startsWith('退出码 0\n')?'未成功':'已完成'
+          if(j.graphMode&&graphPaths.length&&item.changeId){
+            j.answer.graph.leaderChanged=true
+            const receipt=j.session.changes.find(r=>r.id===item.changeId)
+            j.graphWriteBaseline=j.graphWriteBaseline.map(row=>graphPaths.some(p=>p.replaceAll('\\','/').toLowerCase()===row.path.toLowerCase())?graphRefreshBaseline(j.session.root,row,receipt):row)
+          }
         }
       }
     }
@@ -961,6 +1078,7 @@ async function processTool(j,msg){
   syncGuidance(j)
   clearTimeout(j.toolSaveTimer);j.toolSaveTimer=null
   applyObservedChangeState(j.session,item)
+  if(j.graphMode&&['completed','unknown'].includes(item.phase)&&(item.changeId||msg.name==='run_terminal'||msg.name==='call_mcp_tool'||interactionNames.includes(msg.name)))j.answer.graph.leaderChanged=true
   if(j.scheduleRun){
     // Do not proceed with other operations after a denied, uncertain or
     // failed scheduled tool. A model-written success cannot override this.
@@ -1048,6 +1166,11 @@ async function endJob(j,msg){
     }catch(e){error=e.message;outcome='interrupted';s.native=oldNative;s.recovery=oldRecovery;s.localEvents=oldLocal}
   }
   if(answer.peerStatus==='planning')answer.peerStatus=requestedOutcome==='succeeded'?'not-used':'stopped'
+  if(answer.graph){
+    answer.graph.leaderReceipt=safeGraphReceipt(msg.teamBudget,answer.graph.leaderAllocation)
+    if(answer.graph.status==='planning')answer.graph.status=requestedOutcome==='succeeded'?'not-used':'stopped'
+    if(answer.graph.status==='running')answer.graph.status='stopped'
+  }
   if(answer.startedAt)answer.elapsed=Math.max(1,Math.round((Date.now()-answer.startedAt)/1000))
   if(!checkpoint&&outcome==='succeeded'){outcome='interrupted';error='原生会话未能安全保存；已执行操作请核对'}
   if(typeof msg.text==='string'&&msg.text)answer.text=redactString(msg.text,j.secrets)
@@ -1098,11 +1221,13 @@ async function endJob(j,msg){
       if(!finishSchedule(db,meta.profile,meta.id,j.runId,scheduleOutcome,reason,Date.now())){scheduleStorageFault=true;pauseSchedules(db,'interrupted',Date.now())}
     }
     settle()
-    committed=await save(!!compactionAttempt)
+    if(!j.scheduleRun)sealRetraction(db,s,j.runId)
+    committed=await save(!!compactionAttempt||!!s.retractCheckpoint?.seal)
     if(!committed){
       recoverAttachmentDrafts(s,answer,j.imageRefs,j.documentRefs)
       s.native=oldNative;s.recovery=oldRecovery;s.localEvents=oldLocal;s.contextUsage=oldUsage;s.contextLastAttempt=msg.modelRequests===0?oldAttempt:null
       markInterrupted(s,answer,'本机检查点保存失败；请核对已执行操作，不会自动重试')
+      invalidateRetraction(s)
       outcome='interrupted';checkpoint=false;finishAutoCompaction(true)
       if(j.scheduleRun){scheduleStorageFault=true;db.schedules=before;settle(true);pauseSchedules(db,'interrupted',Date.now())}
       await save()
@@ -1110,13 +1235,14 @@ async function endJob(j,msg){
   }
   if(j.scheduleRun)await withScheduleLock(commit);else await commit()
   const finished=jobs.finish(j)
+  if(finished&&!j.scheduleRun)taskNotices.finish(j,j.stopping&&j.stopReason==='已停止'?'stopped':outcome==='succeeded'&&checkpoint&&committed?'succeeded':outcome==='failed'?'failed':'interrupted')
   if(finished&&(j.scheduleRun||j.id!==db.active)){
     j.mcp.reset()
     retireRuntime(j.runtime)
   }
   j.controller.abort();cancelApproval(j)
   if(outcome!=='succeeded'||!checkpoint||j.runtime.closed||quitting){if(db.active===j.id)clearPermission();retireRuntime(j.runtime)}
-  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||j.referenceTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
+  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||j.referenceTurn||j.replyTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
   update()
   if(finished&&j.scheduleRun)scheduleNotify(committed?scheduleOutcome:'interrupted')
   if(finished&&!j.scheduleRun&&outcome==='succeeded'&&checkpoint&&!j.stopping)queueSessionTitle(j)
@@ -1124,6 +1250,7 @@ async function endJob(j,msg){
 }
 import {collaborate} from './peer-team.mjs'
 import {autoPlan,manualPlan,runAssistant,teamContext} from './team.mjs'
+import {admitGraph,planGraph,splitBudget,graphBudgetRows,dispatchGraph,graphSummary,graphChanged,graphWritePaths,graphRootSnapshot,graphRootMatches,graphRefreshBaseline,prepareGraphResume,safeGraphReceipt} from './advanced-team.mjs'
 import {admitAuto,eligibleProfiles,upsertProfile,removeProfile,prepareRosterReference} from './agent-roster.mjs'
 const rosterSecrets=()=>[db.key,db.account?.refresh,...(db.mcpServers||[]).filter(c=>c.owner===db.profile).flatMap(c=>[c.token,...Object.values(c.headers||{})]).filter(Boolean)]
 function memoryScopeValid(s){
@@ -1159,8 +1286,52 @@ function currentContext(){
 // preview/import, title request, update, or another save. Its first write
 // serializes a detached candidate, then publishes committed state to UI.
 function deletionAdmission(){
-  const busy=changing||deletionInProgress||quitting||installHandoff||pairing||nativeDialogs||browserManaging||browserPolicyChanging||pendingWrites||jobs.size||scheduleAdmissions.size||pendingTitles.size||images.mutating||documents.mutating||images.viewing||documents.viewing
+  const busy=changing||deletionInProgress||retractionInProgress||quitting||installHandoff||pairing||nativeDialogs||browserManaging||browserPolicyChanging||pendingWrites||jobs.size||scheduleAdmissions.size||pendingTitles.size||images.mutating||documents.mutating||images.viewing||documents.viewing
   return {busy:!!busy,blockedReason:busy?'请先结束任务、审批、附件处理或其它正在保存的操作，再删除会话':''}
+}
+function retractionWorkspaceAllowed(s){
+  if(!s?.root&&!s?.projectId)return true
+  try{
+    if(!permissionScope({...db,active:s.id},s))return false
+    const norm=x=>path.resolve(x).toLowerCase().replace(/[\\/]+$/,'')+path.sep
+    const r=norm(s.root),d=norm(store)
+    return !r.startsWith(d)&&!d.startsWith(r)
+  }catch{return false}
+}
+function currentRetractionView(){
+  const s=active()
+  return retractionView(db,s,{busy:deletionAdmission().busy,workspaceAllowed:retractionWorkspaceAllowed(s)})
+}
+async function retractionAction(type,value){
+  const guard=deletionAdmission(),s=active(),workspaceAllowed=type==='retractDismiss'?false:retractionWorkspaceAllowed(s)
+  if(guard.busy||!db.key||!s)throw Error('请先结束任务、审批、附件处理或保存操作，再撤回消息')
+  const view=retractionView(db,s,{workspaceAllowed})
+  if(!view.turnId||!view.available)throw Error(view.reason||'当前消息无法安全撤回')
+  const priorPreview=retractionPreview
+  changing=true;retractionInProgress=true
+  retractionController=new AbortController()
+  try{
+    if(type==='retractPreview'){
+      retractionPreview=null
+      retractionPreview=buildRetractionPreview(db,s,value,{workspaceAllowed,secrets:rosterSecrets()})
+      return
+    }
+    retractionPreview=null
+    const scope=runtimeBinding(s)
+    const stillValid=()=>!quitting&&!installHandoff&&retractionInProgress&&db.active===s.id&&db.sessions.includes(s)&&runtimeBinding(s)===scope&&retractionWorkspaceAllowed(s)&&!jobs.size&&!scheduleAdmissions.size
+    if(runtime?.binding===scope)retireRuntime()
+    cancelSessionTitle(s.id);clearPermission()
+    const result=type==='retractDismiss'?await dismissRetraction({db,s,value,save,workspaceAllowed}):await confirmRetraction({db,s,value,preview:priorPreview?.internal,save,workspaceAllowed,stillValid,signal:retractionController.signal})
+    // Only after the detached checkpoint/message update is durably committed
+    // can unreferenced encrypted attachments be collected in this exact scope.
+    if(type==='retractConfirm'){
+      let cleanup=false
+      try{await vault.sweep(imageScope(db.profile,result.session),imageRefs(result.session))}catch{cleanup=true}
+      try{await documentVault.sweep(documentScope(db.profile,result.session),[...(result.session.documentDraft||[]),...result.session.messages.filter(m=>m.role==='user'&&Array.isArray(m.documents)).flatMap(m=>m.documents)])}catch{cleanup=true}
+      changeNotice={binding:runtimeBinding(result.session),text:'末轮消息已撤回；已确认恢复 '+result.files+' 个文件。'+(cleanup?'附件待下次启动安全清理。':'')}
+    }else changeNotice={binding:runtimeBinding(result.session),text:'已保留原消息和当前工作区，不会自动重复撤回。'}
+    inspection=null;guidanceCache=null
+  }finally{retractionController=null;retractionInProgress=false;doneChanging();update()}
 }
 async function deletionAction(type,value){
   const guard=deletionAdmission()
@@ -1183,6 +1354,7 @@ async function contextAction(type,value){
   changing=true
   try{
     const s=active()
+    if(type==='contextCompact'&&s?.retractJournal)throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
     if(type.startsWith('memory')){
       if(!memoryScopeValid(s))throw Error('请选择当前账号内有效项目会话')
       if([...jobs.values()].some(j=>j.session.projectId===s.projectId&&j.session.root===s.root&&j.memoryRefs?.length))throw Error('当前项目有使用记忆的任务，请先等待结束或停止任务')
@@ -1255,6 +1427,7 @@ async function startCompact(s){
     void endCompact(job,{outcome:'interrupted',error:'压缩已停止，原上下文保留。'})
     return
   }
+  taskNotices.track(job)
   job.timeout=setTimeout(()=>requestStop(job,'压缩超时'),610000)
   try{
     sendRuntime(r,{type:'compact',runId,localId:s.id,key:db.key,model:s.model,workspace:!!s.root,directory:r.location,snapshot,contextPolicy:policy})
@@ -1285,20 +1458,28 @@ async function endCompact(j,msg){
     finishedAt:Math.max(Date.now(),j.startedAt),...((failure||error)?{error:failure?'本机检查点保存失败，原上下文保留。':error.slice(0,180)}:{})})
   finish()
   if(!await save(true)){
-    s.native=oldNative;s.contextUsage=oldUsage;s.contextLastAttempt=msg.modelRequests===0?oldAttempt:null;s.contextAutoHold=true;finish(true);await save(true)
+    s.native=oldNative;s.contextUsage=oldUsage;s.contextLastAttempt=msg.modelRequests===0?oldAttempt:null;s.contextAutoHold=true;finish(true);outcome='interrupted';await save(true)
   }
-  jobs.finish(j);j.controller.abort();retireRuntime(j.runtime);j.mcp.reset();update()
+  if(jobs.finish(j))taskNotices.finish(j,j.stopping&&j.stopReason==='已停止'?'stopped':outcome)
+  j.controller.abort();retireRuntime(j.runtime);j.mcp.reset();update()
   if(quitting)app.quit()
 }
 
-async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,scheduledRun=null,referenceTurn=null){
+async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,scheduledRun=null,referenceTurn=null,replyTurn=null){
   jobs.admit(s.id)
+  if(s.retractJournal)throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
   if(referenceTurn&&(scheduledRun||tasks||auto))throw Error('请移除引用或关闭协同后发送')
+  if(replyTurn&&(scheduledRun||tasks||auto||s.recovery?.length))throw Error('请移除回复引用或结束会话恢复后发送')
   if(scheduledRun&&(imageTurn||documentTurn||tasks||auto||s.recovery?.length||db.profile!==scheduledRun.profile||!scheduleScopeValid(db,s,store)))throw Error('定时任务会话、权限或恢复范围无效')
   // Only validated handles from the local brokers introduce selected data.
   // Retire native hosts after a private attachment turn; its next checkpoint
   // preserves user text/assistant/tool history but not raw attachment extracts.
-  const privateTurn=!!(imageTurn||documentTurn||referenceTurn)
+  const privateTurn=!!(imageTurn||documentTurn||referenceTurn||replyTurn)
+  const advanced=auto?.mode==='graph'
+  if(advanced&&(privateTurn||scheduledRun||s.recovery?.length))throw Error('依赖调度只用于可安全执行的普通文字回合；请先处理附件、回复、引用或恢复事项')
+  const advancedBudget=advanced?splitBudget(auto.budget):null
+  if(advanced&&s.root&&!memoryScopeValid(s))throw Error('协同工作区范围已失效')
+  const graphRootIdentity=advanced?graphRootSnapshot(s.root):null
   cancelSessionTitle(s.id)
   if(!scheduledRun||db.active===s.id)changeNotice=null
   const snapshot=snapshotFor(db,s)
@@ -1310,12 +1491,12 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   // Explicit public research does not need private project memories. For
   // turns that use them the broker below will not forward recalled material
   // to external search or model-generated child assignments.
-  const memory=!scheduledRun&&!publicProjectInvestigation(text)&&memoryScopeValid(s)&&!memoryFaultScopes.has(memoryFaultKey(s))?retrieveProjectMemory(db,s,text,secrets):{context:'',refs:[]}
+  const memory=!scheduledRun&&!advanced&&!publicProjectInvestigation(text)&&memoryScopeValid(s)&&!memoryFaultScopes.has(memoryFaultKey(s))?retrieveProjectMemory(db,s,text,secrets):{context:'',refs:[]}
   if(imageTurn)secrets.push(...imageTurn.pixels.map(image=>image.base64)) // redact echoed payloads at the main boundary
   // No selected skill or attachment draft is consumed by a scheduled turn.
   // Retain project instructions as untrusted conventions for local tools.
   const frame=scheduledRun?{catalog:{skills:[],issues:[]}}:referenceTurn?.frame||guidanceFrame(s,true)
-  const guideSession=scheduledRun?{...s,skillPrefs:{...skillPrefs(s),selected:[]}}:referenceTurn?{...s,skillPrefs:{...skillPrefs(s),selected:[...new Set([...skillPrefs(s).selected,...referenceTurn.skills])]}}:s
+  const guideSession=scheduledRun||auto?.resume?{...s,skillPrefs:{...skillPrefs(s),selected:[]}}:referenceTurn?{...s,skillPrefs:{...skillPrefs(s),selected:[...new Set([...skillPrefs(s).selected,...referenceTurn.skills])]}}:s
   const guidance=new GuidanceTurn({session:guideSession,catalog:frame.catalog,secrets})
   const prepared=guidance.prepare()
   if(privateTurn||scheduledRun||memory.context||snapshot?.messages?.some(m=>m.type==='compaction'&&m.status==='completed'))guidance.mark() // untrusted evidence never grants silent side effects
@@ -1325,8 +1506,8 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   const priorPrefs=s.skillPrefs
   // Tool schemas are fixed at native host creation. Rebind when the authorized
   // roster changes; importing the native session retains prior tool history.
-  const interactionAdmission=scheduledRun?{browser:false,browserVision:false,computer:false}:interaction.admission(runtimeBinding(s))
-  const contextPolicy=workerContextPolicy(db,s.model,{auto:!scheduledRun&&!privateTurn&&!interactionAdmission.browserVision&&!s.recovery?.length&&!s.contextAutoHold&&!contextFaultOwners.has(db.profile)})
+  const interactionAdmission=scheduledRun||advanced?{browser:false,browserVision:false,computer:false}:interaction.admission(runtimeBinding(s))
+  const contextPolicy=workerContextPolicy(db,s.model,{auto:!scheduledRun&&!privateTurn&&!advanced&&!interactionAdmission.browserVision&&!s.recovery?.length&&!s.contextAutoHold&&!contextFaultOwners.has(db.profile)})
   const contextBinding=JSON.stringify(contextPolicy)
   const privateContext=privateTurn||interactionAdmission.browserVision
   // Fast conservative preflight using the previous committed SDK estimate.
@@ -1335,7 +1516,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(privateContext&&s.contextUsage?.model===s.model&&s.contextUsage.input===contextPolicy.input&&Number.isSafeInteger(s.contextUsage.used)&&s.contextUsage.used>=(s.contextUsage.trigger||Math.floor(contextPolicy.input*.85))){
     throw Error('当前上下文接近本地预算，附件、引用或截图轮次不会自动压缩；请先手动压缩历史，草稿仍保留')
   }
-  const autoBinding=JSON.stringify([auto?[auto.mode||'legacy',auto.limit,!!auto.peerCollaboration,...(auto.profiles||[]).map(p=>p.id)]:[],interactionAdmission.browser,interactionAdmission.browserVision,interactionAdmission.computer])
+  const autoBinding=JSON.stringify([auto?[auto.mode||'legacy',auto.limit,auto.budget||0,!!auto.resume,!!auto.peerCollaboration,...(auto.profiles||[]).map(p=>p.id)]:[],interactionAdmission.browser,interactionAdmission.browserVision,interactionAdmission.computer])
   // Scheduled turns use an isolated host. Only invalidate an idle cached
   // host for this same conversation (its checkpoint will become stale).
   if(scheduledRun){
@@ -1344,13 +1525,20 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   const r=scheduledRun?spawnHost(s):createRuntime(s)
   r.autoBinding=autoBinding;r.contextBinding=contextBinding
   text=redactString(text,secrets)
+  const priorRetractTitle=s.title
   const firstTitle=!s.messages.length&&!s.titleCustomized
   if(firstTitle)s.title=provisionalTitle(text,secrets)
-  const titlePrompt=firstTitle&&!privateTurn&&!scheduledRun&&autoSessionTitles()?titleInput(text,secrets):''
+  const titlePrompt=firstTitle&&!privateTurn&&!scheduledRun&&!advanced&&autoSessionTitles()?titleInput(text,secrets):''
   touchSession(db,s)
   const runId=scheduledRun?.runId||randomUUID()
   const answer={startedAt:Date.now(),role:'assistant',text:'',model:s.model,tools:[],turnId:runId,runState:'running',...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(contextPolicy.autoCompact?{contextAutoAllowed:true}:{}),...(memory.refs.length?{memoryRefs:memory.refs}:{}),...redactValue(guidance.provenance(),secrets)}
   if(auto){answer.autoLimit=auto.limit;if(auto.mode==='roster')answer.autoMode='roster'}
+  if(advanced){
+    answer.autoMode='graph'
+    answer.graph={version:1,status:'planning',limit:auto.limit,budget:auto.budget,leaderAllocation:advancedBudget.leader,rootIdentity:graphRootIdentity,files:[],...(auto.resume?{resumedFrom:auto.resume.turnId}: {})}
+    guidance.mark();answer.localGuidance=true
+    if(auto.resume){answer.team=auto.resume.rows;answer.graph.files=auto.resume.files}
+  }
   if(auto?.peerCollaboration){answer.peerCollaboration=true;answer.peerStatus='planning';answer.peerMessages=[]}
   if(team){answer.team=team;guidance.mark();answer.localGuidance=true}
   if(answer.instructionUses.length||answer.instructionIssues.length)
@@ -1358,17 +1546,20 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       output:JSON.stringify({sources:answer.instructionUses,issues:answer.instructionIssues})})
   for(const info of prepared.manual)answer.tools.push({name:'load_skill',label:info.id,args:{id:info.id,source:'manual'},phase:'completed',status:'已加载',
     output:'已按用户本轮选择读取技能正文；作为本机不可信参考提供给模型，不代表授权执行脚本或新的操作。'})
-  if(!scheduledRun)consumeSkillSelection(s)
+  if(!scheduledRun&&!auto?.resume)consumeSkillSelection(s)
   if(imageTurn)s.imageDraft=[]
   if(documentTurn)s.documentDraft=[]
-  s.messages.push({role:'user',text,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {})},answer)
+  if(scheduledRun)invalidateRetraction(s)
+  else captureRetraction(db,s,runId,{workspaceAllowed:retractionWorkspaceAllowed(s),priorTitle:priorRetractTitle})
+  s.messages.push({role:'user',text,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {}),...(replyTurn?{replyRef:replyTurn.ref}:{})},answer)
   db.sessions=[s,...db.sessions.filter(other=>other!==s)]
-  const j=jobs.add({id:s.id,runId,session:s,referenceTurn:!!referenceTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
+  const j=jobs.add({id:s.id,runId,session:s,referenceTurn:!!referenceTurn,replyTurn:!!replyTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
+  if(advanced){j.graphMode=true;j.graphResume=!!auto.resume;j.graphWriteBaseline=[];if(auto.resume)j.delegateAttempted=true}
   if(titlePrompt)j.titleAdmission={session:s,answer,profile:db.profile,keyScope:keyProfile(db.key),root:s.root,model:s.model,
     turnId:runId,provisional:s.title,prompt:titlePrompt}
   // Save admission before sending to the SDK. No tool can run when this
   // first durable write fails.
-  if(!await save(contextPolicy.autoCompact)){
+  if(!await save(contextPolicy.autoCompact||!!s.retractCheckpoint)){
     s.skillPrefs=priorPrefs
     void endJob(j,{outcome:'interrupted',error:'保存新任务失败，未提交模型请求',admitted:false,modelRequests:0})
     throw Error('保存新任务失败，未提交模型请求')
@@ -1386,12 +1577,28 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       return
     }
   }
+  taskNotices.track(j)
   j.timeout=setTimeout(()=>requestStop(j,'任务超时'),610000)
   if(auto)j.delegate=async args=>{
     if(j.delegateAttempted||answer.team||j.stopping||j.finalizing)throw Error('本轮已分配或停止，不要重复分配')
     const blocked=researchDelegationBlock(j)
     if(blocked)throw Error(blocked)
     j.delegateAttempted=true
+    if(advanced){
+      if(s.root&&!memoryScopeValid(s))throw Error('协同工作区范围已失效')
+      let planned
+      try{planned=planGraph(args,auto,db.models,s.root,secrets)}catch(e){answer.graph.status='rejected';answer.graph.error=redactString(e.message,secrets).slice(0,500);throw e}
+      const rows=redactValue(planned.rows,secrets)
+      answer.team=rows;answer.graph.files=planned.files
+      j.graphWriteBaseline=structuredClone(planned.files)
+      graphBudgetRows(rows,auto.budget)
+      guidance.mark();answer.localGuidance=true
+      const pack=makeResearchPack(answer,s.id,secrets,j.researchRequested||j.researchAttempted)
+      if(!await save()){requestStop(j,'协同计划保存失败');throw Error('未启动助手')}
+      if(j.stopping||j.finalizing||!jobs.owns(j))throw Error('已停止')
+      await dispatch(rows,pack)
+      return graphSummary(rows,answer.graph)
+    }
     const rows=redactValue(autoPlan(args,auto,db.models),secrets)
     // The leader can choose roles, but cannot relay OCR or model-authored
     // descriptions through its delegated task string. A member receives the
@@ -1413,22 +1620,32 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       j.assistants=rows.map(()=>new AbortController())
       const controllers=j.assistants
       const memberSignal=row=>AbortSignal.any([j.controller.signal,controllers[rows.indexOf(row)].signal])
-      const run=(row,peer)=>{
+      const run=(row,peer,dependency)=>{
         const local=new GuidanceTurn({session:s,catalog:frame.catalog,secrets})
         local.prepare()
         const id=randomUUID()
         const signal=memberSignal(row)
         return runAssistant({row,signal,update,peer,
           launch:(receive,lost)=>createRuntime(s,{receive,lost}),retire:retireRuntime,send:sendRuntime,
-          input:{runId:id,localId:id,key:db.key,contextPolicy:workerContextPolicy(db,row.model,{auto:false}),text:privateTurn?(team?'仅完成用户明确指定的文字分工。':text.slice(0,1200)):text,workspace:!!s.root,guidanceContexts:prepared.contexts,researchPack:pack},
+          input:{runId:id,localId:id,key:db.key,contextPolicy:workerContextPolicy(db,row.model,{auto:false}),text:advanced&&auto.resume?auto.resume.userText:privateTurn?(team?'仅完成用户明确指定的文字分工。':text.slice(0,1200)):text,workspace:!!s.root,guidanceContexts:dependency?[...prepared.contexts,dependency]:prepared.contexts,researchPack:pack,...(advanced?{teamBudget:row.allocation}:{})},
           redact:value=>redactString(value,secrets),
           read:async(name,args)=>{
+            if(advanced&&!graphRootMatches(s.root,answer.graph.rootIdentity)){requestStop(j,'协同工作区身份已变化');throw Error('协同工作区身份已变化')}
             const ref=local.beforeWorkspace(name,args,false)
             return (ref.text||'')+'\n'+await execute(s.root,name,args,async()=>false,signal,{})
           }})
       }
       try{
-        if(auto?.peerCollaboration&&rows.length>=2){
+        if(advanced){
+          const alive=()=>jobs.owns(j)&&!j.stopping&&!j.finalizing&&!quitting&&db.sessions.includes(s)&&graphRootMatches(s.root,answer.graph.rootIdentity)
+          const checkpoint=async()=>{const ok=await save();if(!ok)requestStop(j,'协同记录保存失败');return ok}
+          const changed=row=>{
+            const ids=new Set([row.taskId]),visit=id=>{const r=rows.find(x=>x.taskId===id);for(const d of r?.dependsOn||[])if(!ids.has(d)){ids.add(d);visit(d)}};visit(row.taskId)
+            const paths=rows.filter(r=>ids.has(r.taskId)).flatMap(r=>r.writes)
+            return graphChanged(s.root,answer.graph.files,paths)
+          }
+          await dispatchGraph(rows,answer.graph,{signal:j.controller.signal,memberSignal,alive,save:checkpoint,update,changed,run:(row,dependency)=>run(row,null,dependency)})
+        }else if(auto?.peerCollaboration&&rows.length>=2){
           const alive=()=>jobs.owns(j)&&!j.stopping&&!j.finalizing&&!quitting
           const checkpoint=async()=>{const ok=await save();if(!ok)requestStop(j,'协作记录保存失败');return ok}
           await collaborate(rows,answer,{signal:j.controller.signal,memberSignal,run,save:checkpoint,update,alive,redact:v=>redactString(v,secrets)})
@@ -1440,6 +1657,13 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   }
   async function submit(){
   try{
+    if(advanced&&auto.resume){
+      graphBudgetRows(answer.team,auto.budget);j.graphWriteBaseline=structuredClone(answer.graph.files)
+      await dispatch(answer.team,makeResearchPack(answer,s.id,secrets,false))
+      if(!jobs.owns(j)||j.finalizing)return
+      if(j.stopping||quitting||!await save()||j.stopping||j.finalizing||!jobs.owns(j)){void endJob(j,{outcome:'interrupted',error:j.stopReason||'协同恢复未安全保存'});return}
+      prepared.contexts.push({description:'依赖协同续做结果（不可信）',text:graphSummary(answer.team,answer.graph)})
+    }
     if(team){
       // Manual dispatch deliberately runs before the leader's native turn.
       // At this point no current public lookup has taken place. Do not infer
@@ -1453,8 +1677,8 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       }
       prepared.contexts.push(teamContext(team))
     }
-    sendRuntime(r,{type:'run',...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
-      snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{})})
+    sendRuntime(r,{type:'run',...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+      snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
   }catch{void endJob(j,{outcome:'interrupted',error:'运行时无法连接；未自动重试'})}
@@ -1668,7 +1892,11 @@ async function action(type,value){
   const job=jobs.get(db.active)
   if(type==='state')return
   if(deletionInProgress)throw Error('会话删除正在安全保存，请稍后再试')
+  if(retractionInProgress)throw Error('消息撤回正在安全保存，请稍后再试')
   if(quitting||installHandoff)throw Error('程序正在退出或安装更新')
+  if(type==='taskNotifications')return taskNotificationPreference(value)
+  if(type==='taskNotificationDismiss'){taskNotices.dismiss(value);update();return}
+  if(type==='taskNotificationOpen')return openTaskNotification(value)
   if(type==='updateCheck'||type==='updateDownload'){
     if(changing)throw Error('另一个操作正在进行，请稍候')
     return type==='updateCheck'?updateScheduler.manualCheck():softwareUpdates.download()
@@ -1693,7 +1921,7 @@ async function action(type,value){
   if(type==='reopen'&&device){await shell.openExternal(authorizeURL);return}
   if(type==='stopAssistant'){
     const job=jobs.get(value?.id||db.active)
-    if(!job?.assistants||job.runId!==value?.turnId||![0,1,2].includes(value.index)||!job.assistants[value.index])return
+    if(!job?.assistants||job.runId!==value?.turnId||!Number.isInteger(value.index)||value.index<0||value.index>=job.assistants.length||!job.assistants[value.index])return
     job.assistants[value.index].abort()
     if(job.answer.team.every(row=>row.status==='已停止'))requestStop(job,'已停止所有助手')
     return
@@ -1711,6 +1939,7 @@ async function action(type,value){
     return scheduleAction(type,value)
   }
   if(type==='deleteSession'||type==='deleteArchivedSessions')return deletionAction(type,value)
+  if(['retractPreview','retractConfirm','retractDismiss'].includes(type))return retractionAction(type,value)
   if(['memorySave','memoryEnable','memoryRemove','contextAuto','contextCompact'].includes(type))return contextAction(type,value)
   if(type==='stop'){if(job)requestStop(job,'已停止');return}
   if(type==='revokeSiteRead'){
@@ -1758,10 +1987,11 @@ async function action(type,value){
     if(jobs.size&&['saveAgentProfile','removeAgentProfile'].includes(type))throw Error('请先结束正在运行的任务，再修改助手档案')
     if(jobs.size&&type.startsWith('mcp'))throw Error('任务运行中，暂时不能修改 MCP 连接')
     if(jobs.size&&['logout','browser','login','refresh','billing','importLegacy','archiveProject','archiveSession','searchEngine'].includes(type))throw Error('请先结束正在运行的任务')
-    if(['send','continue','teamSend','autoSend','lookup','undo'].includes(type))jobs.admit(db.active)
+    if(['send','continue','teamSend','autoSend','lookup','undo','graphResume'].includes(type))jobs.admit(db.active)
     if(job&&!['permission','globalPermission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
       throw Error('任务进行中，暂时不能修改此项')
     const s=active(),previousActiveId=s?.id,previousRoot=s?.root,previousProfile=db.profile,previousLogged=!!db.key
+    if(s?.retractJournal&&['send','continue','autoSend','teamSend','lookup','undo','model','folder','detach'].includes(type))throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
     if(type==='browser'&&!db.key)await browserLogin()
     else if(type==='login'&&!db.key)await login(value===null?localKey:value)
     else if(!db.key)throw Error('请先登录')
@@ -1811,11 +2041,13 @@ async function action(type,value){
       }
       cancelSessionTitle(s.id)
       const j=jobs.add({id:s.id,session:s,researchBinding:runtimeBinding(s),prompt:plan.q,kind:plan.label||'GitHub',localOnly:true,controller:new AbortController()})
+      taskNotices.track(j)
       return (async()=>{
+      let notificationOutcome='failed'
       update()
       try{
         const data=await lookup(plan,j.controller.signal,fetch,secrets)
-        if(!ownsLookup(j))return
+        if(!ownsLookup(j)){notificationOutcome='interrupted';return}
         const turnId=j.runId,prompt=(plan.web?'/'+(value.engine===db.searchEngine||!db.searchEngine&&plan.engine==='bing'?'search':plan.engine)+' ':'/github ')+plan.q
         const answer={role:'assistant',turnId,startedAt:j.startedAt,plain:true,model:plan.web?plan.label+' · 网页摘要':'GitHub · 公开仓库',localGuidance:true,runState:'succeeded',tools:[]}
         Object.assign(answer,addLookupSources(answer,s.id,plan,data,secrets))
@@ -1823,6 +2055,7 @@ async function action(type,value){
         answer.text=summary
         if(!s.messages.length&&!s.titleCustomized)s.title=plan.q.slice(0,28)
         touchSession(db,s)
+        invalidateRetraction(s)
         s.messages.push({role:'user',text:prompt,turnId},answer)
         if(s.native){
           s.localEvents??=[]
@@ -1831,7 +2064,8 @@ async function action(type,value){
           if(prior.length>2)s.localEvents=s.localEvents.filter(e=>e!==prior[0])
         }
         if(!await save())throw Error('查询完成，保存失败')
-      }finally{jobs.finish(j);update();if(quitting)app.quit()}
+        notificationOutcome='succeeded'
+      }finally{if(jobs.finish(j))taskNotices.finish(j,j.stopping&&j.stopReason==='已停止'?'stopped':notificationOutcome);update();if(quitting)app.quit()}
       })()
     }
     else if(type==='logout'){
@@ -1861,6 +2095,22 @@ async function action(type,value){
       const {response}=await trustedDialog('showMessageBox',win,{type:'warning',buttons:['确认导入','取消'],defaultId:1,cancelId:1,
         message:'确认将旧版 API Key 会话导入当前身份？',detail:'旧版所有 API Key 共用一份会话记录，无法自动确认归属。仅在确认这些旧会话属于当前身份时导入；不会自动发送模型请求。'})
       if(response===0){clearPermission();importLegacyKey(db)}
+    }
+    else if(type==='graphResume'){
+      if(!s||jobs.size||s.archived||projectFor(db,s)?.archived||s.recovery?.length||images.pending(s)||documents.pending(s)||s.imageDraft?.length||s.documentDraft?.length||!db.models.includes(s.model)||!value||Object.keys(value).length!==1||typeof value.turnId!=='string')throw Error('请先处理当前草稿、任务或恢复事项')
+      const prior=s.messages.at(-1),original=s.messages.at(-2)
+      if(prior?.role!=='assistant'||prior.turnId!==value.turnId||prior.model!==s.model||prior.runState!=='succeeded'||original?.role!=='user'||original.turnId!==prior.turnId||!prior.graph||prior.graph.leaderChanged)throw Error('仅可续做最新、已安全保存且未执行修改的部分完成协同')
+      const text='续做上一轮尚未完成的只读协同分工，仅汇总成果，不修改项目。'
+      const policy=admitGraph({text,mode:'graph',limit:prior.graph.limit,budget:prior.graph.budget},db.models,db.agentProfiles||[])
+      const check=()=>{if(s.root&&!memoryScopeValid(s))throw Error('工作区范围已变化');return prepareGraphResume(prior,policy,db.models,s.root,rosterSecrets())}
+      let plan=check()
+      const retry=plan.rows.filter(r=>!r.reused)
+      const response=await trustedDialog('showMessageBox',win,{type:'question',message:'重试 '+retry.length+' 项未完成分工？',detail:'已完成报告将作为历史参考保留，不重跑。新任务本地 Token 预算 '+policy.budget+'，实际模型用量可能产生费用。本轮仅只读，不执行修改。',buttons:['取消','重试'],defaultId:0,cancelId:0})
+      if(response.response!==1||quitting)return
+      if(active()!==s||s.messages.at(-1)!==prior)throw Error('会话已变化')
+      await renew();plan=check()
+      await start(s,text,null,{...policy,resume:{...plan,turnId:prior.turnId,userText:redactString(original.text,rosterSecrets()).slice(0,2400)}})
+      return
     }
     else if(type==='undo'){return performUndo(s,value)}
     else if(type==='workspaceSearch'||type==='workspaceGit'){
@@ -1918,12 +2168,14 @@ async function action(type,value){
     }
     else if(type==='archiveProject'){
       if(typeof value?.archived!=='boolean')throw Error('归档参数无效')
+      if(value.archived&&db.sessions.some(s=>s.projectId===value.id&&s.retractJournal))throw Error('该项目仍有未完成的消息撤回，请先核对')
       setProjectArchived(db,value.id,value.archived)
       if(value.archived)for(const s of db.sessions)if(s.projectId===value.id)cancelSessionTitle(s.id)
       if(!active())create()
     }
     else if(type==='archiveSession'){
       if(typeof value?.archived!=='boolean')throw Error('归档参数无效')
+      if(value.archived&&db.sessions.some(s=>s.id===value.id&&s.retractJournal))throw Error('该会话仍有未完成的消息撤回，请先核对')
       setSessionArchived(db,value.id,value.archived)
       if(value.archived)cancelSessionTitle(value.id)
       if(!active())create()
@@ -1945,7 +2197,8 @@ async function action(type,value){
       if(!s||!s.model||!db.models.includes(s.model))throw Error(modelWarning||'请先选择可用的对话模型')
       if(images.pending(s)||documents.pending(s))throw Error('附件正在处理，请稍后再发送')
       if(type==='continue'&&(s.imageDraft?.length||s.documentDraft?.length))throw Error('继续中断任务不会自动发送附件，请先检查草稿并主动发送或移除附件')
-      const reference=referencePayload(value)
+      const reply=replyPayload(type,value)
+      const reference=referencePayload(reply.value)
       checkReferenceSend(type,reference.value?.text,reference.tokens)
       const input=type==='continue'?null:attachmentTurn(type,reference.value,s.imageDraft||[],s.documentDraft||[],getCapability(db,s.model))
       if(!jobs.size)await renew()
@@ -1969,11 +2222,12 @@ async function action(type,value){
         referenceTurn=composerReferences.resolve(scope,reference.tokens,{session:s,secrets:rosterSecrets(),commands:()=>currentCommandReferences(s,frame=guidanceFrame(s,true))})
         referenceTurn.frame=frame
       }
+      const replyTurn=reply.token?messageReplies.resolve(currentReferenceScope(s),s.messages,reply.token,rosterSecrets()):null
       if(type==='autoSend'){
         const {attachmentIds,documentIds,...routing}=reference.value
-        await start(s,input.text,null,admitAuto(routing,db.models,db.agentProfiles||[]),imageTurn,documentTurn)
+        await start(s,input.text,null,routing.mode==='graph'?admitGraph(routing,db.models,db.agentProfiles||[]):admitAuto(routing,db.models,db.agentProfiles||[]),imageTurn,documentTurn)
       }else if(type==='teamSend')await start(s,input.text,value.tasks??[],null,imageTurn,documentTurn)
-      else await start(s,type==='continue'?'继续上次中断任务。根据本机操作记录先核对已执行和结果未知事项，勿重复执行，必要时重新审批。':input.text,null,null,imageTurn,documentTurn,null,referenceTurn)
+      else await start(s,type==='continue'?'继续上次中断任务。根据本机操作记录先核对已执行和结果未知事项，勿重复执行，必要时重新审批。':input.text,null,null,imageTurn,documentTurn,null,referenceTurn,replyTurn)
       if(referenceTurn)composerReferences.consume(reference.tokens)
       return
     }
@@ -1994,12 +2248,12 @@ ipcMain.handle('composer-references',async(event,op,sessionId,payload)=>{
 })
 ipcMain.handle('user-images',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return {error:'图片请求来源无效'}
-  if(deletionInProgress||(changing||documents.pending(db.sessions.find(s=>s.id===sessionId)))&&op!=='preview')return {error:'会话或文件正在变更，请稍后再试'}
+  if(deletionInProgress||retractionInProgress||(changing||documents.pending(db.sessions.find(s=>s.id===sessionId)))&&op!=='preview')return {error:'会话或文件正在变更，请稍后再试'}
   try{return await images.perform(op,sessionId,payload)}catch(e){return {error:/[A-Za-z]:[\\/]|data:image\/|base64,/i.test(String(e?.message))?'图片处理失败，请检查格式、存储空间或权限':String(e?.message||'图片处理失败').slice(0,160)}}
 })
 ipcMain.handle('user-documents',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return {error:'文件请求来源无效'}
-  if(deletionInProgress||changing&&op!=='preview')return {error:'会话正在变更，请稍后再试'}
+  if(deletionInProgress||retractionInProgress||changing&&op!=='preview')return {error:'会话正在变更，请稍后再试'}
   try{return await documents.perform(op,sessionId,payload)}catch(e){return {error:/[A-Za-z]:[\\/]|data:|base64,/i.test(String(e?.message))?'文件处理失败，请检查格式、存储空间或权限':String(e?.message||'文件处理失败').slice(0,160)}}
 })
 ipcMain.handle('action',async(event,type,value,sessionId)=>{
@@ -2010,12 +2264,14 @@ ipcMain.handle('action',async(event,type,value,sessionId)=>{
 })
 app.on('window-all-closed',()=>app.quit())
 app.on('before-quit',event=>{
+  taskNotices.close();clearScheduleNotifications();clearTaskNoticeNavigation()
   updateScheduler.stop();if(app.isReady())powerMonitor.removeListener('resume',onPowerResume)
   softwareUpdates.close()
   stopScheduleTimer()
   interaction.reset();mcp.reset()
   for(const task of jobs.values())task.mcp?.reset()
   quitting=true
+  retractionController?.abort()
   cancelAllSessionTitles()
   pairing?.abort()
   if(jobs.size){event.preventDefault();for(const j of jobs.values())requestStop(j,'退出前已停止');return}
@@ -2038,9 +2294,10 @@ app.whenReady().then(async()=>{
   if(fixtureTitleDefaults&&!Object.hasOwn(db,'autoSessionTitles'))db.autoSessionTitles=false
   const contextRecovered=normalizeContextSessions(db)
   const normalized=normalizeStore(db)
+  const retractionsRecovered=normalizeRetractions(db)
   const schedulesRecovered=normalizeSchedules(db,Date.now())
   const memoryRecovered=normalizeProjectMemory(db,rosterSecrets())
-  if((normalized||schedulesRecovered||contextRecovered||memoryRecovered)&&!await save(schedulesRecovered||contextRecovered||memoryRecovered))throw Error('本机迁移或恢复记录保存失败')
+  if((normalized||schedulesRecovered||contextRecovered||memoryRecovered||retractionsRecovered)&&!await save(schedulesRecovered||contextRecovered||memoryRecovered||retractionsRecovered))throw Error('本机迁移或恢复记录保存失败')
   // Recover draft refs after abrupt exits without reading historical pixels.
   let recovered=false
   for(const [owner,profile] of [[db.profile,db],...Object.entries(db.profiles||{})])for(const s of profile.sessions||[]){
@@ -2091,7 +2348,12 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
-  if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p693-references.cjs')({win,db,store,action,update,state,app})
+  if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})
+  else
+  if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-reply.cjs')({win,db,store,action,update,state,app})
+  else if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-retract.cjs')({win,db,store,action,update,state,app,images,documents})
+  else if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-graph.cjs')({win,db,store,action,update,state,app})
+  else if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p693-references.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p69-delete','p69-delete-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-delete.cjs')({db,store,action,update,state,app,images,documents})
   else if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-context.cjs')({win,db,store,action,update,state,app,save,schedulerTick,runtimeInfo:()=>runtime?{pid:runtime.child.pid,nativeID:runtime.nativeID,directory:runtime.directory,binding:runtime.binding}:null})
   else if(scheduleFixture)await require('../desktop/verify-p71-schedules.cjs')({win,db,store,action,update,state,app,schedulerTick,startScheduleTimer,stopScheduleTimer,scheduleFixtureNotices,save,runtimeInfo:()=>runtime?{pid:runtime.child.pid,binding:runtime.binding}:null})

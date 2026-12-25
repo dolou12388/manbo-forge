@@ -41,10 +41,8 @@ export function UpdateSettings({state,run}){
   return <section className="update-settings" aria-label="版本与更新">
     <h1>版本与更新</h1>
     <div className="update-current"><div><strong>{FORGE_NAME}</strong><small>当前版本</small></div><span className="update-version" id="current-version">{current}</span></div>
-    {temporary&&<div className="update-status" id="update-trust-notice" role="note">
-      <div className="update-status-title"><AlertCircle aria-hidden="true"/><strong>临时签名 · Ed25519</strong></div>
-      <p>以固定公钥核验发布签名及完整性，尚不具备可信 Windows Authenticode 签名。请勿关闭系统防护。</p>
-      {migrating&&<p id="update-trust-migration">安装包须通过 Ed25519 签名、完整性与可信 Authenticode 验证。升级后使用双重签名，失败不会回退到临时模式。</p>}
+    {migrating&&<div className="update-status" role="note">
+      <p id="update-trust-migration">安装包须通过 Ed25519 签名、完整性与可信 Authenticode 验证。升级后使用双重签名，失败不会回退到临时模式。</p>
     </div>}
     <div className="update-status" role="status" aria-live="polite">
       <div className="update-status-title">
