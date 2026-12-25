@@ -1,0 +1,31 @@
+{
+  "version": "0.18.4",
+  "sourceCommit": "d49585b6f32034a141b716ffe7cb7d4a2eeb94ca",
+  "sourceUrl": "https://github.com/dolou12388/manbo-forge/tree/d49585b6f32034a141b716ffe7cb7d4a2eeb94ca",
+  "channel": "preview",
+  "updateTrust": "Ed25519",
+  "authenticode": "NotSigned",
+  "publicKeySpkiSha256": "DBA52F78F8F3B512BAEA88BE39DE37F4BC467075981978F26A723C55E6255F9B",
+  "updateFeed": "https://dl.manbo.cloud/updates/preview/",
+  "note": "Sealed bootstrap artifact. Verify the installation EXE SHA-256 against this independent record before manually installing. This record does not assert Windows Authenticode trust or that the preview feed has already been published.",
+  "files": [
+    {
+      "name": "Manbo-Agent-Setup-0.18.4-x64.exe",
+      "bytes": 161538629,
+      "sha256": "3958C7ADF81CF6513217409355E13B1C358ADB6D886F6384A52AAF379D204044",
+      "sha512": "DE192311626C093093576EB2D91E81370D2193CD3025B0BA742713C36E4FAE702AA8F0B15B03AB0F3FF1B2CBBCC0170072C90CC2FEEBCBD0ABBC43481F116FB7"
+    },
+    {
+      "name": "Manbo-Agent-Setup-0.18.4-x64.exe.blockmap",
+      "bytes": 168666,
+      "sha256": "F8C6E3CBACD7CA89747438BB52DC665A3A7E98A06F4BFCF03B1910C8F4BF204D",
+      "sha512": "0F5B59CD0F70869C3FB8300D11BD04D2E88B4BD40650C2EA07DEBD673CE4DA3D40942A1AE661B4E09792072BDD08A573A70A44E83938A1B294D8E286C775A811"
+    },
+    {
+      "name": "latest.yml",
+      "bytes": 895,
+      "sha256": "3F79437AA382CC8950196B4B852E3069906020FF6C1FBF4769D3B98E3BE9965B",
+      "sha512": "4937C4B73D8C9E4107FAA8C239BF7F0A2EAA28C45592EF9C8AD6F2A909B0C51BDBE11BA5DF51E6E3DA84BDB5BBDAD43811CF4913632278D8BD44160DB2FDEDFB"
+    }
+  ]
+}
