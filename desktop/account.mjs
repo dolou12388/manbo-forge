@@ -1,3 +1,4 @@
+import {usageInteger,usageLedger} from './usage-aggregate.mjs'
 const origin='https://api.manbo.cloud'
 export const authorizeURL='https://manbo.cloud/api/agent/authorize'
 const errors={
@@ -70,12 +71,17 @@ export async function billing(key,account,send=fetch){
     const [usage,logs,status]=await Promise.all([get('/api/usage/token/'),get('/api/log/token'),request('/api/status',{send})])
     info=status.data
     left=usage.data.total_available;used=usage.data.total_used;unlimited=usage.data.unlimited_quota
-    items=logs.data?.filter(x=>x.type===2)??[]
+    items=logs.data?.filter(x=>x?.type===2)??[]
   }
   if(!Array.isArray(items)||!info||!Number.isFinite(used))throw Error('服务未返回有效账单')
-  return {balance:unlimited?'不限额':money(left,info),used:money(used,info),items:items.slice(0,30).map(row=>({
-    time:row.created_at*1000,model:String(row.model_name||'—'),price:money(row.quota,info),
-    input:Number(row.prompt_tokens)||0,output:Number(row.completion_tokens)||0
+  // Account billing is server-scoped to consume logs; key billing explicitly
+  // filters type 2. Omit any explicitly non-consumption record. Raw log
+  // content never enters this renderer-bound usage sample.
+  const records=items.filter(row=>row&&typeof row==='object'&&(row.type===undefined||row.type===2)).slice(0,30)
+  const usage=usageLedger(records,info,account?'account':'key')
+  return {balance:unlimited?'不限额':money(left,info),used:money(used,info),usage,items:records.map((row,index)=>({
+    time:usage?.rows[index]?.time??null,model:String(row.model_name||'—'),price:money(row.quota,info),
+    input:usageInteger(row.prompt_tokens),output:usageInteger(row.completion_tokens)
   }))}
 }
 function wait(ms,signal){

@@ -81,6 +81,19 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(id)+'&&document.querySelector(".breadcrumb strong")?.title==='+JSON.stringify(target.title)),'rendered active conversation')
     await wait(200)
   }
+  async function openArchive(){
+    // The archive action changes the selected chat asynchronously. Wait until
+    // that selection and its row/menu update have reached the actual renderer,
+    // rather than clicking a button in a just-replaced React tree.
+    const id=db.active
+    await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(id)+'&&!document.querySelector(".context-menu")'),'archive navigation committed')
+    await wait(200)
+    if(!await js('!!document.querySelector("dialog.preferences[open]")'))await click('#settings-open')
+    await until(()=>js('!!document.querySelector("dialog.preferences[open] #archive-open")'),'settings dialog open')
+    await click('#archive-open')
+    await until(()=>js('!!document.querySelector(".archive-settings")'),'archive settings page')
+  }
+  async function closeArchive(){await click('#settings-back');await until(()=>js('!document.querySelector("dialog.preferences[open]")'),'archive settings dialog closed')}
   async function menu(kind,id,which){
     await click('[data-'+kind+'-menu="'+id+'"]');await click('[data-action="'+which+'"]')
   }
@@ -145,10 +158,10 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await click('[data-project-new="'+gamma.id+'"]');await until(()=>db.active!==gammaSession&&session().projectId===gamma.id,'new project chat')
     const disposable=session().id
     await menu('session',disposable,'archive');await until(()=>db.sessions.find(x=>x.id===disposable).archived&&db.active!==disposable,'archive chat')
-    await click('#archive-toggle');await click('[data-restore-row="'+disposable+'"]');await click('#library-back');await until(()=>!db.sessions.find(x=>x.id===disposable).archived,'restore chat')
+    await openArchive();await click('[data-restore-row="'+disposable+'"]');await closeArchive();await until(()=>!db.sessions.find(x=>x.id===disposable).archived,'restore chat')
     await menu('project',gamma.id,'archive');await until(()=>gamma.archived===true&&session().projectId!==gamma.id,'archive project')
-    await click('#archive-toggle')
-    await click('[data-restore-row="'+gamma.id+'"]');await click('#library-back');await until(()=>gamma.archived===false,'restore project')
+    await openArchive()
+    await click('[data-restore-row="'+gamma.id+'"]');await closeArchive();await until(()=>gamma.archived===false,'restore project')
     await click('#new-chat');await until(()=>session().projectId===null&&session().root===''&&db.active!==chatId,'rootless chat')
     // Independent new chat can select a full preference. It must not receive
     // a workspace grant until its first explicit valid folder assignment.

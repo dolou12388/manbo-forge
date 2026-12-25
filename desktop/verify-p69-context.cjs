@@ -96,8 +96,10 @@ module.exports=async({win,db,store,action,update,state,app,save,schedulerTick})=
  fs.mkdirSync(root,{recursive:true});fs.mkdirSync(rootB,{recursive:true});fs.writeFileSync(path.join(root,'view.txt'),'P69_CONTEXT_TOOL_RESULT\n');fs.writeFileSync(path.join(root,'recent.txt'),'P69_RECENT_TOOL_RESULT\n');fs.writeFileSync(path.join(rootB,'view.txt'),'P69_FOREIGN_FIXTURE\n')
  await apply('login',key);await apply('folder');await apply('model',model)
  const profile=db.profile,a=db.active,projectA=active().projectId
- assert.deepEqual([context().limit,context().input,context().output,context().source,context().autoCompact],[24000,21000,3000,'gateway',false])
+ assert.deepEqual([context().limit,context().input,context().output,context().source,context().autoCompact],[24000,21000,3000,'gateway',true])
  assert.equal(memory().enabled,false);assert.equal(memory().entries.length,0)
+ assert.equal(db.contextPreferences?.[profile],undefined,'new login uses default without explicit setting')
+ await settings();assert.equal(await js(sel('#context-auto-compact')+'.checked'),true,'default enabled in real renderer');await closeSettings()
  await send(oldText,a);await send(recentText+' P69_RECENT_TOOL_PAIR',a);assert.equal(answer(a).text,'P69_RECENT_TOOL_OK')
  const nativeID=nat(a).info.id,originalUI=structuredClone(session(a).messages),prevUsage=context().used
  assert.equal(nativeSummary(a).length,0);assert.ok(prevUsage>0)
@@ -134,11 +136,11 @@ module.exports=async({win,db,store,action,update,state,app,save,schedulerTick})=
  await apply('newChat');chosenRoot=rootB;await apply('folder');await apply('model',model)
  const b=db.active;assert.notEqual(active().projectId,projectA);assert.equal(memory().enabled,false);assert.equal(memory().entries.length,0)
  await send('P69_MEMORY_ABSENT alpha-contract foreign project',b)
- await apply('logout');await apply('login',other);assert.notEqual(db.profile,profile);assert.equal(memory().entries.length,0);assert.equal(context().autoCompact,false)
+ await apply('logout');await apply('login',other);assert.notEqual(db.profile,profile);assert.equal(memory().entries.length,0);assert.equal(context().autoCompact,true)
  await apply('logout');await apply('login',key);assert.equal(db.profile,profile);await select(m);assert.ok(memory().enabled&&memory().entries.some(x=>x.id===note))
  pass('explicit project memory opt-in, relevant retrieved reference on primary and same-turn tool continuation, raw memory not persisted/re-sent for unrelated request, project and account isolation')
  // Scheduled and assistant sessions cannot use project memory or auto-compaction.
- const scheduled=await newProjectChat(projectA);const startAt=Date.now()+180000
+ const scheduled=await newProjectChat(projectA);await send('P69_HIGH_USAGE',scheduled);assert.equal(context().providerInput,20000);assert.equal(nativeSummary(scheduled).length,0);const startAt=Date.now()+180000
  await apply('scheduleSave',{name:'P69 synthetic scheduled memory exclusion',prompt:'P69_MEMORY_ABSENT alpha-contract scheduled exclusion',sessionId:scheduled,model,kind:'once',startAt,maxRuns:1,enabled:false})
  const row=state().schedules.find(s=>s.sessionId===scheduled)
  assert.ok(row);await apply('scheduleRun',{id:row.id,revision:row.revision})
@@ -150,12 +152,12 @@ module.exports=async({win,db,store,action,update,state,app,save,schedulerTick})=
  assert.ok(answer(team).team?.length===2&&answer(team).team.every(r=>r.result==='P69_CONTEXT_REPLY'),'both actual native child calls completed')
  assert.ok(answer(team).memoryRefs.some(r=>r.id===note));assertNoRaw(team)
  pass('actual scheduled and two collaboration child SDK requests exclude project memory and compaction; foreground leader alone receives relevant memory')
- // Actual automatic compaction after explicit opt-in and provider usage.
- await setAuto(false)
+ // Actual automatic compaction by DEFAULT, never explicitly enabled.
+ assert.equal(context().autoCompact,true);assert.equal(db.contextPreferences?.[profile],undefined)
  const aut=await newProjectChat(projectA);await send(oldText,aut);await send(recentText,aut);await send('P69_HIGH_USAGE',aut)
  assert.equal(context().providerInput,20000);assert.equal(nativeSummary(aut).length,0)
  const highNativeID=nat(aut).info.id
- await setAuto(true)
+ assert.equal(context().effectiveAuto,true)
  const {syntheticPair}=await import(require('node:url').pathToFileURL(path.join(path.dirname(__dirname),'scripts/p681-fixture-image.mjs')).href)
  const bytes=syntheticPair()[0].toString('base64')
  const imported=await js('window.manbo.images.import('+JSON.stringify(aut)+',{mime:"image/png",bytes:Uint8Array.from(atob('+JSON.stringify(bytes)+'),c=>c.charCodeAt(0))})')
@@ -167,7 +169,12 @@ module.exports=async({win,db,store,action,update,state,app,save,schedulerTick})=
  assert.equal(nativeSummary(aut).length,1);assert.equal(nat(aut).info.id,highNativeID);assert.equal(context().compaction?.reason,'auto');assert.equal(context().compaction?.outcome,'succeeded')
  assertNoRaw(aut);assert.ok(answer(aut).memoryRefs.some(r=>r.id===note))
  await settings();await snap('auto-compaction-completed');await closeSettings()
- pass('explicit auto opt-in, actual high provider token use; high attachment blocked with drafts retained; one native automatic summary, memory only primary, same native ID')
+ pass('default automatic compaction without any settings mutation, actual high provider token use; high attachment blocked with drafts retained; one native automatic summary, memory only primary, same native ID')
+ // Recorded opt-out cannot be overridden by newer defaults or another identity.
+ await setAuto(false);assert.equal(db.contextPreferences[profile].autoCompact,false)
+ await apply('logout');await apply('login',other);assert.equal(context().autoCompact,true)
+ await apply('logout');await apply('login',key);assert.equal(context().autoCompact,false);await select(aut)
+ pass('explicit auto opt-out remains disabled after identity switch; other new account retains enabled default')
  // 429 must not replace the old checkpoint or retry after a failed paid request.
  await setAuto(false)
  const failed=await newProjectChat(projectA);await send(oldText,failed);await send('P69_FAIL_COMPACT '+recentText,failed)

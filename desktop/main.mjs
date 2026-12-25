@@ -6,6 +6,7 @@ import {ImageVault,validateImageTurn} from './attachments/vault.mjs'
 import {createImageBroker,imageScope,recoverImageScopes} from './image-broker.mjs'
 import {DocumentVault,validateDocumentTurn} from './document-vault.mjs'
 import {createDocumentBroker,documentScope,recoverDocumentScopes} from './document-broker.mjs'
+import {sessionDeletionView,deleteSessionsLocally,reclaimDeletedSessionScopes} from './session-deletion.mjs'
 import {attachmentTurn,privateDocumentTasks,recoverAttachmentDrafts} from './document-input-policy.mjs'
 import {inspectDocumentIsolated} from './attachments/document-client.mjs'
 import {getCapability,refreshCapabilities,refreshPublicCapabilities,fetchPublicImageCatalog,capabilityScope,privateImageTasks} from './models/image-policy.mjs'
@@ -114,6 +115,7 @@ const localKey=installerFixture?undefined:offlineTesting?'offline-fixture-key':p
 const record=path.join(store,'sessions.dat')
 const home=path.join(app.getAppPath(),'index.html')
 let db={key:'',models:[],sessions:[],projects:[],active:'',profile:'none',schemaVersion:5,profiles:{}}
+let rendererOwner=null,rendererScope=randomUUID(),deletionInProgress=false
 const pendingTitles=new Map()
 const contextFaultOwners=new Set(),memoryFaultScopes=new Set()
 const scheduleClock=new ScheduleClock()
@@ -148,8 +150,8 @@ function cancelSessionTitle(id){
 }
 function cancelAllSessionTitles(){for(const id of pendingTitles.keys())cancelSessionTitle(id)}
 let saving=Promise.resolve(),pendingWrites=0
-const save=(durable=false)=>{
-  const snapshot=JSON.stringify(db)
+const save=(durable=false,snapshotSource=db)=>{
+  const snapshot=JSON.stringify(snapshotSource)
   // Flush schedule claims/checkpoints and their approvals before the atomic
   // replacement. This is local crash resistance, not a distributed job queue.
   const flush=durable===true||[...jobs.values()].some(j=>!!j.scheduleRun)
@@ -195,12 +197,15 @@ function recentTasks(){
   }).sort((a,b)=>b.startedAt-a.startedAt).slice(0,12)
 }
 function state(){
+  const observed=db.key?db.profile:null
+  if(observed!==rendererOwner){rendererOwner=observed;rendererScope=randomUUID()}
+  const sessionDeletion=sessionDeletionView(db,deletionAdmission())
   const job=jobs.get(db.active),approval=job?.approval,scope=runtimeBinding(active()),view=interaction.view(scope)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>viewSession(s,s.id===db.active)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,sessionDeletion,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>viewSession(s,s.id===db.active)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
-    account:db.account?.user,device,bill,warning:saveWarning||warning||modelWarning,
+    account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
     busy:job?.id,localBusy:!!job?.localOnly||!!job?.compactionOnly,stopping:!!job?.stopping,awaiting:!!approval,approval:approval?.info,
     inspection:inspection?.binding===runtimeBinding(active())?{kind:inspection.kind,text:inspection.text}:null,
@@ -998,7 +1003,7 @@ function queueSessionTitle(j){
       }
       update()
     }catch{/* Title generation must never affect a committed answer. */}
-    finally{if(pendingTitles.get(j.id)===work)pendingTitles.delete(j.id)}
+    finally{if(pendingTitles.get(j.id)===work){pendingTitles.delete(j.id);update()}}
   })()
 }
 async function endJob(j,msg){
@@ -1130,6 +1135,29 @@ function memoryState(){
 function currentContext(){
   const s=active(),job=jobs.get(db.active),view=contextView(db,s,job)
   return {...view,canCompact:view.canCompact&&jobs.size<jobs.limit,...(contextFaultOwners.has(db.profile)?{hold:true,effectiveAuto:false}:{})}
+}
+// A permanent deletion cannot interleave with a task, pending admission,
+// preview/import, title request, update, or another save. Its first write
+// serializes a detached candidate, then publishes committed state to UI.
+function deletionAdmission(){
+  const busy=changing||deletionInProgress||quitting||installHandoff||pairing||nativeDialogs||browserManaging||browserPolicyChanging||pendingWrites||jobs.size||scheduleAdmissions.size||pendingTitles.size||images.mutating||documents.mutating||images.viewing||documents.viewing
+  return {busy:!!busy,blockedReason:busy?'请先结束任务、审批、附件处理或其它正在保存的操作，再删除会话':''}
+}
+async function deletionAction(type,value){
+  const guard=deletionAdmission()
+  if(guard.busy||!db.key)throw Error(guard.blockedReason||'请先登录')
+  changing=true;deletionInProgress=true
+  const previous=db.sessions
+  try{
+    const result=await deleteSessionsLocally({db,action:type,value,save,imageVault:vault,documentVault})
+    const targets=new Set(result.ids)
+    // Existing cached runtime is never reused after its owner was removed.
+    if(runtime&&previous.some(s=>targets.has(s.id)&&runtime.binding===runtimeBinding(s)))retireRuntime()
+    for(const id of targets)cancelSessionTitle(id)
+    if(result.activeChanged){
+      clearPermission();interaction.reset();inspection=null;changeNotice=null;guidanceCache=null
+    }
+  }finally{deletionInProgress=false;doneChanging();update()}
 }
 async function contextAction(type,value){
   if(changing||nativeDialogs||!db.key||quitting||installHandoff||images.mutating||documents.mutating)throw Error('请等待当前操作完成')
@@ -1619,6 +1647,7 @@ async function browserPolicy(allow){
 async function action(type,value){
   const job=jobs.get(db.active)
   if(type==='state')return
+  if(deletionInProgress)throw Error('会话删除正在安全保存，请稍后再试')
   if(quitting||installHandoff)throw Error('程序正在退出或安装更新')
   if(type==='updateCheck'||type==='updateDownload'){
     if(changing)throw Error('另一个操作正在进行，请稍候')
@@ -1661,6 +1690,7 @@ async function action(type,value){
   if(['scheduleSave','scheduleEnable','scheduleRemove','scheduleRun'].includes(type)){
     return scheduleAction(type,value)
   }
+  if(type==='deleteSession'||type==='deleteArchivedSessions')return deletionAction(type,value)
   if(['memorySave','memoryEnable','memoryRemove','contextAuto','contextCompact'].includes(type))return contextAction(type,value)
   if(type==='stop'){if(job)requestStop(job,'已停止');return}
   if(type==='revokeSiteRead'){
@@ -1923,12 +1953,12 @@ async function action(type,value){
 }
 ipcMain.handle('user-images',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return {error:'图片请求来源无效'}
-  if((changing||documents.pending(db.sessions.find(s=>s.id===sessionId)))&&op!=='preview')return {error:'会话或文件正在变更，请稍后再试'}
+  if(deletionInProgress||(changing||documents.pending(db.sessions.find(s=>s.id===sessionId)))&&op!=='preview')return {error:'会话或文件正在变更，请稍后再试'}
   try{return await images.perform(op,sessionId,payload)}catch(e){return {error:/[A-Za-z]:[\\/]|data:image\/|base64,/i.test(String(e?.message))?'图片处理失败，请检查格式、存储空间或权限':String(e?.message||'图片处理失败').slice(0,160)}}
 })
 ipcMain.handle('user-documents',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return {error:'文件请求来源无效'}
-  if(changing&&op!=='preview')return {error:'会话正在变更，请稍后再试'}
+  if(deletionInProgress||changing&&op!=='preview')return {error:'会话正在变更，请稍后再试'}
   try{return await documents.perform(op,sessionId,payload)}catch(e){return {error:/[A-Za-z]:[\\/]|data:|base64,/i.test(String(e?.message))?'文件处理失败，请检查格式、存储空间或权限':String(e?.message||'文件处理失败').slice(0,160)}}
 })
 ipcMain.handle('action',async(event,type,value,sessionId)=>{
@@ -1977,6 +2007,12 @@ app.whenReady().then(async()=>{
       recoverAttachmentDrafts(s,last,user.attachments,user.documents);recovered=true
     }
   }
+  // Replay only durably committed retirement tombstones, never an unknown
+  // or live scope. Reclamation is idempotent across shutdown/save failures.
+  if(Array.isArray(db.sessionDeletionCleanup)&&db.sessionDeletionCleanup.length){
+    const cleanup=await reclaimDeletedSessionScopes(db,vault,documentVault)
+    if(cleanup.changed)recovered=true
+  }
   if(await recoverImageScopes(db,vault))recovered=true
   if(await recoverDocumentScopes(db,documentVault))recovered=true
   if(recovered&&!await save())throw Error('附件草稿恢复无法保存')
@@ -2013,7 +2049,8 @@ app.whenReady().then(async()=>{
   }
   if(!installerFixture&&softwareUpdates.view().checkingAllowed)setTimeout(()=>{if(!quitting&&softwareUpdates.view().checkingAllowed)void softwareUpdates.check().catch(()=>{})},15000).unref()
   // MANBO_DEV_ONLY_BEGIN test-runners
-  if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-context.cjs')({win,db,store,action,update,state,app,save,schedulerTick,runtimeInfo:()=>runtime?{pid:runtime.child.pid,nativeID:runtime.nativeID,directory:runtime.directory,binding:runtime.binding}:null})
+  if(v6Testing&&['p69-delete','p69-delete-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-delete.cjs')({db,store,action,update,state,app,images,documents})
+  else if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-context.cjs')({win,db,store,action,update,state,app,save,schedulerTick,runtimeInfo:()=>runtime?{pid:runtime.child.pid,nativeID:runtime.nativeID,directory:runtime.directory,binding:runtime.binding}:null})
   else if(scheduleFixture)await require('../desktop/verify-p71-schedules.cjs')({win,db,store,action,update,state,app,schedulerTick,startScheduleTimer,stopScheduleTimer,scheduleFixtureNotices,save,runtimeInfo:()=>runtime?{pid:runtime.child.pid,binding:runtime.binding}:null})
   else if(v6Testing&&['p682','p682-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p682-documents.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p681','p681-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p681-images.cjs')({win,db,store,action,update,state,app})

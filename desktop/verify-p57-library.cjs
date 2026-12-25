@@ -11,11 +11,12 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
     const bitmap=await win.webContents.capturePage();assert.ok(bitmap.getSize().width>=700)
     fs.writeFileSync(path.join(store,'p57-'+file+'.png'),bitmap.toPNG())
   }
-  const goBack=()=>click('#library-back')
+  const openArchive=async()=>{await click('#settings-open');await click('#archive-open')}
+  const goBack=async()=>click(await exists('dialog.preferences[open]')?'#settings-back':'#library-back')
   const ctrlK=()=>js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))')
   if(phase==='p51-library-reopen'){
     assert.equal(db.active,aid);assert.ok(db.projects.find(x=>x.id===beta).archived);assert.ok(actual(cid).archived)
-    await click('#archive-toggle');await until(()=>exists(sel('data-library-row',bid)),'archive survived restart')
+    await openArchive();await until(()=>exists(sel('data-library-row',bid)),'archive survived restart')
     await input('#library-query','决策备忘');await until(()=>exists(sel('data-library-row',cid)),'archived chat after restart')
     assert.equal(actual(aid).messages[0].text,'帮我检查这一版的交互，列出最值得先改的地方。')
     assert.ok(!await js('document.body.textContent.includes("另一 API Key")'))
@@ -26,9 +27,9 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   await action('renameProject',{id:alpha,name:'工作台改版'});await action('renameProject',{id:beta,name:'探索笔记'})
   await action('renameSession',{id:aid,title:'审阅工作台交互'});await action('renameSession',{id:bid,title:'筛选器草案'});await action('renameSession',{id:cid,title:'决策备忘'})
   const files=['desktop/ui.jsx','desktop/workspace.css','desktop/library.jsx','desktop/tasks.jsx']
-  actual(aid).messages=[{role:'user',text:'帮我检查这一版的交互，列出最值得先改的地方。'},{role:'assistant',model:'demo-1',text:'归档入口现在固定在侧栏底部，项目里的对话也能按标题找回。\n\n建议先走一遍完整路径：归档一条对话，切换项目，再通过搜索恢复。这样能同时检查导航是否清楚，以及恢复后是否回到正确的项目。',tools:files.map(label=>({name:'read_file',label,status:'已完成',output:'synthetic fixture'}))}]
+  actual(aid).messages=[{role:'user',text:'帮我检查这一版的交互，列出最值得先改的地方。'},{role:'assistant',model:'demo-1',text:'归档入口现在位于设置，项目里的对话也能按标题找回。\n\n建议先走一遍完整路径：归档一条对话，切换项目，再通过搜索恢复。这样能同时检查导航是否清楚，以及恢复后是否回到正确的项目。',tools:files.map(label=>({name:'read_file',label,status:'已完成',output:'synthetic fixture'}))}]
   db.sessions.forEach(x=>{x.updatedAt=1798005000000});update()
-  await click('#archive-toggle');await until(()=>js('document.querySelector(".library-empty h2")?.textContent==="这里还没有归档内容"'),'zero archive entry')
+  await openArchive();await until(()=>js('document.querySelector(".library-empty h2")?.textContent==="这里还没有归档内容"'),'zero archive entry')
   await goBack();await until(()=>exists('.operation-toggle'),'chat');assert.equal(await js('document.querySelector(".operation-toggle").getAttribute("aria-expanded")'),'false')
   await shot('conversation-wide',1240,820)
   await menu('session',cid,'archive');await until(()=>actual(cid).archived,'chat archived')
@@ -38,7 +39,7 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   await click(sel('data-project-new',beta)); const child=db.active
   await action('renameSession',{id:child,title:'接口命名讨论'})
   await menu('session',child,'archive')
-  await menu('project',beta,'archive');await menu('session',cid,'archive');await click('#archive-toggle')
+  await menu('project',beta,'archive');await menu('session',cid,'archive');await openArchive()
   await until(()=>exists(sel('data-library-row',bid)),'implicit child in archive')
   assert.ok(await js('document.querySelector('+JSON.stringify(sel('data-restore-row',bid))+').innerText.includes("恢复项目")'))
   assert.ok(await js('document.querySelector('+JSON.stringify(sel('data-library-row',child))+').innerText.includes("已单独归档")'))
@@ -55,10 +56,13 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   await click(sel('data-library-row',child)+' .library-info');await until(()=>db.active===child,'search selection')
   assert.ok(!await exists('.library-view'));await shot('new-conversation',1240,820)
   await menu('project',beta,'archive');await select(aid)
-  await click('#archive-toggle');await shot('archive-narrow',760,560)
-  assert.ok(await js('!document.querySelector(".side")&&document.querySelector("#library-query").getBoundingClientRect().right<innerWidth'))
-  await click('.library-header .sidebar-toggle');await until(()=>exists('#archive-toggle'),'narrow drawer archive')
-  await click('#archive-toggle');await goBack();await until(()=>exists('.thread'),'return to conversation')
+  await openArchive();await shot('archive-narrow',760,560)
+  assert.ok(await js('!!document.querySelector("dialog.preferences[open]")&&document.querySelector("#library-query").getBoundingClientRect().right<innerWidth'))
+  await goBack();await until(async()=>!await exists('dialog.preferences[open]'),'return from archive settings')
+  if(!await exists('.side'))await click('.main-header .sidebar-toggle')
+  await until(()=>exists('.side #settings-open'),'narrow drawer settings entry')
+  await openArchive();await goBack();await until(()=>exists('.thread'),'return to conversation')
+  if(await exists('.rail-scrim'))await click('.rail-scrim')
   await shot('conversation-narrow',760,560)
   assert.equal(state().permission.mode,'default');assert.ok(db.projects.find(x=>x.id===alpha).archived===false)
   console.log('P57 LIBRARY OK');app.quit()

@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {AlertCircle,ChevronDown,FileText,FileSpreadsheet,Presentation,LoaderCircle,Paperclip,RotateCcw,X} from 'lucide-react'
 import {DOCUMENT_ACCEPT,documentBudget,documentLabel,planDocuments} from './document-input.mjs'
+import {pruneSessionMap} from './session-delete-ui.mjs'
 
 const api=()=>window.manbo.documents
 const blank={working:false,note:'',failed:false}
@@ -25,11 +26,12 @@ function checked(result,fallback){if(!result||result.error)throw Object.assign(n
 
 // Renderer receives only safe metadata, and the scoped broker owns actual text.
 // Never retain file objects, raw bytes, or extracted text in any global cache.
-export function useDocumentComposer(sessionId,refs){
-  const [local,setLocal]=useState({}),busy=useRef(new Set()),picker=useRef(null),mounted=useRef(true)
+export function useDocumentComposer(sessionId,refs,validSessions){
+  const [local,setLocal]=useState({}),busy=useRef(new Set()),picker=useRef(null),mounted=useRef(true),allowed=useRef(validSessions);allowed.current=validSessions
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
   const view=local[sessionId]||blank
-  const tell=(id,attrs)=>{if(mounted.current)setLocal(prev=>({...prev,[id]:{...(prev[id]||blank),...attrs}}))}
+  const tell=(id,attrs)=>{if(mounted.current&&(!allowed.current||allowed.current.has(id)))setLocal(prev=>({...prev,[id]:{...(prev[id]||blank),...attrs}}))}
+  function prune(ids){setLocal(prev=>pruneSessionMap(prev,ids));for(const id of busy.current)if(!ids.has(id))busy.current.delete(id)}
   async function run(fn,{id=sessionId,importing=false}={}){
     if(!id||busy.current.has(id))return false
     busy.current.add(id);tell(id,{working:true,note:importing?'正在提取文件文字…':'',failed:false})
@@ -50,7 +52,7 @@ export function useDocumentComposer(sessionId,refs){
   }
   const remove=index=>run(async()=>checked(await api().draft(sessionId,refs.filter((_,i)=>i!==index).map(r=>r.id)),'未能移除文件。'))
   const reuse=(turnId,id)=>run(async()=>checked(await api().reuse(sessionId,turnId,id),'未能再次引用文件。'))
-  return {view,picker,ingest,remove,reuse,isBusy:()=>busy.current.has(sessionId),clear:()=>tell(sessionId,{note:'',failed:false}),
+  return {view,picker,ingest,remove,reuse,prune,isBusy:()=>busy.current.has(sessionId),clear:()=>tell(sessionId,{note:'',failed:false}),
     notice:note=>tell(sessionId,{note,failed:false}),fail:note=>tell(sessionId,{note,failed:true})}
 }
 

@@ -1,5 +1,6 @@
 # Runs only the isolated desktop account UI scenario. No real credentials,
 # no browser launch, no model calls, no installation updates.
+param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $previous = @{}
@@ -19,8 +20,10 @@ try {
     $env:MANBO_P2_OFFLINE_TEST='1'
     Remove-Item Env:MANBO_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:MANBO_IMAGE_API_KEY -ErrorAction SilentlyContinue
-    & $bun desktop/build.mjs --ui
-    if ($LASTEXITCODE -ne 0) { throw 'Development UI build failed' }
+    if (!$SkipBuild) {
+        & $bun desktop/build.mjs --ui
+        if ($LASTEXITCODE -ne 0) { throw 'Development UI build failed' }
+    }
     $log = Join-Path $env:TEMP ('manbo-p2-isolated-'+[Guid]::NewGuid().ToString('N'))
     $stdout = $log+'.stdout.log'
     $stderr = $log+'.stderr.log'

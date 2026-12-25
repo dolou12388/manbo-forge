@@ -185,6 +185,43 @@ export class ImageVault{
       for(const id of new Set(ids))await removeObject(parent,id)
     })
   }
+  // Called exclusively after the exact session scope's deletion tombstone
+  // is committed. Delete only this vault's recognized private object shapes;
+  // never walk or unlink an unknown directory entry or a link.
+  purgeDeletedScope(scope){
+    return this.#run(async()=>{
+      const tag=scopeTag(scope),target=path.join(this.#dir,tag)
+      if(!await exists(target))return true
+      const {parent}=await this.#open(scope)
+      const root=await fs.realpath(this.#dir),expected=path.join(root,tag)
+      const canonical=p=>path.resolve(p).toLowerCase()
+      const verify=async()=>{
+        await directory(this.#dir);await directory(parent)
+        if(canonical(await fs.realpath(parent))!==canonical(expected))fail(refError)
+      }
+      await verify()
+      for(const entry of await fs.readdir(parent,{withFileTypes:true})){
+        if(!entry.isDirectory()||entry.isSymbolicLink()||(!idRE.test(entry.name)&&!pendingRE.test(entry.name)))continue
+        await verify()
+        const dir=path.join(parent,entry.name)
+        await directory(dir)
+        if(canonical(await fs.realpath(dir))!==canonical(path.join(expected,entry.name)))continue
+        const children=await fs.readdir(dir,{withFileTypes:true})
+        if(children.some(x=>!['full.bin','thumb.bin'].includes(x.name)||!x.isFile()||x.isSymbolicLink()))continue
+        let valid=true
+        for(const child of children){
+          const st=await fs.lstat(path.join(dir,child.name))
+          if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1){valid=false;break}
+        }
+        if(!valid)continue
+        await removeObject(parent,entry.name)
+      }
+      await verify()
+      if((await fs.readdir(parent)).length)return false
+      await fs.rmdir(parent)
+      return true
+    })
+  }
   sweep(scope,liveRefs){
     return this.#run(async()=>{
       if(!Array.isArray(liveRefs))fail(refError)

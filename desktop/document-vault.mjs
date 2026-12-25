@@ -175,6 +175,35 @@ export class DocumentVault{
       }
     })
   }
+  // Only the main process's durably retired session scope can call this.
+  // Private recognized ciphertext/temporary names are removed without opening
+  // plaintext, even if decryption is no longer possible. Keep foreign entries,
+  // directories and links untouched, and report incomplete reclamation.
+  purgeDeletedScope(scope){
+    return this.#run(async()=>{
+      const tag=scopeTag(scope),target=path.join(this.#root,tag)
+      if(!await exists(target))return true
+      const {parent}=await this.#open(scope)
+      const root=await fs.realpath(this.#root),expected=path.join(root,tag)
+      const canonical=p=>path.resolve(p).toLowerCase()
+      const verify=async()=>{
+        await directory(this.#root);await directory(parent)
+        if(canonical(await fs.realpath(parent))!==canonical(expected))fail(invalid)
+      }
+      await verify()
+      for(const entry of await fs.readdir(parent,{withFileTypes:true})){
+        if(!entry.isFile()||entry.isSymbolicLink()||!(/^[a-f0-9]{64}\.bin$/.test(entry.name)||/^\.pending-[a-f0-9-]{36}$/.test(entry.name)))continue
+        await verify()
+        const file=path.join(parent,entry.name),st=await fs.lstat(file)
+        if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)continue
+        await fs.unlink(file)
+      }
+      await verify()
+      if((await fs.readdir(parent)).length)return false
+      await fs.rmdir(parent)
+      return true
+    })
+  }
   sweep(scope,refs){
     return this.#run(async()=>{
       if(!Array.isArray(refs)||refs.some(r=>!documentIdOk(r?.id)))fail(invalid)

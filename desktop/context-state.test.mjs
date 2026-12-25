@@ -7,7 +7,7 @@ const make=()=>{const s={id:'abc',model:'m',messages:[{role:'user',text:'hello'}
 function usage(db,s){const p=contextPolicy(db,s.model);return {model:s.model,limit:p.limit,input:p.input,output:p.output,used:100,source:'estimated',providerInput:89,providerOutput:11,at:now}}
 test('display native estimate vs reported request usage, reject bad shape and stale model',()=>{
   const {s,db}=make()
-  expect(contextView(db,s)).toMatchObject({used:null,knownWindow:false,canCompact:true,autoCompact:false})
+  expect(contextView(db,s)).toMatchObject({used:null,knownWindow:false,canCompact:true,autoCompact:true})
   s.contextUsage=usage(db,s)
   expect(contextView(db,s)).toMatchObject({used:100,usageSource:'sdk-estimate',providerInput:89,providerOutput:11})
   expect(safeContextUsage({...s.contextUsage,used:-1},s.model)).toBeNull()

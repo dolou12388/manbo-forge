@@ -59,3 +59,21 @@ test('account billing uses only the scoped API',async()=>{
   expect(result.balance).toBe('¥1.50')
   expect(result.used).toBe('¥0.50')
 })
+
+test('heatmap uses only returned consumption rows, bounded raw numbers and no log metadata',async()=>{
+  const created_at=Math.floor(Date.now()/1000)-60
+  const real={type:2,created_at,prompt_tokens:0,completion_tokens:25,quota:50000,model_name:'fixture',content:'PRIVATE_LOG_CONTENT',token_name:'SECRET_TOKEN_NAME'}
+  const keyed=await billing('offline-key',null,async url=>{
+    if(url.endsWith('/status'))return Response.json({data:currency})
+    if(url.endsWith('/token/'))return Response.json({data:{total_available:100000,total_used:50000,unlimited_quota:false}})
+    return Response.json({data:[{...real,type:1},...Array.from({length:31},()=>real),{...real,type:5}]})
+  })
+  expect([keyed.balance,keyed.used,keyed.items.length]).toEqual(['¥0.20','¥0.10',30])
+  expect(keyed.usage.scope).toBe('key');expect(keyed.usage.rows).toHaveLength(30)
+  expect(keyed.usage.rows[0]).toEqual({time:created_at*1000,input:0,output:25,quota:50000})
+  expect(JSON.stringify(keyed)).not.toContain('PRIVATE_LOG_CONTENT');expect(JSON.stringify(keyed)).not.toContain('SECRET_TOKEN_NAME')
+  const scoped=await billing(valid.access_token,{},async()=>Response.json({...currency,quota:250000,used_quota:250000,items:[{created_at,prompt_tokens:undefined,quota:undefined},{...real,type:1}]}))
+  expect(scoped.balance).toBe('¥0.50');expect(scoped.usage.scope).toBe('account')
+  expect(scoped.items).toHaveLength(1);expect(scoped.usage.rows[0]).toMatchObject({time:created_at*1000,input:null,output:null,quota:null})
+  expect(scoped.items[0].input).toBeNull();expect(scoped.items[0].output).toBeNull()
+})

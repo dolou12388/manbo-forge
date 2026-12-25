@@ -35,7 +35,7 @@ export function createDocumentBroker({db:readDB,vault,save,notify,unavailable,im
         const p=await vault.preview(scope,r)
         if(!valid()||db.active!==s.id)throw Error('文件不属于当前会话')
         return p
-      }finally{viewing.delete(job)}
+      }finally{viewing.delete(job);notify()}
     }
     if(busy.has(s)||busy.size>=2||imagePending(s))throw Error('附件正在处理，请稍后重试')
     busy.add(s)
@@ -80,5 +80,5 @@ export function createDocumentBroker({db:readDB,vault,save,notify,unavailable,im
       throw e
     }finally{busy.delete(s)}
   }
-  return {perform,pending:s=>busy.has(s),get mutating(){return busy.size>0}}
+  return {perform,pending:s=>busy.has(s),get mutating(){return busy.size>0},get viewing(){return viewing.size>0}}
 }

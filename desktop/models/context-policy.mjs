@@ -57,7 +57,16 @@ function owner(db){
 }
 export function autoContextPreference(db){
   const p=owner(db)
-  return !!p&&db.contextPreferences?.[p]?.autoCompact===true
+  if(!p)return false
+  const prefs=db.contextPreferences
+  // No preference means the product default; never override a recorded
+  // opt-out or durable storage-fault disable. Invalid persisted data fails closed.
+  if(prefs===undefined)return true
+  if(!prefs||typeof prefs!=='object'||Array.isArray(prefs))return false
+  if(!Object.hasOwn(prefs,p))return true
+  const row=prefs[p]
+  if(!row||typeof row!=='object'||Array.isArray(row))return false
+  return Object.hasOwn(row,'autoCompact')?row.autoCompact===true:true
 }
 export function setAutoContextPreference(db,enabled){
   const p=owner(db)

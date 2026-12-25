@@ -1,18 +1,20 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {ArrowLeft,ArrowRight,ChevronDown,Image as ImageIcon,ImageOff,ImagePlus,LoaderCircle,RotateCcw,X} from 'lucide-react'
 import {nextImageIds,planImport,reordered,transferFiles} from './image-input.mjs'
+import {pruneSessionMap} from './session-delete-ui.mjs'
 
 const api=()=>window.manbo.images
 const safeError=(result,fallback)=>result?.error?String(result.error).slice(0,160):fallback
 const blank={working:false,note:'',failed:false}
 
 // A transaction captures the displayed session, never a mutable global active ID.
-export function useImageComposer(sessionId,refs,intake){
+export function useImageComposer(sessionId,refs,intake,validSessions){
   const [local,setLocal]=useState({}),inFlight=useRef(new Set()),picker=useRef(null)
-  const mounted=useRef(true)
+  const mounted=useRef(true),allowed=useRef(validSessions);allowed.current=validSessions
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
   const view=local[sessionId]||blank
-  const tell=(id,attrs)=>{if(mounted.current)setLocal(prev=>({...prev,[id]:{...(prev[id]||blank),...attrs}}))}
+  const tell=(id,attrs)=>{if(mounted.current&&(!allowed.current||allowed.current.has(id)))setLocal(prev=>({...prev,[id]:{...(prev[id]||blank),...attrs}}))}
+  function prune(ids){setLocal(prev=>pruneSessionMap(prev,ids));for(const id of inFlight.current)if(!ids.has(id))inFlight.current.delete(id)}
   async function run(fn,{id=sessionId,importing=false}={}){
     if(!id||inFlight.current.has(id))return false
     inFlight.current.add(id);tell(id,{working:true,note:importing?'正在导入图片…':'',failed:false})
@@ -43,7 +45,7 @@ export function useImageComposer(sessionId,refs,intake){
     // Only import the selected pixels; leave the existing typed draft untouched.
     void (intake||ingest)(files)
   }
-  return {view,picker,items,ingest,paste,reuse,clear:()=>tell(sessionId,{note:'',failed:false}),
+  return {view,picker,items,ingest,paste,reuse,prune,clear:()=>tell(sessionId,{note:'',failed:false}),
     notice:note=>tell(sessionId,{note,failed:false}),fail:note=>tell(sessionId,{note,failed:true}),isBusy:()=>inFlight.current.has(sessionId),
     move:(index,delta)=>{const next=reordered(items,index,index+delta);if(next!==items)return change(next)},
     remove:index=>change(items.filter((_,i)=>i!==index))}

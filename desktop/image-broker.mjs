@@ -45,7 +45,7 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
         const p=await vault.preview(scope,ref,{full:payload.full})
         if(!stillValid()||db.active!==s.id)throw Error('图片不属于当前会话')
         return p
-      }finally{viewing.delete(request)}
+      }finally{viewing.delete(request);notify()}
     }
     if(busy.has(s)||busy.size>=2)throw Error('正在处理附件，请稍后再试')
     busy.add(s)
@@ -95,5 +95,5 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
       throw e
     }finally{busy.delete(s)}
   }
-  return {perform,pending:s=>busy.has(s),get mutating(){return busy.size>0}}
+  return {perform,pending:s=>busy.has(s),get mutating(){return busy.size>0},get viewing(){return viewing.size>0}}
 }

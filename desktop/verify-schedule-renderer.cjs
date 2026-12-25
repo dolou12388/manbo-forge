@@ -61,7 +61,7 @@ async function shot(name,w,h,selector){
   await click('#scheduled-tasks');await until(()=>has('#schedule-add'),'schedule panel')
   assert.ok(await contains(attr('id','paused'),'错过执行时间'))
   assert.ok(await contains('.task-foot','错过不补跑'))
-  assert.ok(await js('(()=>{const e=document.querySelector(".side-utilities"),r=e.getBoundingClientRect();return [...e.querySelectorAll(".task-links button")].every(b=>b.getBoundingClientRect().right<=r.right+1)})()'),'all sidebar task shortcuts fit')
+  assert.ok(await js('(()=>{const e=document.querySelector(".side-top-destinations"),r=e.getBoundingClientRect();return [...e.querySelectorAll(".task-links button")].every(b=>b.getBoundingClientRect().right<=r.right+1)})()'),'all sidebar task shortcuts fit')
   state.scheduleStorageFault=true;update();await until(()=>contains('.schedule-panel','保存失败'),'storage pause warning');assert.ok(await js(node(attr('run','paused'))+'.disabled'))
   state.scheduleStorageFault=false;Object.assign(state.schedules[0],{enabled:true,nextRunAt:now-100,status:'scheduled',pausedReason:null});update()
   await until(()=>contains(attr('id','paused'),'等待运行'),'due waiting state')

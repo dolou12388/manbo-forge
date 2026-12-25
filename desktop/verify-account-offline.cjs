@@ -8,7 +8,10 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
     for(let i=0;i<100;i++){if(await fn())return;await wait(150)}
     throw Error('offline UI timeout: '+label)
   }
-  let id=101,version=1,models=[],revoked=[],opened=0,failRevoke=false,slowRefresh=false,startedRefresh
+  let id=101,version=1,models=[],revoked=[],opened=0,failRevoke=false,slowRefresh=false,startedRefresh,failKeyBill=false
+  const localDay=offset=>{const d=new Date();d.setDate(d.getDate()-offset);d.setHours(12,0,0,0);return {seconds:Math.floor(d.getTime()/1000),key:[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}}
+  const aDay=localDay(2),bDay=localDay(3),keyDay=localDay(4),unknownDay=localDay(1)
+  const billingCalls=[]
   const issued=()=>({access_token:'mba_'+String(version).repeat(52),refresh_token:String(version+1).repeat(52),expires_in:1800,user_id:id,username:'fixture-'+id})
   const auth=()=>issued().access_token
   const key='offline-fixture-key';const keyId='key-'+require('node:crypto').createHash('sha256').update(key).digest('hex')
@@ -38,7 +41,20 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
     }
     if(route==='/api/agent/billing'){
       assert.equal(header,'Bearer '+auth())
-      return Response.json({quota:500000,used_quota:10000,items:[{created_at:1800000000,model_name:'allowed-chat',quota:10000,prompt_tokens:10,completion_tokens:11}],quota_per_unit:500000,quota_display_type:'CNY',usd_exchange_rate:1})
+      billingCalls.push('account-'+id)
+      const items=id===101?[{created_at:aDay.seconds,model_name:'allowed-chat',quota:10000,prompt_tokens:10,completion_tokens:11,content:'synthetic raw private log'}, {created_at:aDay.seconds+10,model_name:'allowed-chat',quota:20000,prompt_tokens:20,completion_tokens:21}]:[{created_at:bDay.seconds,model_name:'allowed-chat',quota:50000,prompt_tokens:70,completion_tokens:8}]
+      return Response.json({quota:500000,used_quota:10000,items,quota_per_unit:500000,quota_display_type:'CNY',usd_exchange_rate:1})
+    }
+    if(route==='/api/usage/token/'){
+      assert.equal(header,'Bearer '+key);billingCalls.push('key-usage');return Response.json({success:true,data:{total_available:500000,total_used:40000,unlimited_quota:false}})
+    }
+    if(route==='/api/log/token'){
+      assert.equal(header,'Bearer '+key);billingCalls.push('key-logs')
+      if(failKeyBill)return new Response('{}',{status:403})
+      return Response.json({success:true,data:[{type:2,created_at:keyDay.seconds,model_name:'allowed-chat',quota:40000,prompt_tokens:90,completion_tokens:12},{type:1,created_at:aDay.seconds,model_name:'excluded-non-consumption',quota:900000,prompt_tokens:500,completion_tokens:500}]})
+    }
+    if(route==='/api/status'){
+      assert.equal(header,undefined);billingCalls.push('status');return Response.json({success:true,data:{quota_per_unit:500000,quota_display_type:'CNY',usd_exchange_rate:1}})
     }
     throw Error('offline test rejected unexpected endpoint')
   }
@@ -59,12 +75,31 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
     await js('document.querySelector("#usage-open").click()')
     await until(()=>js('!!document.querySelector(".wallet section b")'),'billing')
     assert.equal(state().bill.balance,'¥1.00')
+    const sample=state().bill.usage,account=!!db.account,day=account?(id===101?aDay:bDay):keyDay,prior=account?(id===101?bDay:aDay):aDay
+    assert.equal(sample.scope,account?'account':'key')
+    assert.equal(sample.rows.length,account&&id===101?2:1)
+    assert.ok(!JSON.stringify(state().bill).includes('synthetic raw private log'));assert.ok(!JSON.stringify(sample).includes('model'))
+    assert.ok(!JSON.stringify(state().bill).includes('excluded-non-consumption'))
+    const cell='[data-usage-day="'+day.key+'"]',unknown='[data-usage-day="'+unknownDay.key+'"]',foreign='[data-usage-day="'+prior.key+'"]'
+    await until(()=>js('!!document.querySelector('+JSON.stringify(cell)+')'),'actual day from billing response')
+    assert.equal(await js('document.querySelector('+JSON.stringify(cell)+').classList.contains("unknown")'),false)
+    assert.equal(await js('document.querySelector('+JSON.stringify(foreign)+').classList.contains("unknown")'),true)
+    assert.equal(await js('document.querySelector('+JSON.stringify(unknown)+').classList.contains("unknown")'),true)
+    await js('document.querySelector('+JSON.stringify(cell)+').click()')
+    const expected=account?(id===101?['30 / 32','62','¥0.06']:['70 / 8','78','¥0.10']):['90 / 12','102','¥0.08']
+    await until(()=>js('document.querySelector("#usage-day-detail")?.innerText.includes('+JSON.stringify(expected[2])+')'),'exact aggregated fee')
+    for(const value of expected)assert.ok(await js('document.querySelector("#usage-day-detail").innerText.includes('+JSON.stringify(value)+')'))
+    await js('document.querySelector('+JSON.stringify(unknown)+').click()')
+    await until(()=>js('document.querySelector("#usage-day-detail")?.innerText.includes("不代表零使用")'),'unknown day represents uncertainty not zero')
+    assert.ok(await js('document.querySelector(".usage-hm-note").innerText.includes("30 条")'))
+    assert.equal(await js('document.querySelectorAll(".ledger tbody tr").length'),sample.rows.length)
   }
   async function logout(){
     await js('document.querySelector(".wallet footer button").click()')
     await until(()=>js('!!document.querySelector("#browser")'),'logout')
     assert.equal(db.key,'')
     assert.equal(state().sessions.length,0)
+    assert.ok(!state().bill,'logout clears previous account billing data')
   }
   await browserSignIn()
   assert.equal(opened,1)
@@ -109,6 +144,13 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   await until(()=>js('!!document.querySelector("#wallet")'),'key login')
   assert.equal(db.profile,keyId)
   assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'))
+  await wallet();assert.ok(billingCalls.includes('account-101')&&billingCalls.includes('account-202')&&billingCalls.includes('key-usage')&&billingCalls.includes('key-logs'))
+  failKeyBill=true
+  await js('document.querySelector(".wallet h2 button[title=刷新账单]").click()')
+  await until(()=>js('!!document.querySelector(".usage-hm-unavailable")||!!document.querySelector(".wallet .error")'),'key billing authorization refused')
+  assert.equal(await js('!!document.querySelector("[data-usage-day]")'),false,'do not display stale calendar on refused key billing')
+  failKeyBill=false
+  console.log('ACTUAL ACCOUNT AND API KEY USAGE CALENDAR, DISTINCT SAMPLES, UNKNOWN DAYS, BALANCE AND REFUSED KEY OK')
   const record=path.join(store,'sessions.dat')
   // Only inspect this isolated synthetic file, never the installed app's data.
   const encrypted=fs.readFileSync(record)

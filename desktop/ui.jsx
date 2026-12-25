@@ -9,11 +9,13 @@ import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
 import {teamIssue,eligibleAgents} from './agent-roster.jsx'
 import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
-import {Library} from './library.jsx'
+import {Library,PermanentDeleteDialog} from './library.jsx'
+import {sessionDeletionPlan,pruneSessionMap} from './session-delete-ui.mjs'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
 import {ContextMeter} from './context-ui.jsx'
 import {MemoryRefs} from './project-memory.jsx'
+import {UsageHeatmap} from './usage-heatmap.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
 import {Settings,Users,Pin,Monitor,Globe2,GitBranch} from 'lucide-react'
@@ -23,7 +25,7 @@ import {createRoot} from 'react-dom/client'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {Plus,MessageSquare,FolderOpen,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
-  X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw} from 'lucide-react'
+  X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
 
 const api=window.manbo
 function Login({run,local,device,warning}){
@@ -84,16 +86,18 @@ const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网
 function Wallet({state,run,close}){
   const [pending,wait]=useState(false),[failed,fail]=useState(false)
   const {account,bill}=state
+  const wrongScope=!!bill?.usage&&bill.usage.scope!==(account?'account':'key')
   async function refresh(){wait(true);fail(!await run('billing'));wait(false)}
   useEffect(()=>{refresh()},[])
   return <div className="shade"><article className="wallet" role="dialog" aria-modal="true">
     <h2>{account||'API Key'}<button title="刷新账单" disabled={pending} onClick={refresh}><RefreshCw className={pending?'spin':''}/></button>
       <button title="关闭" onClick={close}><X/></button></h2>
-    {failed?<p className="error">账单暂不可用，请刷新重试。</p>:!bill?<p>正在读取用量…</p>:<>
+    {failed||wrongScope?<><p className="error">{wrongScope?'账单与当前登录方式不一致，请刷新。':'账单暂不可用，请刷新重试。'}</p><UsageHeatmap account={account} unavailable/></>:!bill?<UsageHeatmap account={account} loading/>:<>
       <section><div>{account?'账户余额':'密钥剩余额度'}<b>{bill.balance}</b></div><div>{account?'账户累计用量':'密钥累计用量'}<b>{bill.used}</b></div></section>
+      <UsageHeatmap bill={bill} account={account}/>
       <strong>{account?'账户近期消费':'此密钥近期消费'}</strong>
       <div className="ledger">{!bill.items.length?<p>暂无消费记录</p>:<table><thead><tr><th>时间</th><th>模型</th><th>输入 / 输出 Token</th><th>消费</th></tr></thead>
-      <tbody>{bill.items.map((row,i)=><tr key={i}><td>{new Date(row.time).toLocaleString('zh-CN',{hour12:false})}</td><td>{row.model}</td><td>{row.input} / {row.output}</td><td>{row.price}</td></tr>)}</tbody></table>}</div></>}
+      <tbody>{bill.items.map((row,i)=><tr key={i}><td>{Number.isFinite(row.time)&&row.time>0?new Date(row.time).toLocaleString('zh-CN',{hour12:false}):'—'}</td><td>{row.model}</td><td>{row.input??'—'} / {row.output??'—'}</td><td>{row.price}</td></tr>)}</tbody></table>}</div></>}
     {state.legacyAvailable&&<button type="button" onClick={()=>run('importLegacy')}>导入旧版 API Key 会话</button>}
     <footer><small>{account?'授权自动刷新 · 退出将撤销此设备授权':'API Key 仅显示密钥用量'}</small>
     <button disabled={pending} onClick={()=>run('logout')}><LogOut/>{account?'退出登录':'退出并切换登录方式'}</button></footer>
@@ -314,7 +318,7 @@ function RenameDialog({target,run,close}){
       <footer><button type="button" onClick={close}>取消</button><button id="rename-save" type="submit" className="primary" disabled={!value.trim()||saving}>{saving?'保存中…':'保存'}</button></footer>
     </form></article></div>
 }
-function ContextMenu({target,run,rename,close}){
+function ContextMenu({target,run,rename,remove,deleteReason,close}){
   const project=target.kind==='project'
   return <div className="side-context" role="menu" aria-label={project?'项目操作':'会话操作'} style={{left:target.x,top:target.y}}>
     {!target.archived&&<button data-action="rename" role="menuitem" onClick={()=>{rename(target);close()}}><Pencil/>重命名</button>}
@@ -322,9 +326,10 @@ function ContextMenu({target,run,rename,close}){
     <button data-action={target.archived?'restore':'archive'} role="menuitem" onClick={()=>{run(project?'archiveProject':'archiveSession',{id:target.id,archived:!target.archived});close()}}>
       {target.archived?<ArchiveRestore/>:<Archive/>}{target.archived?'恢复':'归档'}
     </button>
+    {!project&&<button data-action="delete" role="menuitem" className="context-danger" disabled={!!deleteReason} title={deleteReason||'永久删除会话'} onClick={()=>{remove(target);close()}}><Trash2/>删除</button>}
   </div>
 }
-function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,showLibrary}){
+function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTasks,view,showLibrary,localDeleteBusy}){
   const [menu,setMenu]=useState(null)
   useEffect(()=>{
     function outside(e){if(e.key==='Escape'||(!e.key&&!e.target.closest('.side-context')&&!e.target.closest('.context-trigger')))setMenu(null)}
@@ -340,12 +345,9 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
   const projectMap=new Map(projects.map(p=>[p.id,p]))
   const activeProjects=projects.filter(p=>!p.archived)
   const general=sessions.filter(x=>!x.projectId&&!x.pinned&&!x.archived&&matches(x))
-  const archivedProjects=projects.filter(p=>p.archived)
-  const archivedChats=sessions.filter(x=>x.archived||projectMap.get(x.projectId)?.archived)
-  const archivedCount=archivedProjects.length+archivedChats.length
   function showMenu(kind,item,name,e){
     const rect=e.currentTarget.getBoundingClientRect()
-    setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(item.archived?54:132)))})
+    setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(kind==='session'?(item.archived?92:172):(item.archived?54:102))))})
   }
   function MenuButton({kind,item,name}){
     const isProject=kind==='project'
@@ -363,7 +365,10 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
   return <aside className="side" aria-label="项目与会话">
     <div className="side-brand"><Brand/><button id="close-sidebar" className="icon-btn close-sidebar" aria-label="关闭侧栏" title="关闭侧栏" onClick={onClose}><X/></button></div>
     <div className="side-actions"><button id="new" className="new-thread" onClick={()=>run('new')}><Plus/>新建对话</button></div>
-    <button id="library-open" className={'side-destination'+(view==='search'?' selected':'')} onClick={()=>showLibrary('search')}><Search/>搜索<kbd>Ctrl K</kbd></button>
+    <div className="side-top-destinations">
+      <button id="library-open" className={'side-destination'+(view==='search'?' selected':'')} onClick={()=>showLibrary('search')}><Search/>搜索<kbd>Ctrl K</kbd></button>
+      <TaskLinks state={state} open={openTasks}/>
+    </div>
     {state.legacyAvailable&&<button id="import-legacy" className="legacy-import" disabled={locked} onClick={()=>run('importLegacy')}>导入旧版会话记录</button>}
     <nav className="side-nav" onScroll={()=>setMenu(null)}>
       {sessions.some(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c))&&<>
@@ -391,10 +396,8 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
       {general.map(chat=><ChatRow key={chat.id} chat={chat}/>)}
       {q&&!general.length&&!activeProjects.some(p=>projectMatches(p)||sessions.some(c=>c.projectId===p.id&&!c.archived&&matches(c)))&&<p className="search-empty">没有匹配的项目或会话</p>}
     </nav>
-    <div className="side-utilities"><button id="archive-toggle" className={'side-destination'+(view==='archive'?' selected':'')} aria-current={view==='archive'?'page':undefined} onClick={()=>showLibrary('archive')}><Archive/>归档{archivedCount>0&&<small>{archivedCount}</small>}</button>
-      <TaskLinks state={state} open={openTasks}/></div>
     <RailResize/>
-    {menu&&<ContextMenu target={menu} run={run} rename={onRename} close={()=>setMenu(null)}/>}
+    {menu&&<ContextMenu target={menu} run={run} rename={onRename} remove={onDelete} deleteReason={localDeleteBusy?'请等待正在提交的任务或附件处理完成。':sessionDeletionPlan(state,{id:menu.id}).reason} close={()=>setMenu(null)}/>}
     <AccountMenu state={state} locked={!!state.tasks.length} navigate={navigate} run={run}/>
   </aside>
 }
@@ -486,12 +489,15 @@ function TeamConfigDialog({mode,close,configure}){
 }
 
 function Desktop({state,run}){
-  const [page,setPage]=useState(null),[teamStore,setTeamStore]=useState(()=>({id:null,value:freshTeam()})),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null)
+  const [page,setPage]=useState(null),[teamStore,setTeamStore]=useState(()=>({id:null,value:freshTeam()})),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null),[deletion,setDeletion]=useState(null)
   const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[viewportWidth,setViewportWidth]=useState(window.innerWidth)
   const narrow=viewportWidth<820
   const [operationView,setOperationView]=useState({})
   const setView=(key,open)=>setOperationView(previous=>previous[key]===open?previous:{...previous,[key]:open})
   const s=state.sessions.find(x=>x.id===state.active)
+  const validSessions=new Set(state.sessions.map(x=>x.id))
+  const validSessionsRef=useRef(validSessions);validSessionsRef.current=validSessions
+  const validSessionKey=JSON.stringify([...validSessions].sort())
   const team=teamStore.id===s?.id?teamStore.value:freshTeam()
   function setTeam(next){
     const owner=s?.id
@@ -508,7 +514,7 @@ function Desktop({state,run}){
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
   const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
   const refs=state.imageDraft||[],docRefs=state.documentDraft||[]
-  const documents=useDocumentComposer(s?.id,docRefs),images=useImageComposer(s?.id,refs,ingestMixed)
+  const documents=useDocumentComposer(s?.id,docRefs,validSessions),images=useImageComposer(s?.id,refs,ingestMixed,validSessions)
   const intakeLocks=useRef(new Set()),[intaking,setIntaking]=useState({})
   const intakeWorking=!!intaking[s?.id],attachmentWorking=intakeWorking||images.view.working||documents.view.working
   async function ingestMixed(files){
@@ -525,13 +531,14 @@ function Desktop({state,run}){
       if(plan.images.length&&!await images.ingest(plan.images))return false
       if(plan.documents.length&&!await documents.ingest(plan.documents))return false
       return true
-    }finally{intakeLocks.current.delete(id);setIntaking(prev=>({...prev,[id]:false}))}
+    }finally{intakeLocks.current.delete(id);if(validSessionsRef.current.has(id))setIntaking(prev=>({...prev,[id]:false}))}
   }
   const [documentPreview,setDocumentPreview]=useState(null)
   const visibleDocument=documentPreview&&documentPreview.sessionId===s?.id&&!state.approval?documentPreview:null
   const visibleImage=lightbox&&lightbox.sessionId===s?.id&&!state.approval?lightbox:null
   const currentSession=useRef();currentSession.current=s?.id
   const visibleTeamConfig=teamConfig?.sessionId===s?.id&&!state.approval?teamConfig:null
+  const visibleDelete=deletion&&!state.approval?deletion:null
   function previewImage(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setLightbox({sessionId:id,ref,index})})}
   function previewDocument(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setDocumentPreview({sessionId:id,ref,index})})}
   useEffect(()=>{setLightbox(null);setDocumentPreview(null);setTeamConfig(previous=>previous?.sessionId===s?.id&&!state.approval?previous:null)},[s?.id,state.approval?.id])
@@ -560,8 +567,16 @@ function Desktop({state,run}){
   }
   function setWorkspacePanel(next){if(next)suspendNative(()=>setWorkspace(next));else setWorkspace(false)}
   function setRename(next){if(next)suspendNative(()=>renameTarget(next));else renameTarget(null)}
+  function requestDelete(next){
+    const owner=s?.id
+    if(next){
+      if(sendLocks.current.size||intakeLocks.current.size||attachmentWorking)return
+      suspendNative(()=>{if(currentSession.current===owner&&validSessionsRef.current.has(next.id))setDeletion(next)})
+    }else setDeletion(null)
+  }
+  useEffect(()=>{if(state.approval)setDeletion(null)},[state.approval?.id])
   function openTasks(next){if(next)suspendNative(()=>setTaskTab(next));else setTaskTab(null)}
-  function showLibrary(mode){suspendNative(()=>{setDestination(mode);focusSearch(n=>n+1);setFeedback(null);if(narrow)collapse(true)})}
+  function showLibrary(mode){suspendNative(()=>{if(mode==='archive'){setPage('archive');setFeedback(null);return}setDestination(mode);focusSearch(n=>n+1);setFeedback(null);if(narrow)collapse(true)})}
   async function showBrowser(){
     if(!browserAllowed){navigate('interaction');return}
     setPage(null);setDestination(null);if(!browser?.open)setManualBrowser(true)
@@ -580,21 +595,22 @@ function Desktop({state,run}){
   useEffect(()=>{if(browser?.open)setManualBrowser(false)},[browser?.open])
 
   function conversation(){setDestination(null);if(narrow)collapse(true);requestAnimationFrame(()=>input.current?.focus())}
-  async function navRun(type,value){
-    const ok=await run(type,value)
+  async function navRun(type,value,onError){
+    const ok=await run(type,value,onError)
     if(ok&&['new','newChat','projectNew','select','addProject'].includes(type))conversation()
     if(ok&&['archiveProject','archiveSession'].includes(type)&&value.archived)setFeedback({text:type==='archiveProject'?'项目已移至归档':'对话已移至归档',link:true})
+    if(ok&&type==='deleteSession'){if(value.id===s?.id)conversation();setFeedback({text:'会话已永久删除',link:false})}
     return ok
   }
   useEffect(()=>{if(!feedback)return;const timer=setTimeout(()=>setFeedback(null),6500);return()=>clearTimeout(timer)},[feedback])
-  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleTeamConfig&&!state.approval){e.preventDefault();showLibrary('search')}}
+  useEffect(()=>{const shortcut=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleTeamConfig&&!visibleDelete&&!state.approval){e.preventDefault();showLibrary('search')}}
     window.addEventListener('keydown',shortcut);return()=>window.removeEventListener('keydown',shortcut)
-  },[page,taskTab,workspacePanel,rename,visibleTeamConfig,state.approval,narrow])
+  },[page,taskTab,workspacePanel,rename,visibleTeamConfig,visibleDelete,state.approval,narrow])
   useEffect(()=>{
-    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel&&!visibleTeamConfig){e.preventDefault();navigate(p=>p||'general')}}
+    const key=e=>{if(e.ctrlKey&&e.key===','&&!taskTab&&!rename&&!workspacePanel&&!visibleTeamConfig&&!visibleDelete){e.preventDefault();navigate(p=>p||'general')}}
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
-  },[locked,rename,workspacePanel,taskTab,visibleTeamConfig])
+  },[locked,rename,workspacePanel,taskTab,visibleTeamConfig,visibleDelete])
   const [deferred,defer]=useState(null)
   const running=state.busy===s?.id
   const pending=state.tasks.filter(t=>t.approvalId)
@@ -613,9 +629,9 @@ function Desktop({state,run}){
   const reviewing=!!state.approval&&state.approval.id!==deferred&&!view&&!taskTab&&!page&&!workspacePanel&&!rename
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
-  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&(!reviewing||inlineReview)
+  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&(!reviewing||inlineReview)
   useEffect(()=>{if(showDock&&viewportWidth<1240)collapse(true)},[showDock,viewportWidth])
-  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
+  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
@@ -644,6 +660,21 @@ function Desktop({state,run}){
   useEffect(()=>{if(follow.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight},[state])
   const command=text.trim().match(/^\/(github|search|bing|baidu|ddg)(?:\s+([\s\S]*))?$/i)
   const [failedSearch,setFailedSearch]=useState(null)
+  useEffect(()=>{
+    // Deletion must also forget renderer-only drafts and pending UI state
+    // belonging to removed IDs. Keep every other extant conversation intact.
+    const current=validSessionsRef.current
+    setDrafts(previous=>pruneSessionMap(previous,current))
+    setOperationView(previous=>pruneSessionMap(previous,current,true))
+    setIntaking(previous=>pruneSessionMap(previous,current))
+    for(const id of version.current.keys())if(!current.has(id))version.current.delete(id)
+    for(const keys of [sendLocks.current,intakeLocks.current])for(const id of keys)if(!current.has(id))keys.delete(id)
+    setFailedSearch(previous=>previous&&!current.has(previous.id)?null:previous)
+    setLightbox(previous=>previous&&!current.has(previous.sessionId)?null:previous)
+    setDocumentPreview(previous=>previous&&!current.has(previous.sessionId)?null:previous)
+    setTeamConfig(previous=>previous&&!current.has(previous.sessionId)?null:previous)
+    images.prune(current);documents.prune(current)
+  },[validSessionKey])
   const override=command&&Object.hasOwn(engines,command[1].toLowerCase())?command[1].toLowerCase():undefined
   const teamProblem=teamIssue(team,state)
   const rosterTurn=team.auto&&team.route==='roster'
@@ -655,14 +686,14 @@ function Desktop({state,run}){
     const id=s?.id,stamp=version.current.get(id)||0
     if(!id||locked||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||sendLocks.current.has(id))return
     sendLocks.current.add(id)
-    const clearSentText=()=>{if((version.current.get(id)||0)===stamp)setDrafts(previous=>(previous[id]||'')===text?{...previous,[id]:''}:previous)}
+    const clearSentText=()=>{if(validSessionsRef.current.has(id)&&(version.current.get(id)||0)===stamp)setDrafts(previous=>(previous[id]||'')===text?{...previous,[id]:''}:previous)}
     try{
     if(command){
       if(!command[2])return
       const params={name:command[1].toLowerCase()==='github'?'github_lookup':'web_search',query:command[2],engine:override||state.searchEngine}
       setFailedSearch(null)
       if(await run('lookup',params))clearSentText()
-      else if(params.name==='web_search')setFailedSearch({params,text,id:s.id})
+      else if(params.name==='web_search'&&validSessionsRef.current.has(id))setFailedSearch({params,text,id:s.id})
       return
     }
     if(modelReady&&(text.trim()||refs.length||docRefs.length)&&!teamProblem){
@@ -682,12 +713,14 @@ function Desktop({state,run}){
   }
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
+  const localDeleteBusy=attachmentWorking||Object.values(intaking).some(Boolean)||sendLocks.current.size>0
+  const deletionState=localDeleteBusy&&state.sessionDeletion?{...state,sessionDeletion:{...state.sessionDeletion,busy:true,blockedReason:'请等待正在提交的任务或附件处理完成。'}}:state
   const messages=s.messages||[]
   const runningAnswer=running&&!state.localBusy?messages.findLast(m=>m.role==='assistant'&&m.turnId===state.tasks.find(t=>t.id===s.id)?.runId):null
   const activeTeamMode=running?(runningAnswer?.autoLimit?'auto':runningAnswer?.team?'manual':'off'):teamMode(team)
   const full=state.permission?.mode==='full'
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')}>
-    {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} navigate={navigate} onClose={()=>collapse(true)}/>}
+    {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
     <main className={view?'show-library':!messages.length?'new-conversation':'reading-conversation'}>
       {view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
@@ -747,7 +780,7 @@ function Desktop({state,run}){
     {!inlineReview&&review}
     
     {workspacePanel&&<WorkspaceInspector state={state} run={run} close={()=>setWorkspacePanel(false)}/>}
-    {page&&<SettingsPage page={page} navigate={navigate} close={()=>navigate(null)} session={s} state={state} run={run} team={team} setTeam={setTeam} onOpenBrowser={showBrowser}>
+    {page&&<SettingsPage page={page} navigate={navigate} close={()=>navigate(null)} session={s} state={page==='archive'?deletionState:state} run={run} team={team} setTeam={setTeam} onOpenBrowser={showBrowser}>
       {page==='mcp'&&!!state.tasks.length&&<p>任务期间暂停管理连接。当前会话有 {state.mcp.length} 项服务配置。</p>}
       {page==='mcp'&&!state.tasks.length&&<McpPanel state={state} run={run} project={!!s.root} close={()=>navigate(null)}/>}
       {page==='skills'&&<SkillsManager state={state} run={run} close={()=>navigate(null)}/>}
@@ -758,6 +791,7 @@ function Desktop({state,run}){
     {visibleDocument&&<DocumentPreview key={visibleDocument.sessionId+':'+visibleDocument.ref.id} sessionId={visibleDocument.sessionId} item={visibleDocument} close={()=>setDocumentPreview(null)}/>}
     {visibleTeamConfig&&<TeamConfigDialog key={visibleTeamConfig.sessionId+':'+visibleTeamConfig.mode} mode={visibleTeamConfig.mode} close={()=>setTeamConfig(null)} configure={configureTeam}/>}
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
+    {visibleDelete&&<PermanentDeleteDialog key={visibleDelete.id} target={visibleDelete} state={deletionState} run={navRun} close={()=>setDeletion(null)}/>}
   </div>
 }
 function App(){
@@ -772,7 +806,7 @@ function App(){
     }catch(e){error(e.message);if(typeof onError==='function')onError(e.message);clearTimeout(timer.current);timer.current=setTimeout(()=>error(''),5500);return false}
   }
   useEffect(()=>{run('state');return api.subscribe(accept)},[])
-  return <><div className="drag"/>{state&&(state.logged?<Desktop key={state.account?'account:'+state.account:'api-key'} state={state} run={run}/>:<Login local={state.local} run={run} device={state.device} warning={state.warning}/>)}
+  return <><div className="drag"/>{state&&(state.logged?<Desktop key={state.rendererScope||(state.account?'account:'+state.account:'api-key')} state={state} run={run}/>:<Login local={state.local} run={run} device={state.device} warning={state.warning}/>)}
     {err&&<div className="toast">{err}</div>}</>
 }
 createRoot(document.getElementById('root')).render(<App/>)

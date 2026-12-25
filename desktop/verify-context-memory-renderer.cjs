@@ -7,7 +7,7 @@ if(!out||path.dirname(path.resolve(out)).toLowerCase()!==fs.realpathSync.native(
 app.setPath('userData',path.join(out,'profile'));app.commandLine.appendSwitch('disable-background-networking');app.commandLine.appendSwitch('force-device-scale-factor','1.5')
 const now=Date.now(),model='fixture-long-current-model-v1-preview',ref={id:'prior-ref',kind:'decision',title:'合成项目历史约定',source:{type:'manual'},updatedAt:now}
 const sessionA={id:'a',title:'合成项目对话',model,projectId:'p',root:'D:\\Synthetic',messages:[{role:'user',turnId:'t1',text:'合成请求，不读取实际项目。'},{role:'assistant',turnId:'t1',model,runState:'succeeded',startedAt:now-3600000,text:'合成答案，包含真正提供的记忆。',memoryRefs:[ref]},{role:'user',turnId:'t2',text:'验证模型伪造标记。'},{role:'assistant',turnId:'t2',model,runState:'succeeded',startedAt:now-1000,text:'我声称引用 [M99]，这只是文字。'}],messageCount:4}
-const known={model,limit:128000,input:120000,output:8000,source:'catalog',knownWindow:true,used:60000,usageSource:'sdk-estimate',providerInput:50000,providerOutput:1200,checkedAt:now,autoCompact:false,effectiveAuto:false,hold:false,canCompact:true,revision:'ctx1',compaction:null}
+const known={model,limit:128000,input:120000,output:8000,source:'catalog',knownWindow:true,used:60000,usageSource:'sdk-estimate',providerInput:50000,providerOutput:1200,checkedAt:now,autoCompact:true,effectiveAuto:true,hold:false,canCompact:true,revision:'ctx1',compaction:null}
 const memory={available:true,enabled:false,revision:0,entries:[]}
 const state={logged:true,revision:0,account:'合成账号',active:'a',sessions:[sessionA,{id:'b',title:'独立合成对话',model,messages:[],messageCount:0}],projects:[{id:'p',name:'合成项目',root:'D:\\Synthetic'}],models:[model],agentProfiles:[],permission:{mode:'default',globalMode:'default',available:true},tasks:[],recentTasks:[],taskLimit:3,skills:{available:[],selected:[]},mcp:[],searchEngine:'bing',interaction:{browser:{allowed:false,embedded:false,tabs:[]},computer:{windows:[]}},context:{...known},projectMemory:memory}
 let win,network=0,rejectMemory=false,contextRev=1;const errors=[],calls=[]
@@ -65,7 +65,8 @@ async function shot(name,w,h,selector,settings=true){
  await click('#context-meter');await until(()=>has('.context-memory-settings'),'context settings')
  assert.ok(await contains('.cm-provider-usage','50,000'));assert.ok(await contains('.cm-usage-primary','SDK 估算'))
  await shot('context-known-1240',1240,790,'.context-panel')
- let count=calls.length;await click('#context-auto-compact');await until(()=>has('#context-auto-confirm'),'explicit auto opt-in')
+ assert.equal(await js(node('#context-auto-compact')+'.checked'),true);await click('#context-auto-compact');await until(()=>!state.context.autoCompact,'explicit opt-out')
+ let count=calls.length;await click('#context-auto-compact');await until(()=>has('#context-auto-confirm'),'explicit re-enable after opt-out')
  assert.equal(calls.length,count);await click('#context-auto-confirm');await until(()=>state.context.autoCompact,'enable auto')
  Object.assign(state.context,{effectiveAuto:false,hold:true,compaction:{outcome:'failed',reason:'auto',model,startedAt:now,finishedAt:now,error:'合成失败'}});touchContext();update()
  await until(()=>has('#context-auto-resume'),'hold and resume')
