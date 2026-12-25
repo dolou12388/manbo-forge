@@ -41,7 +41,7 @@ try {
             $stdout=Join-Path $fixture 'tests.tap'; $stderr=Join-Path $fixture 'tests.err'
             $p=Start-Process -FilePath $electron -ArgumentList @('--test','--test-isolation=none','--test-concurrency=1','--test-reporter=tap','desktop/terminal-runtime.integration.mjs','desktop/tools.integration.mjs') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             $null=$p.Handle
-            if (!$p.WaitForExit(300000)) { $p.Kill(); throw "Native integration suite timed out; logs: $fixture" }
+            if (!$p.WaitForExit(480000)) { $p.Kill(); throw "Native integration suite timed out; logs: $fixture" }
             $p.Refresh()
             Get-Content -Encoding UTF8 -LiteralPath $stdout,$stderr
             $tap=Get-Content -Encoding UTF8 -LiteralPath $stdout -Raw

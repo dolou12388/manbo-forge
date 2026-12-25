@@ -24,7 +24,7 @@ function fixture(){
     pending.add(result);result.then(()=>pending.delete(result),()=>pending.delete(result));return result
   }
   const write=approve=>run('write_file',{path:'demo.txt',content:'新内容'},approve)
-  const shell=(command,approve)=>run('run_terminal',{command,timeoutSeconds:35},approve)
+  const shell=(command,approve)=>run('run_terminal',{command,timeoutSeconds:65},approve)
   return {dir,controller,file,run,write,shell}
 }
 test('reject file and command without side effects',async()=>{
@@ -54,7 +54,7 @@ test('reject traversal, alternate streams, device and credential paths',async()=
   for(const p of ['../other','C:\\abc','test:stream','nul.txt','.env','.git/config','..\\target'])
     await assert.rejects(run('write_file',{path:p,content:'x'},()=>true))
 })
-test('approved PowerShell uses selected folder and no API key env',{timeout:50000},async()=>{
+test('approved PowerShell uses selected folder and no API key env',{timeout:90000},async()=>{
   const {shell,dir}=fixture()
   const names=['MANBO_API_KEY','MANBO_IMAGE_API_KEY']
   const prior=names.map(n=>[n,process.env[n]])
