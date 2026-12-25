@@ -117,7 +117,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     fs.writeFileSync(path.join(store,'v6-'+name+'.png'),bitmap.toPNG())
   }
   assert.equal(db.schemaVersion,5);assert.equal(db.profile,profile(key));assert.equal(runtimeInfo(),null)
-  assert.equal(state().permission.mode,'default');assert.equal(state().sessions.some(x=>x.id==='v6-other-account'),false)
+  assert.equal(state().permission.mode,phase==='run2'?'full':'default');assert.equal(state().sessions.some(x=>x.id==='v6-other-account'),false)
   if(phase==='run1'){
     assert.equal(db.active,oldId);assert.equal(db.projects.length,2)
     assert.equal(db.sessions.find(x=>x.id===oldId).projectId,db.sessions.find(x=>x.id===secondId).projectId)
@@ -204,31 +204,65 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.ok(answer().tools[0].approvals.some(a=>a.method==='manual'&&a.decision==='allowed'))
     console.log('V6 LIVE DOWNGRADE CANCELS PENDING MIXED PATCH, CHAT CONTINUES, DEFAULT APPROVAL RESTORED OK')
     await full(true);console.log('V6 FULL BEFORE CROSS-PROJECT OK');await select(betaId);assert.equal(state().permission.mode,'default')
-    await select(oldId);assert.equal(state().permission.mode,'default');console.log('V6 CROSS-PROJECT RESET OK')
-    await full(true);await select(secondId);assert.equal(state().permission.mode,'default');await select(oldId);console.log('V6 SAME-PROJECT THREAD RESET OK')
-    await full(true);await action('logout');update()
-    await action('login',other);update();assert.equal(db.profile,profile(other));assert.equal(state().permission.mode,'default')
+    await select(oldId);assert.equal(state().permission.mode,'full');assert.equal(state().permission.overrideMode,'full');console.log('V6 CROSS-PROJECT CONFIG ISOLATION OK')
+    await select(secondId);assert.equal(state().permission.mode,'default');await select(oldId);assert.equal(state().permission.mode,'full');console.log('V6 SAME-PROJECT THREAD CONFIG ISOLATION OK')
+
+    // Settings writes an account-wide inherited preference, never rewrites a
+    // session override. Use the real settings select and native confirmation.
+    await select(betaId)
+    async function globalMode(mode,accept=true){
+      if(!await js('!!document.querySelector("#global-permission")')){
+        await click('#settings-open');await click('#general-open')
+      }
+      let prompted=false
+      dialog.showMessageBox=async(_win,options)=>{assert.match(options.message,/全局默认权限/);assert.equal(options.defaultId,1);prompted=true;return {response:accept?0:1}}
+      await until(()=>js('!!document.querySelector("#global-permission")'),'global permission select')
+      await js('(()=>{const e=document.querySelector("#global-permission");Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(e,'+JSON.stringify(mode)+');e.dispatchEvent(new Event("change",{bubbles:true}));})()')
+      if(mode==='full')await until(()=>prompted,'global native permission confirmation')
+      await until(()=>state().permission.globalMode===(accept?mode:'default'),'global preference applied')
+      await wait(150);await click('#settings-back')
+    }
+    await globalMode('full',false);assert.equal(state().permission.mode,'default')
+    await globalMode('full');assert.equal(state().permission.mode,'full')
+    await select(secondId);assert.equal(state().permission.mode,'full');assert.equal(state().permission.overrideMode,'inherit')
+    await select(oldId);await modeDefault();assert.equal(state().permission.overrideMode,'default');assert.equal(state().permission.globalMode,'full')
+    await select(betaId);assert.equal(state().permission.mode,'full')
+    await select(oldId);assert.equal(state().permission.mode,'default')
+    await click('#permission');await click('#permission-inherit')
+    await until(()=>state().permission.mode==='full'&&state().permission.overrideMode==='inherit','inherit global')
+    await globalMode('default');assert.equal(state().permission.mode,'default')
+    await select(betaId);assert.equal(state().permission.mode,'default')
+    await globalMode('full');assert.equal(state().permission.mode,'full')
+    await select(oldId);await modeDefault()
+    await select(betaId);assert.equal(state().permission.mode,'full')
+    await action('logout');update()
+    await action('login',other);update();assert.equal(db.profile,profile(other));assert.equal(state().permission.mode,'default');assert.equal(state().permission.globalMode,'default')
     assert.equal(state().projects.length,1);assert.ok(state().sessions.every(x=>![oldId,secondId,betaId,chatId].includes(x.id)))
     assert.ok(session().messages.some(m=>m.text==='V6_OTHER_PRIVATE_FIXTURE'))
     await action('logout');await action('login',key);update()
-    assert.equal(db.profile,profile(key));assert.equal(state().permission.mode,'default');assert.equal(project('Gamma').name,'示例工具项目')
+    assert.equal(db.profile,profile(key));assert.equal(state().permission.globalMode,'full');assert.equal(project('Gamma').name,'示例工具项目')
     assert.ok(state().sessions.every(x=>x.id!=='v6-other-account'))
-    await select(oldId);await full(true);assert.equal(state().permission.mode,'full')
+    await select(oldId);assert.equal(state().permission.mode,'default');assert.equal(state().permission.overrideMode,'default')
+    await select(betaId);assert.equal(state().permission.mode,'full')
     const persisted=JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(record))).result)
     assert.equal(persisted.permissionGrant,undefined);assert.equal(persisted.permission,undefined)
+    assert.equal(persisted.permissionDefaults[profile(key)],'full');assert.equal(persisted.sessions.find(x=>x.id===oldId).permissionOverride.mode,'default')
+    console.log('V6 GLOBAL/SESSION CONFIG, ACCOUNT ISOLATION, ENCRYPTED PREFERENCE PERSISTENCE OK')
     console.log('V6 PROJECT/SESSION/KEY SWITCH RESETS GRANT, ENCRYPTED PROJECT PERSISTENCE OK')
+
     app.quit();return
   }
   if(phase==='run2'){
-    assert.equal(state().permission.mode,'default');assert.equal(db.projects.length,3)
+    assert.equal(state().permission.mode,'full');assert.equal(state().permission.globalMode,'full');assert.equal(db.projects.length,3)
     assert.equal(project('Gamma').name,'示例工具项目')
     assert.ok(db.sessions.some(x=>x.title==='预先命名的会话'&&x.messages.some(m=>m.text==='V6_TITLE_OK')))
     assert.equal(db.sessions.find(x=>x.id===oldId).messages[0].text,prior[0].text)
     assert.equal(read('Alpha','safe.txt'),'DEFAULT_AFTER')
     assert.ok(db.sessions.find(x=>x.id===oldId).native)
-    await select(oldId)
+    await select(oldId);assert.equal(state().permission.mode,'default');assert.equal(state().permission.overrideMode,'default')
+    await select(betaId);assert.equal(state().permission.mode,'full')
     await shot('reopened',1240,820)
-    console.log('V6 RESTART DEFAULT, PROJECT/HISTORY/NATIVE PERSISTED, NO AUTOMATIC WORKER OK')
+    console.log('V6 RESTART GLOBAL/SESSION CONFIG, PROJECT/HISTORY/NATIVE PERSISTED, NO AUTOMATIC WORKER OK')
     console.log('MANBO V6 OFFLINE UI PASS');app.quit();return
   }
   throw Error('unexpected V6 test phase')

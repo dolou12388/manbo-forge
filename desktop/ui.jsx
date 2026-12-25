@@ -401,6 +401,9 @@ function Sidebar({state,s,run,locked,onRename,navigate,onClose,openTasks,view,sh
 function Permissions({state,s,project,run}){
   const [open,setOpen]=useState(false),ref=useRef()
   const full=state.permission?.mode==='full'
+  const override=state.permission?.overrideMode||'inherit'
+  const globalFull=state.permission?.globalMode==='full'
+  const configuredFull=state.permission?.configuredMode==='full'
   const scope=state.permission?.projectName||project?.name||''
   useEffect(()=>{
     function close(e){if(e.key==='Escape'||(!e.key&&!ref.current?.contains(e.target)))setOpen(false)}
@@ -408,18 +411,22 @@ function Permissions({state,s,project,run}){
     return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}
   },[])
   useEffect(()=>setOpen(false),[s.id])
-  async function choose(mode){setOpen(false);if((full?'full':'default')!==mode)await run('permission',mode)}
+  async function choose(mode){setOpen(false);await run('permission',mode)}
+  const source=override==='inherit'?'跟随全局默认':'当前对话独立配置'
   return <div className="permission-picker" ref={ref}>
-    <button id="permission" className={'permission-button'+(full?' elevated':'')} aria-expanded={open} title={full?'完整访问权限 · 当前会话的项目内授权':'默认权限 · 常规读操作，写入与终端需批准'} onClick={()=>setOpen(v=>!v)}>
+    <button id="permission" className={'permission-button'+(full?' elevated':'')} aria-expanded={open} title={(full?'完整访问权限':'默认权限')+' · '+source+(configuredFull&&!full?'（当前工作区或恢复状态暂不允许完整访问）':'')} onClick={()=>setOpen(v=>!v)}>
       {full?<ShieldAlert/>:<ShieldCheck/>}<span>{full?'完整访问权限':'默认权限'}</span><ChevronDown className="tiny"/>
     </button>
-    {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">本次会话的权限</div>
-      <button id="permission-default" role="menuitem" className={!full?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>修改文件和执行终端命令时确认。</small></span>{!full&&<Check/>}</button>
-      <button id="permission-full" role="menuitem" className={full?'chosen':''} disabled={!full&&(state.permission?.available===false||!s.root||!s.projectId||state.stopping)} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>经确认后，项目内常规修改和严格限定的只读命令减少审批。</small></span>{full&&<Check/>}</button>
-      <p>{scope?'范围：'+scope:'选择项目后可申请完整访问。'} · 聊天运行中也可切换，待审批操作不会自动授权。<br/>删除、撤销、浏览器、电脑及高风险操作仍需批准。不是系统级沙箱。</p>
+    {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">当前对话的权限</div>
+      <button id="permission-inherit" role="menuitem" className={override==='inherit'?'chosen':''} onClick={()=>choose('inherit')}><ShieldCheck/><span><strong>跟随全局默认</strong><small>{globalFull?'完整访问权限':'默认权限'} · 使用常规设置中的配置。</small></span>{override==='inherit'&&<Check/>}</button>
+      <button id="permission-default" role="menuitem" className={override==='default'?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>仅此对话 · 修改文件和执行终端命令时确认。</small></span>{override==='default'&&<Check/>}</button>
+      <button id="permission-full" role="menuitem" className={override==='full'?'chosen':''} disabled={!full&&(state.permission?.available===false||!s.root||!s.projectId||state.stopping)} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>仅此对话 · 经确认后减少常规项目操作审批。</small></span>{override==='full'&&<Check/>}</button>
+      <p>{scope?'范围：'+scope:'选择项目后可申请完整访问。'} · {source}。聊天运行中可切换，待审批操作不会自动授权。<br/>删除、撤销、浏览器、电脑及高风险操作仍需批准。</p>
     </div>}
   </div>
 }
+
+
 function Desktop({state,run}){
   const [page,setPage]=useState(null),[team,setTeam]=useState(freshTeam),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null)
   const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[narrow,setNarrow]=useState(window.innerWidth<820)

@@ -52,8 +52,10 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
         <p>所有会话的 /search 和主 Agent 共用这个引擎。用 /bing、/baidu 或 /ddg 可临时切换。直接命令不调用模型，搜索词会发送给所选网站。</p>
         <label className="pref-row">当前会话模型<select value={session.model} disabled={!!state.busy||!models.length} onChange={e=>run('model',e.target.value)}>{options}</select></label>
         <div className="pref-row">工作空间<span>{session.root||'独立聊天'}</span></div>
-        <div className="pref-row">当前权限<span>{state.permission?.mode==='full'?'完整访问':'默认权限'}</span></div>
-        <p>可在输入框下方切换权限。每次调用 MCP 工具都需要你批准。</p>
+        <label className="pref-row">当前权限（全局默认）<select id="global-permission" value={state.permission?.globalMode||'default'} onChange={e=>run('globalPermission',e.target.value)}>
+          <option value="default">默认权限</option><option value="full">完整访问权限</option>
+        </select></label>
+        <p>适用于当前账号未设置独立权限的所有对话。对话输入框中的权限设置仅覆盖该对话，可随时恢复“跟随全局默认”。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前对话使用独立配置。':''} 高风险操作及 MCP、浏览器和电脑操控始终需要批准。</p>
       </>}
       {page==='updates'&&<UpdateSettings state={state} run={run}/>}
       {page==='interaction'&&<InteractionPanel key={session.id} state={state} run={run} onOpenBrowser={onOpenBrowser}/>}

@@ -28,6 +28,7 @@ import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
 import {permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
+import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope} from './permission-preferences.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
 
 app.commandLine.appendSwitch('disable-quic')
@@ -97,7 +98,7 @@ if(v6Testing&&['p51-p63-browser','p51-p63-browser-reopen'].includes(process.env.
 // MANBO_DEV_ONLY_END interaction-fixture
 const interaction=new InteractionBroker(browserFactory(browserOptions),createComputerRuntime(computerOptions))
 // A full-access grant is memory-only. Never hydrate it from a session file.
-let permissionGrant=null,permissionEpoch=0
+let permissionGrant=null,permissionEpoch=0,permissionPreferenceEpoch=0
 let pairing,device,bill,warning='',modelWarning='',saveWarning='',retryAt=0
 let changing=false,browserManaging=false,browserPolicyChanging=false,nativeDialogs=0,quitting=false,stateRevision=0
 app.on('second-instance',()=>{win?.restore();win?.focus()})
@@ -218,15 +219,16 @@ function validatedPermissionScope(s){
 function permissionView(){
   const s=active(),p=db.key&&s?projectFor(db,s):null
   const scoped=p&&!p.archived?validatedPermissionScope(s):null
-  const full=!!permissionGrant&&!s?.recovery?.length&&samePermissionScope(permissionGrant,scoped)
-  return {mode:full?'full':'default',available:!!scoped&&!s?.recovery?.length,projectId:p?.id||null,projectName:p?.name||'',root:p?s.root:''}
+  const preferences=permissionPreferences(db,s)
+  const full=preferences.configuredMode==='full'&&!!permissionGrant&&!s?.recovery?.length&&samePermissionScope(permissionGrant,scoped)
+  return {...preferences,mode:full?'full':'default',available:!!scoped&&!s?.recovery?.length,projectId:p?.id||null,projectName:p?.name||'',root:p?s.root:''}
 }
 // Revoking a full grant affects later calls without cancelling the chat.
 // An unfinished tool that depended on a silent grant cannot commit under
 // revoked approval (in particular a mixed multi-file transaction).
 function clearPermission(){
   const grant=permissionGrant
-  permissionGrant=null;permissionEpoch++
+  permissionGrant=null;permissionEpoch++;permissionPreferenceEpoch++
   const job=grant?jobs.get(grant.sessionId):null
   if(job?.currentTool?.item.approvals?.some(a=>a.method==='full'&&a.decision==='allowed')){
     job.currentTool.controller.abort()
@@ -234,22 +236,76 @@ function clearPermission(){
     void save()
   }
 }
-function downgradePermission(){clearPermission();update()}
+// The persisted preference was explicitly confirmed; the *actual* grant is
+// always memory-only, newly bound to the selected safe project/session.
+function activateConfiguredPermission(){
+  const s=active(),next=quitting?null:configuredPermissionScope(db,s)
+  if(permissionGrant&&samePermissionScope(permissionGrant,next))return
+  if(permissionGrant)clearPermission()
+  if(next&&!jobs.get(db.active)?.stopping&&!jobs.get(db.active)?.finalizing)permissionGrant=next
+}
+async function downgradePermission(){
+  const s=active()
+  setSessionPermissionPreference(db,s,'default')
+  clearPermission();update()
+  if(!await save())throw Error('权限已在本次运行撤回，但保存会话配置失败，请检查存储')
+}
+const fullPermissionLimits='仅当前有效项目内普通文本/源代码创建修改、严格限定的无副作用终端查询可减少逐项审批。删除、撤销、配置、依赖、部署、危险命令、联网查询、浏览器操作、电脑操控和 MCP 仍需明确批准。附件、本地技能、项目说明和协同等不可信上下文不能授予权限。工作区边界、冲突检查、中断恢复始终有效；不是操作系统沙箱。'
 async function enableFullPermission(s){
   const scope=validatedPermissionScope(s)
   if(!scope)throw Error('请在已选择的有效项目工作区内开启权限')
   if(s.recovery?.length)throw Error('上次任务中断尚待核对，请先用默认权限继续或新建会话')
-  if(samePermissionScope(permissionGrant,scope))return
-  const p=projectFor(db,s),epoch=permissionEpoch
-  const {response}=await trustedDialog('showMessageBox',win,{type:'warning',buttons:['开启完整访问权限','取消'],
-    defaultId:1,cancelId:1,noLink:true,message:'仅为当前项目的这个会话授权完整访问？',
-    detail:'项目：'+p.name+'\n工作区：'+s.root+'\n\n'+
-      '常规工作区内文本文件创建/修改，以及少数严格限制的本地只读终端命令，将不再逐项弹窗批准。删除、撤销、敏感配置、未知/危险命令，以及浏览器、电脑操控和 MCP 调用仍需逐项明确批准。若此会话曾加载本机技能或项目说明，写入和命令继续逐项确认，避免保留在原生历史中的本地不可信内容间接触发静默修改。文件边界、冲突检查和中断记录始终有效。不是操作系统沙箱，不授权访问工作区外文件或网络。\n\n'+
-      '仅本次当前会话有效；切换会话、退出登录或重启恢复默认。聊天运行中也可切换；待审批请求不会自动批准。切回默认后，尚未结束且依赖完整访问权限的操作将取消或标记待核对，聊天继续。已执行的副作用不会自动撤销。'})
-  if(response===0&&!quitting&&epoch===permissionEpoch&&samePermissionScope(scope,validatedPermissionScope(active()))&&!jobs.get(db.active)?.stopping&&!jobs.get(db.active)?.finalizing)
-    permissionGrant=scope
+  const p=projectFor(db,s),epoch=permissionEpoch,prefEpoch=permissionPreferenceEpoch
+  if(!samePermissionScope(permissionGrant,scope)){
+    const {response}=await trustedDialog('showMessageBox',win,{type:'warning',buttons:['开启完整访问权限','取消'],defaultId:1,cancelId:1,noLink:true,
+      message:'为当前会话设为完整访问权限？',detail:'项目：'+p.name+'\n工作区：'+s.root+'\n\n'+fullPermissionLimits+'\n\n该会话将保存独立配置，优先于全局默认；换账号或工作区不会转移这一授权。待审批请求不会自动批准；可随时切回默认或跟随全局。'})
+    if(response!==0||quitting||epoch!==permissionEpoch||prefEpoch!==permissionPreferenceEpoch||!samePermissionScope(scope,validatedPermissionScope(active()))||jobs.get(db.active)?.stopping||jobs.get(db.active)?.finalizing){update();return}
+  }
+  const before=s.permissionOverride
+  setSessionPermissionPreference(db,s,'full')
+  const selected=s.permissionOverride
+  if(!await save()){
+    if(s.permissionOverride===selected){if(before===undefined)delete s.permissionOverride;else s.permissionOverride=before}
+    update();throw Error('会话配置保存失败，未扩大权限')
+  }
+  if(epoch===permissionEpoch&&prefEpoch===permissionPreferenceEpoch&&samePermissionScope(scope,validatedPermissionScope(active())))activateConfiguredPermission()
   update()
 }
+async function inheritPermission(s){
+  const previous=s?.permissionOverride
+  setSessionPermissionPreference(db,s,'inherit')
+  if(permissionPreferences(db,s).configuredMode!=='full')clearPermission()
+  const epoch=permissionEpoch,prefEpoch=permissionPreferenceEpoch
+  if(!await save()){
+    if(s===active()&&!Object.hasOwn(s,'permissionOverride')&&previous!==undefined)s.permissionOverride=previous
+    update();throw Error('会话配置保存失败，未扩大权限')
+  }
+  if(epoch===permissionEpoch&&prefEpoch===permissionPreferenceEpoch&&s===active())activateConfiguredPermission()
+  update()
+}
+async function changeGlobalPermission(mode){
+  if(!['default','full'].includes(mode)||!db.key)throw Error('全局权限配置无效')
+  const profile=db.profile,s=active(),previous=permissionPreferences(db,s)
+  const epoch=permissionEpoch,prefEpoch=permissionPreferenceEpoch
+  if(mode==='full'&&previous.globalMode!=='full'){
+    const {response}=await trustedDialog('showMessageBox',win,{type:'warning',buttons:['开启全局默认完整访问','取消'],defaultId:1,cancelId:1,noLink:true,
+      message:'将完整访问设为当前账号的全局默认权限？',detail:fullPermissionLimits+'\n\n本配置会应用到当前账号所有未单独设置权限的现有和将来项目会话，并在重启后保留。已有会话覆盖配置不受影响；无有效工作区或中断待核对时仍使用默认权限。'})
+    if(response!==0||quitting||profile!==db.profile||epoch!==permissionEpoch||prefEpoch!==permissionPreferenceEpoch){update();return}
+  }
+  const old=db.permissionDefaults
+  setGlobalPermissionPreference(db,mode)
+  if(mode==='default')permissionPreferenceEpoch++
+  const next=permissionPreferences(db,active())
+  if(next.configuredMode!=='full'&&permissionGrant)clearPermission()
+  const changedEpoch=permissionEpoch,changedPrefEpoch=permissionPreferenceEpoch,selected=db.permissionDefaults
+  if(!await save()){
+    if(mode==='full'&&db.permissionDefaults===selected)db.permissionDefaults=old
+    update();throw Error(mode==='full'?'全局配置保存失败，未扩大权限':'全局默认已在本次运行调整，但保存失败，请检查存储')
+  }
+  if(profile===db.profile&&changedEpoch===permissionEpoch&&changedPrefEpoch===permissionPreferenceEpoch&&previous.configuredMode!==next.configuredMode)activateConfiguredPermission()
+  update()
+}
+
 async function chooseDirectory(title){
   const {filePaths}=await trustedDialog('showOpenDialog',win,{properties:['openDirectory'],title})
   if(!filePaths[0])return ''
@@ -506,7 +562,7 @@ function approvalPolicy(j,info){
   if(j.recoveryRun)return {auto:false,reason:'正在恢复中断任务，任何写入或命令都需重新逐项确认'}
   if(j.guidance?.seen)return {auto:false,reason:'当前会话含技能、项目说明、MCP 或助手提供的参考，写入与命令仍需逐项确认'}
   const current=validatedPermissionScope(j.session)
-  const grant=jobs.owns(j)&&j.session.id===db.active&&samePermissionScope(j.permissionScope,current)&&samePermissionScope(permissionGrant,current)?permissionGrant:null
+  const grant=jobs.owns(j)&&j.session.id===db.active&&samePermissionScope(j.permissionScope,current)&&samePermissionScope(permissionGrant,current)&&samePermissionScope(configuredPermissionScope(db,j.session),current)?permissionGrant:null
   try{return permissionDecision({grant,scope:current,info,localOnly:!!j.localOnly})}
   catch{return {auto:false,reason:'权限范围或操作无法安全识别，需要逐项确认'}}
 }
@@ -1149,7 +1205,8 @@ async function action(type,value){
     requestStop(job,'已收回电脑授权，任务停止；请核对已发生的操作')
     update();return
   }
-  if(type==='permission'&&value==='default'){downgradePermission();return}
+  if(type==='permission'&&value==='default'){await downgradePermission();return}
+  if(type==='globalPermission'&&value==='default'){await changeGlobalPermission('default');return}
   if(changing)throw Error('请等待当前操作完成')
   changing=true
   try{
@@ -1158,9 +1215,9 @@ async function action(type,value){
     if(jobs.size&&type.startsWith('mcp'))throw Error('任务运行中，暂时不能修改 MCP 连接')
     if(jobs.size&&['logout','browser','login','refresh','billing','importLegacy','archiveProject','archiveSession','searchEngine'].includes(type))throw Error('请先结束正在运行的任务')
     if(['send','continue','teamSend','autoSend','lookup','undo'].includes(type))jobs.admit(db.active)
-    if(job&&!['permission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
+    if(job&&!['permission','globalPermission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
       throw Error('任务进行中，暂时不能修改此项')
-    const s=active()
+    const s=active(),previousActiveId=s?.id,previousRoot=s?.root,previousProfile=db.profile,previousLogged=!!db.key
     if(type==='browser'&&!db.key)await browserLogin()
     else if(type==='login'&&!db.key)await login(value===null?localKey:value)
     else if(!db.key)throw Error('请先登录')
@@ -1278,6 +1335,8 @@ async function action(type,value){
     else if(type==='skillSelect')setSkillSelected(s,guidanceFrame(s).catalog,value)
     else if(type==='openSkillsFolder'){await openSkillFolder(s,value);update();return}
     else if(type==='permission'&&value==='full'){await enableFullPermission(s);return}
+    else if(type==='permission'&&value==='inherit'){await inheritPermission(s);return}
+    else if(type==='globalPermission'&&value==='full'){await changeGlobalPermission('full');return}
     else if(type==='new')create(s?.root)
     else if(type==='newChat')create('')
     else if(type==='projectNew'){
@@ -1362,6 +1421,7 @@ async function action(type,value){
     }
     else throw Error('操作无效或输入超过 24000 字符')
     if(!await save())throw Error('本机记录保存失败')
+    if(previousActiveId!==active()?.id||previousRoot!==active()?.root||previousProfile!==db.profile||previousLogged!==!!db.key)activateConfiguredPermission()
   }finally{doneChanging()}
 }
 ipcMain.handle('user-images',async(event,op,sessionId,payload)=>{
@@ -1436,6 +1496,7 @@ app.whenReady().then(async()=>{
   powerMonitor.on('resume',autoRefresh)
   setInterval(autoRefresh,30000).unref()
   await autoRefresh()
+  activateConfiguredPermission()
   // Existing saved API-key sessions may not log in again on upgrade. Refresh
   // only the public catalog; capture identity and allowed roster before I/O.
   if(!offlineTesting&&db.key&&db.models?.length&&Date.now()-(db.modelImageFacts?.checkedAt||0)>5*60000){
