@@ -51,7 +51,7 @@ const config={
   appId:policy.appId,productName:policy.productName,executableName:policy.exeName,asar:false,npmRebuild:false,
   electronVersion:'45.8.2',electronDist:path.join(root,'node_modules','electron','dist'),
   directories:{app:work,output:release},
-  files:appFiles.concat(['node_modules/**','assets/**','LICENSE','THIRD-PARTY-NOTICES.md','third_party/**']),
+  files:appFiles.concat(['node_modules/**','assets/**','LICENSE','THIRD-PARTY-NOTICES.md','THIRD_PARTY_SOURCE.md','third_party/**']),
   win:{target:[{target:'nsis',arch:['x64']}],artifactName:artifactFor(policy.artifactPrefix,version),forceCodeSigning:dual,...(forge?{icon:iconPath}:{}),
     ...(dual?{signtoolOptions:{publisherName:policy.publisher,signingHashAlgorithms:['sha256']}}:{})},
   nsis:{guid,oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,deleteAppDataOnUninstall:false,

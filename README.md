@@ -87,7 +87,7 @@ bun run installer
 
 ## 许可证
 
-本仓库中 Manbo Forge 的原创客户端源码采用 [MIT License](LICENSE)。所使用的第三方库、运行时和组件遵循其各自的许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。MIT 不代表所有打包组件均采用 MIT，也不自动赋予 ManboAPI 服务的访问、使用或再分发权限。
+本仓库中 Manbo Forge 的原创客户端源码采用 [MIT License](LICENSE)。所使用的第三方库、运行时和组件遵循其各自的许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；对应源码版本、重链接方法与发布所需源材料见 [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md)。MIT 不代表所有打包组件均采用 MIT，也不自动赋予 ManboAPI 服务的访问、使用或再分发权限。
 
 ## English
 

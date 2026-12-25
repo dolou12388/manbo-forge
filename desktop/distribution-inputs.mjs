@@ -13,7 +13,7 @@ function copyDependency(name,from,destination,ancestors=[]){
 
 export function copyUpgrader(root,dest){copyDependency('electron-updater',root,dest)}
 export function copyNotices(root,dest){
-  for(const name of ['LICENSE','THIRD-PARTY-NOTICES.md','third_party']){
+  for(const name of ['LICENSE','THIRD-PARTY-NOTICES.md','THIRD_PARTY_SOURCE.md','third_party']){
     fs.cpSync(path.join(root,name),path.join(dest,name),{recursive:true,errorOnExist:true,force:false})
   }
 }
