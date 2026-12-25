@@ -50,6 +50,16 @@ jobs:
           $bun | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $cache = Join-Path $env:RUNNER_TEMP 'forge-bun-cache'
           "BUN_INSTALL_CACHE_DIR=$cache" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # Windows may expose TEMP through 8.3 names or redirected paths.
+          # Resolve a newly created, physically local fixture directory once;
+          # production path guards still reject redirected output parents.
+          $temp = Join-Path $env:RUNNER_TEMP ('forge-verify-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          $physical = & "$node\node.exe" -e 'process.stdout.write(require("node:fs").realpathSync.native(process.argv[1]))' $temp
+          if ($LASTEXITCODE -ne 0 -or !$physical) { throw 'Could not canonicalize verification directory' }
+          foreach ($name in 'TEMP','TMP','MANBO_CI_ROOT') {
+            "$name=$physical" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
 
       - name: Frozen dependencies and official Electron runtime
         run: |
@@ -75,7 +85,7 @@ jobs:
 
       - name: Build unsigned installer locally (no publish, no installation)
         run: |
-          $env:MANBO_OUTPUT = Join-Path $env:RUNNER_TEMP ('manbo-installer-' + [guid]::NewGuid().ToString('N'))
+          $env:MANBO_OUTPUT = Join-Path $env:MANBO_CI_ROOT ('manbo-installer-' + [guid]::NewGuid().ToString('N'))
           bun run installer
           if ($LASTEXITCODE -ne 0) { throw 'Unsigned installer build failed' }
           $manifest = Get-Content (Join-Path $env:MANBO_OUTPUT 'installer-manifest.json') -Raw | ConvertFrom-Json
