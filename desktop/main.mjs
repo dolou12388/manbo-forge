@@ -66,6 +66,9 @@ app.setPath('userData',store)
 const globalSkillRoot=installerFixture?path.join(distribution.fixtureRoot,'skills'):testing?path.join(store,'skills-global'):path.join(app.getPath('appData'),'Manbo Agent Skills')
 import {MCP,mcpNames} from './mcp-runtime.mjs'
 import {TaskRegistry} from './task-registry.mjs'
+import {refreshContextCapabilities,refreshPublicContextCapabilities,workerContextPolicy,autoContextPreference,setAutoContextPreference} from './models/context-policy.mjs'
+import {contextView,safeContextUsage,recordCompaction,normalizeContextSessions,verifyNativeCompaction,newCompactionCount,nativeCompactionProviderUsage} from './context-state.mjs'
+import {normalizeProjectMemory,projectMemoryView,mutateProjectMemory,retrieveProjectMemory} from './project-memory.mjs'
 import {normalizeSchedules,scheduleViews,mutateSchedule,scanSchedules,claimSchedule,finishSchedule,pauseSchedule,pauseSchedules} from './schedules.mjs'
 import {ScheduleClock,scheduleNoticeText,scheduledToolAllowed,scheduleScopeValid} from './schedule-runtime.mjs'
 import {createLiveBrowserRuntime as createBrowserRuntime} from './live-browser-runtime.mjs'
@@ -84,6 +87,7 @@ let debugFixture=false,fixtureTitleDefaults=false,computerOptions={helperPath:pa
 // the dedicated title fixture enables it and intercepts the title endpoint.
 if(offlineTesting)fixtureTitleDefaults=true
 if(v6Testing&&['p71-schedules','p71-schedules-reopen','p71-schedules-clock'].includes(process.env.MANBO_V6_TEST_PHASE)){scheduleFixture=true;debugFixture=true}
+if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='p51-research')debugFixture=true
 if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='p51-p60-interaction'){
   computerOptions={...computerOptions,invoke:require('../desktop/p60-computer-fixture.cjs').invoke}
@@ -111,6 +115,7 @@ const record=path.join(store,'sessions.dat')
 const home=path.join(app.getAppPath(),'index.html')
 let db={key:'',models:[],sessions:[],projects:[],active:'',profile:'none',schemaVersion:5,profiles:{}}
 const pendingTitles=new Map()
+const contextFaultOwners=new Set(),memoryFaultScopes=new Set()
 const scheduleClock=new ScheduleClock()
 let scheduleLock=Promise.resolve(),scheduleStorageFault=false,scheduleGap=false,scheduleResume=false,scheduleTimer
 const scheduleFixtureNotices=[]
@@ -179,8 +184,8 @@ const softwareUpdates=createUpdates({app,policy:distribution,notify:()=>{if(soft
 function recentTasks(){
   if(!db.key)return []
   return db.sessions.filter(s=>!s.archived&&!db.projects.some(p=>p.id===s.projectId&&p.archived)).flatMap(s=>{
-    const out=[]
-    for(let i=s.messages.length-1;i>=0&&out.length<12;i--){
+    const out=(s.contextHistory||[]).filter(c=>c.reason==='manual'&&c.outcome!=='running').slice(-12).map(c=>({id:s.id,runId:c.runId,startedAt:c.startedAt,title:s.title,projectId:s.projectId,model:c.model,prompt:'压缩会话上下文',status:({succeeded:'已完成',failed:'失败',interrupted:'已中断'})[c.outcome]||'已结束'}))
+    for(let i=s.messages.length-1;i>=0&&out.length<24;i--){
       const a=s.messages[i]
       if(a.role!=='assistant'||!a.startedAt||!a.turnId||a.runState==='running'||jobs.get(s.id)?.runId===a.turnId)continue
       out.push({id:s.id,runId:a.turnId,startedAt:a.startedAt,title:s.title,projectId:s.projectId,model:a.model,
@@ -193,11 +198,11 @@ function state(){
   const job=jobs.get(db.active),approval=job?.approval,scope=runtimeBinding(active()),view=interaction.view(scope)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>viewSession(s,s.id===db.active)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>viewSession(s,s.id===db.active)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
-    busy:job?.id,localBusy:!!job?.localOnly,stopping:!!job?.stopping,awaiting:!!approval,approval:approval?.info,
+    busy:job?.id,localBusy:!!job?.localOnly||!!job?.compactionOnly,stopping:!!job?.stopping,awaiting:!!approval,approval:approval?.info,
     inspection:inspection?.binding===runtimeBinding(active())?{kind:inspection.kind,text:inspection.text}:null,
     changeNotice:changeNotice?.binding===runtimeBinding(active())?changeNotice.text:''}
 }
@@ -386,6 +391,7 @@ async function login(value,account=null,signal){
   retryAt=0
   db.models=models
   refreshCapabilities(db,data,models,publicImages)
+  refreshContextCapabilities(db,data,models,publicImages)
   for(const s of db.sessions)if(!models.includes(s.model)){cancelSessionTitle(s.id);s.model=first}
   if(!active())create('',first)
 }
@@ -489,7 +495,7 @@ function retireRuntime(r=runtime){
 }
 function reconcileRuntime(){
   // A scheduled host never becomes the foreground cache, even if selected.
-  const selected=jobs.get(db.active),current=selected?.scheduleRun?null:selected
+  const selected=jobs.get(db.active),current=selected?.scheduleRun||selected?.compactionOnly?null:selected
   for(const j of jobs.values())if(j!==current&&j.mcp===mcp)mcp=new MCP()
   if(current?.mcp&&mcp!==current.mcp){mcp.reset();mcp=current.mcp}
   mcp.reset(runtimeBinding(active()))
@@ -537,7 +543,27 @@ function spawnHost(s,delegate){
       if(typeof msg.nativeID!=='string'||(r.nativeID&&r.nativeID!==msg.nativeID)){requestStop(j,'原生会话标识异常');return}
       r.initialized=true;r.nativeID=msg.nativeID;return
     }
-    if(msg.type==='delta'&&typeof msg.text==='string'&&!j.stopping){
+    if(msg.type==='context'){
+      const value=safeContextUsage(msg.contextUsage,j.session.model,j.contextPolicy)
+      if(value){j.contextUsage=value;update()}
+      return
+    }
+    if(msg.type==='compaction'){
+      if(msg.phase!=='started'||msg.reason!==(j.compactionOnly?'manual':'auto')||(!j.compactionOnly&&!j.contextPolicy?.autoCompact)||j.scheduleRun||j.stopping){requestStop(j,'未授权的上下文压缩被阻止');return}
+      if(j.compactionStarted){requestStop(j,'重复压缩被阻止');return}
+      j.compactionStarted=true
+      // A model-generated summary is history/reference, not new permission.
+      // Even an existing full-access preference cannot use it for silent
+      // writes or commands. Tool messages follow this event on the broker.
+      if(j.guidance){j.guidance.mark();syncGuidance(j)}
+      const entry=recordCompaction(j.session,{runId:j.runId,reason:msg.reason,outcome:'running',model:j.session.model,startedAt:j.startedAt})
+      if(!j.compactionOnly)j.answer.contextCompaction={outcome:entry.outcome,reason:entry.reason}
+      // The whole turn (including explicit auto opt-in) is already durable.
+      // Record summary progress too; failed storage stops the running worker.
+      void save(true).then(ok=>{if(!ok)requestStop(j,'上下文压缩记录保存失败')})
+      update();return
+    }
+    if(msg.type==='delta'&&typeof msg.text==='string'&&!j.stopping&&!j.compactionOnly){
       j.answer.text=redactString(j.answer.text+msg.text,j.secrets).slice(0,2*1024*1024)
       if(!j.scheduled){j.scheduled=true;setTimeout(()=>{j.scheduled=false;if(jobs.owns(j))update()},70)}
       if(!j.partialTimer){
@@ -546,6 +572,7 @@ function spawnHost(s,delegate){
       return
     }
     if(msg.type==='tool'){
+      if(j.compactionOnly){requestStop(j,'上下文压缩不得执行工具');return}
       j.queue=j.queue.then(()=>processTool(j,msg)).catch(()=>requestStop(j,'工具处理失败；请核对执行结果'))
       return
     }
@@ -564,7 +591,7 @@ function cancelApproval(j){
 function requestStop(j,reason='已停止'){
   if(!jobs.owns(j)||j.stopping||j.finalizing)return
   j.stopping=true;j.stopReason=reason
-  if(db.active===j.id){clearPermission();if(!j.scheduleRun)interaction.reset()}
+  if(db.active===j.id){clearPermission();if(!j.scheduleRun&&!j.compactionOnly)interaction.reset()}
   j.controller.abort()
   cancelApproval(j)
   void save();update()
@@ -780,6 +807,7 @@ async function processTool(j,msg){
     send('工具请求格式无效，未执行。');return
   }
   if((j.imageTurn||j.documentTurn)&&searchNames.includes(msg.name)){send('带附件的回合不能将附件内容发送到搜索引擎；请另起纯文字查询。不要重试。');return}
+  if(j.memoryRefs?.length&&searchNames.includes(msg.name)){send('本轮引用项目记忆，不会将其内容传给外部搜索引擎。请用户另起公开关键词查询；不要重试或换源。');return}
   const prior=j.calls.get(msg.id)
   if(prior){
     // A duplicate broker message is never an instruction to run a side
@@ -795,7 +823,7 @@ async function processTool(j,msg){
   }
   const targetLabel=searchNames.includes(msg.name)?(researchQuery||'已隐去无效查询'):interactiveTool?interactionLabel(msg.name):msg.name==='read_skill_resource'?String(msg.args.id||'')+' / '+String(msg.args.path||''):msg.args.id||msg.args.command||msg.args.query||msg.args.path||(msg.name==='apply_patch'?'多文件补丁':'.')
   const item={callId:msg.id,name:msg.name,label:redactString(targetLabel,j.secrets),
-    args:searchNames.includes(msg.name)?(researchQuery?{query:researchQuery}:{private:true}):(interactiveTool||((j.imageTurn||j.documentTurn)&&msg.name==='delegate_tasks'))?{private:true}:redactValue(msg.args,j.secrets),status:'准备中',phase:'requested'}
+    args:searchNames.includes(msg.name)?(researchQuery?{query:researchQuery}:{private:true}):(interactiveTool||((j.imageTurn||j.documentTurn||j.memoryRefs?.length)&&msg.name==='delegate_tasks'))?{private:true}:redactValue(msg.args,j.secrets),status:'准备中',phase:'requested'}
   j.calls.set(msg.id,item);j.answer.tools.push(item);update()
   if(!await save()){
     item.phase='not_executed';item.status='未执行 · 保存失败'
@@ -974,6 +1002,7 @@ function queueSessionTitle(j){
   })()
 }
 async function endJob(j,msg){
+  if(j.compactionOnly)return endCompact(j,msg)
   if(!jobs.owns(j)||j.finalizing)return
   j.finalizing=true
   clearTimeout(j.timeout);clearTimeout(j.stopTimer);clearTimeout(j.partialTimer);clearTimeout(j.toolSaveTimer)
@@ -982,9 +1011,16 @@ async function endJob(j,msg){
   // The worker can report interruption while an approved command is still
   // terminating. Wait for the broker to record its final observed state.
   try{await j.queue}catch{}
-  const s=j.session,answer=j.answer,oldNative=s.native,oldRecovery=[...(s.recovery||[])],oldLocal=[...(s.localEvents||[])]
+  const s=j.session,answer=j.answer,oldNative=s.native,oldRecovery=[...(s.recovery||[])],oldLocal=[...(s.localEvents||[])],oldUsage=s.contextUsage,oldAttempt=s.contextLastAttempt
+  const usage=safeContextUsage(msg.contextUsage,s.model,j.contextPolicy)
+  const compactionAttempt=!!(j.compactionStarted||msg.compaction||newCompactionCount(oldNative?.data,msg.snapshot))
+  const compactProof=compactionAttempt&&j.contextPolicy?.autoCompact&&msg.compaction?.reason==='auto'&&msg.compaction?.outcome==='succeeded'&&msg.compaction.count===1&&requestedOutcome==='succeeded'&&verifyNativeCompaction(oldNative?.data,msg.snapshot,s.model,'auto')
   let checkpoint=false,outcome=requestedOutcome,error=msg.error||j.stopReason||(j.scheduleIssue==='unknown'?'定时任务工具结果未知；请核对实际操作，不会自动重试':'')
-  if(msg.snapshot){
+  if(compactionAttempt&&!compactProof){
+    outcome=requestedOutcome==='interrupted'?'interrupted':'failed'
+    error||='原生上下文压缩未安全完成，原检查点保留；请手动核对后再试。'
+  }
+  if(msg.snapshot&&(!compactionAttempt||compactProof)){
     try{
       if(j.runtime.nativeID&&msg.snapshot.info?.id!==j.runtime.nativeID)throw Error('原生会话标识不匹配')
       s.native=makeNative(db,s,j.screenshotUsed?stripBrowserImageContent(msg.snapshot):msg.snapshot,j.secrets)
@@ -998,11 +1034,38 @@ async function endJob(j,msg){
   if(answer.startedAt)answer.elapsed=Math.max(1,Math.round((Date.now()-answer.startedAt)/1000))
   if(!checkpoint&&outcome==='succeeded'){outcome='interrupted';error='原生会话未能安全保存；已执行操作请核对'}
   if(typeof msg.text==='string'&&msg.text)answer.text=redactString(msg.text,j.secrets)
+  const primaryCount=Number.isSafeInteger(msg.modelRequests)&&msg.modelRequests>=0?msg.modelRequests-(Number.isSafeInteger(msg.compaction?.count)?msg.compaction.count:0):null
+  const unsubmitted=primaryCount===0&&!j.calls.size&&!j.scheduleRun
   if(outcome==='succeeded'&&checkpoint){answer.runState='succeeded';delete answer.error}
-  else{
+  else if(unsubmitted){
+    // A private/context-budget preflight can reject before any model or
+    // tool is admitted. Preserve the old native checkpoint without making
+    // manual compaction impossible via a fictitious recovery requirement.
+    answer.runState=outcome==='interrupted'?'interrupted':'failed'
+    answer.error=redactString(error||'未提交模型请求，原上下文保留。',j.secrets).slice(0,400)
+    s.skillPrefs=j.priorSkillPrefs
+    delete answer.memoryRefs
+  }else{
     markInterrupted(s,answer,error||'任务中断；已执行操作请核对')
     if(outcome==='failed')answer.runState='failed'
   }
+  if(compactProof&&checkpoint&&!usage)delete s.contextUsage
+  if(usage&&checkpoint)s.contextUsage=usage
+  if(usage&&(Number.isSafeInteger(usage.providerInput)||Number.isSafeInteger(usage.providerOutput))&&primaryCount!==0)s.contextLastAttempt={...usage,providerKind:'primary'}
+  else if(msg.modelRequests!==0)s.contextLastAttempt=null
+  const finishAutoCompaction=(failedSave=false)=>{
+    if(compactionAttempt){
+      const ok=!failedSave&&compactProof&&checkpoint&&outcome==='succeeded'
+      const row=recordCompaction(s,{runId:j.runId,reason:'auto',outcome:ok?'succeeded':failedSave||outcome==='interrupted'?'interrupted':'failed',model:s.model,startedAt:j.startedAt,
+        finishedAt:Math.max(Date.now(),j.startedAt),...(!ok?{error:'压缩未安全结算，原检查点保留；不会自动重试。'}:{})})
+      answer.contextCompaction={outcome:row.outcome,reason:'auto'}
+      if(!ok)s.contextAutoHold=true
+    }
+    // An automatically authorized interrupted request may have consumed
+    // an unknown summary call. Never silently repeat it on the next turn.
+    if(j.contextPolicy?.autoCompact&&(!checkpoint||outcome!=='succeeded')&&!unsubmitted)s.contextAutoHold=true
+  }
+  finishAutoCompaction()
   if(outcome!=='succeeded'||!checkpoint)recoverAttachmentDrafts(s,answer,j.imageRefs,j.documentRefs)
   // Commit chat checkpoint and schedule outcome together. Keep the claim
   // running until the durable outcome exists; a crash will never replay it.
@@ -1018,12 +1081,12 @@ async function endJob(j,msg){
       if(!finishSchedule(db,meta.profile,meta.id,j.runId,scheduleOutcome,reason,Date.now())){scheduleStorageFault=true;pauseSchedules(db,'interrupted',Date.now())}
     }
     settle()
-    committed=await save()
+    committed=await save(!!compactionAttempt)
     if(!committed){
       recoverAttachmentDrafts(s,answer,j.imageRefs,j.documentRefs)
-      s.native=oldNative;s.recovery=oldRecovery;s.localEvents=oldLocal
+      s.native=oldNative;s.recovery=oldRecovery;s.localEvents=oldLocal;s.contextUsage=oldUsage;s.contextLastAttempt=msg.modelRequests===0?oldAttempt:null
       markInterrupted(s,answer,'本机检查点保存失败；请核对已执行操作，不会自动重试')
-      outcome='interrupted';checkpoint=false
+      outcome='interrupted';checkpoint=false;finishAutoCompaction(true)
       if(j.scheduleRun){scheduleStorageFault=true;db.schedules=before;settle(true);pauseSchedules(db,'interrupted',Date.now())}
       await save()
     }
@@ -1036,7 +1099,7 @@ async function endJob(j,msg){
   }
   j.controller.abort();cancelApproval(j)
   if(outcome!=='succeeded'||!checkpoint||j.runtime.closed||quitting){if(db.active===j.id)clearPermission();retireRuntime(j.runtime)}
-  else if(j.screenshotUsed||j.imageTurn||j.documentTurn)retireRuntime(j.runtime) // attachment bytes/extracts limited to this turn
+  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||compactionAttempt)retireRuntime(j.runtime) // attachment bytes/extracts limited to this turn
   update()
   if(finished&&j.scheduleRun)scheduleNotify(committed?scheduleOutcome:'interrupted')
   if(finished&&!j.scheduleRun&&outcome==='succeeded'&&checkpoint&&!j.stopping)queueSessionTitle(j)
@@ -1046,6 +1109,141 @@ import {collaborate} from './peer-team.mjs'
 import {autoPlan,manualPlan,runAssistant,teamContext} from './team.mjs'
 import {admitAuto,eligibleProfiles,upsertProfile,removeProfile,prepareRosterReference} from './agent-roster.mjs'
 const rosterSecrets=()=>[db.key,db.account?.refresh,...(db.mcpServers||[]).filter(c=>c.owner===db.profile).flatMap(c=>[c.token,...Object.values(c.headers||{})]).filter(Boolean)]
+function memoryScopeValid(s){
+  if(!db.key||!s?.root||!s.projectId||s.archived||s.recovery?.length)return false
+  try{
+    // Canonical, specific project root, never the encrypted profile or an
+    // ancestor/descendant of it. This is a scope check, not a full grant.
+    if(!permissionScope({...db,active:s.id},s))return false
+    const norm=x=>path.resolve(x).toLowerCase().replace(/[\\/]+$/,'')+path.sep
+    const r=norm(s.root),d=norm(store)
+    return !r.startsWith(d)&&!d.startsWith(r)
+  }catch{return false}
+}
+function memoryFaultKey(s){return JSON.stringify([db.profile,s?.projectId,s?.root])}
+function memoryState(){
+  const s=active()
+  if(!memoryScopeValid(s))return {available:false,enabled:false,revision:0,entries:[]}
+  const view=projectMemoryView(db,s,rosterSecrets())
+  return memoryFaultScopes.has(memoryFaultKey(s))?{...view,enabled:false,storageFault:true}:view
+}
+function currentContext(){
+  const s=active(),job=jobs.get(db.active),view=contextView(db,s,job)
+  return {...view,canCompact:view.canCompact&&jobs.size<jobs.limit,...(contextFaultOwners.has(db.profile)?{hold:true,effectiveAuto:false}:{})}
+}
+async function contextAction(type,value){
+  if(changing||nativeDialogs||!db.key||quitting||installHandoff||images.mutating||documents.mutating)throw Error('请等待当前操作完成')
+  changing=true
+  try{
+    const s=active()
+    if(type.startsWith('memory')){
+      if(!memoryScopeValid(s))throw Error('请选择当前账号内有效项目会话')
+      if([...jobs.values()].some(j=>j.session.projectId===s.projectId&&j.session.root===s.root&&j.memoryRefs?.length))throw Error('当前项目有使用记忆的任务，请先等待结束或停止任务')
+      const before=structuredClone(db.projectMemory??{}),key=memoryFaultKey(s)
+      try{mutateProjectMemory(db,s,type,value,rosterSecrets())}
+      catch(e){db.projectMemory=before;throw e}
+      if(!await save(true)){
+        db.projectMemory=before
+        memoryFaultScopes.add(key)
+        // Preserve previous entries, but make the conservative disabled
+        // fallback durable too if storage has recovered. An in-memory-only
+        // fault latch would otherwise silently resume on restart.
+        const prior=projectMemoryView(db,s,rosterSecrets())
+        if(prior.available&&prior.enabled)try{mutateProjectMemory(db,s,'memoryEnable',{enabled:false,revision:prior.revision},rosterSecrets())}catch{}
+        const paused=await save(true)
+        throw Error(paused?'项目记忆保存失败，已暂停记忆引用；请重新核对并启用':'项目记忆无法保存，本次运行已暂停引用；重启前请重新核对设置')
+      }
+      memoryFaultScopes.delete(key)
+      return
+    }
+    const view=currentContext()
+    if(!s||typeof value!=='object'||!value||value.revision!==view.revision)throw Error('会话上下文已更新，请刷新后重新操作')
+    if(type==='contextAuto'){
+      if(jobs.size)throw Error('请先结束正在运行的任务')
+      if(Object.keys(value).some(k=>!['enabled','revision','resume'].includes(k))||typeof value.enabled!=='boolean'||(value.resume!==undefined&&(value.resume!==true||!value.enabled)))throw Error('自动压缩设置无效')
+      const before=structuredClone(db.contextPreferences??{}),prior=s.contextAutoHold,was=autoContextPreference(db)
+      setAutoContextPreference(db,value.enabled)
+      if(value.enabled&&(!was||value.resume===true))s.contextAutoHold=false
+      if(!await save(true)){
+        db.contextPreferences=before;s.contextAutoHold=true
+        contextFaultOwners.add(db.profile)
+        // A successfully persisted rollback must leave this owner disabled,
+        // not restore an old enabled preference across all other sessions.
+        setAutoContextPreference(db,false)
+        const paused=await save(true)
+        throw Error(paused?'自动压缩设置保存失败，已停用自动压缩；请重新核对设置':'自动压缩无法保存，本次运行已暂停；重启前请重新核对设置')
+      }
+      contextFaultOwners.delete(db.profile)
+      return
+    }
+    if(type!=='contextCompact'||Object.keys(value).some(k=>!['sessionId','model','revision'].includes(k))||
+      value.sessionId!==s.id||value.model!==s.model||!view.canCompact)throw Error('当前会话不能压缩，请核对模型和历史记录')
+    jobs.admit(s.id)
+    if(!jobs.size)await renew()
+    else if(db.account&&db.account.expires<=Date.now()+60000)throw Error('等待运行任务结束后刷新登录')
+    if(quitting||!db.key||active()!==s||currentContext().revision!==value.revision)throw Error('登录或目标会话已变化，请重新确认压缩')
+    await startCompact(s)
+  }finally{doneChanging();update()}
+}
+async function startCompact(s){
+  jobs.admit(s.id)
+  if(!currentContext().canCompact||active()!==s)throw Error('当前会话不能压缩')
+  const snapshot=snapshotFor(db,s)
+  if(!snapshot)throw Error('没有可压缩的原生会话')
+  const secrets=rosterSecrets(),policy=workerContextPolicy(db,s.model,{auto:false}),runId=randomUUID(),startedAt=Date.now()
+  cancelSessionTitle(s.id)
+  if(runtime?.binding===runtimeBinding(s)&&![...jobs.values()].some(j=>j.runtime===runtime))retireRuntime()
+  const r=spawnHost(s)
+  const answer={role:'assistant',model:s.model,text:'',tools:[],startedAt,turnId:runId}
+  const job=jobs.add({id:s.id,runId,session:s,kind:'上下文压缩',compactionOnly:true,startedAt,oldNative:s.native,profile:db.profile,keyScope:keyProfile(db.key),
+    contextPolicy:policy,mcp:new MCP(),runtime:r,answer,secrets,controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),interaction:{browser:false,browserVision:false,computer:false}})
+  recordCompaction(s,{runId,reason:'manual',outcome:'running',model:s.model,startedAt})
+  // The authorized one-shot attempt is durably marked before sending a
+  // model request. A restart marks it interrupted and retains old native.
+  if(!await save(true)){
+    void endCompact(job,{outcome:'interrupted',error:'压缩记录保存失败，未发送模型请求'})
+    throw Error('压缩记录保存失败，未发送模型请求')
+  }
+  if(quitting||job.stopping||job.finalizing||!jobs.owns(job)||db.profile!==job.profile||keyProfile(db.key)!==job.keyScope){
+    void endCompact(job,{outcome:'interrupted',error:'压缩已停止，原上下文保留。'})
+    return
+  }
+  job.timeout=setTimeout(()=>requestStop(job,'压缩超时'),610000)
+  try{
+    sendRuntime(r,{type:'compact',runId,localId:s.id,key:db.key,model:s.model,workspace:!!s.root,directory:r.location,snapshot,contextPolicy:policy})
+  }catch{void endCompact(job,{outcome:'interrupted',error:'压缩运行时未连接，原上下文保留。'})}
+  update()
+}
+async function endCompact(j,msg){
+  if(!jobs.owns(j)||j.finalizing)return
+  j.finalizing=true;clearTimeout(j.timeout);clearTimeout(j.stopTimer)
+  const s=j.session,oldNative=j.oldNative,oldUsage=s.contextUsage,oldAttempt=s.contextLastAttempt
+  let outcome=j.stopping||msg.outcome==='interrupted'?'interrupted':'failed',error=redactString(msg.error||j.stopReason||'未取得安全的原生压缩检查点，原上下文保留。',j.secrets)
+  const valid=outcome!=='interrupted'&&msg.outcome==='succeeded'&&msg.modelRequests===1&&msg.compaction?.outcome==='succeeded'&&msg.compaction.reason==='manual'&&msg.compaction.count===1&&db.profile===j.profile&&keyProfile(db.key)===j.keyScope&&db.sessions.includes(s)&&s.native===oldNative&&
+    msg.snapshot?.info?.id===j.runtime.nativeID&&verifyNativeCompaction(oldNative?.data,msg.snapshot,s.model,'manual')
+  if(valid)try{
+    s.native=makeNative(db,s,msg.snapshot,j.secrets)
+    const usage=safeContextUsage(msg.contextUsage,s.model,j.contextPolicy)
+    if(usage)s.contextUsage=usage
+    else delete s.contextUsage // old projection is not the new compacted window
+    const receipt=nativeCompactionProviderUsage(oldNative?.data,msg.snapshot,s.model,'manual')
+    // The post-compaction window has no recent model step; use only the
+    // summary's own provider receipt, not the stale previous primary count.
+    s.contextLastAttempt=receipt?{model:s.model,limit:j.contextPolicy.limit,input:j.contextPolicy.input,output:j.contextPolicy.output,
+      used:receipt.providerInput,source:'provider',at:Date.now(),...receipt}:null
+    outcome='succeeded';error='';s.contextAutoHold=false
+  }catch{outcome='interrupted';error='压缩检查点未能安全保存，原上下文保留。';s.native=oldNative}
+  if(outcome!=='succeeded'){s.native=oldNative;s.contextAutoHold=true;if(msg.modelRequests!==0)s.contextLastAttempt=null}
+  const finish=(failure=false)=>recordCompaction(s,{runId:j.runId,reason:'manual',model:s.model,startedAt:j.startedAt,outcome:failure?'interrupted':outcome,
+    finishedAt:Math.max(Date.now(),j.startedAt),...((failure||error)?{error:failure?'本机检查点保存失败，原上下文保留。':error.slice(0,180)}:{})})
+  finish()
+  if(!await save(true)){
+    s.native=oldNative;s.contextUsage=oldUsage;s.contextLastAttempt=msg.modelRequests===0?oldAttempt:null;s.contextAutoHold=true;finish(true);await save(true)
+  }
+  jobs.finish(j);j.controller.abort();retireRuntime(j.runtime);j.mcp.reset();update()
+  if(quitting)app.quit()
+}
+
 async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,scheduledRun=null){
   jobs.admit(s.id)
   if(scheduledRun&&(imageTurn||documentTurn||tasks||auto||s.recovery?.length||db.profile!==scheduledRun.profile||!scheduleScopeValid(db,s,store)))throw Error('定时任务会话、权限或恢复范围无效')
@@ -1061,6 +1259,10 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   const legacy=legacyContext(s)
   if(legacy)contexts.unshift({text:legacy})
   const secrets=rosterSecrets()
+  // Explicit public research does not need private project memories. For
+  // turns that use them the broker below will not forward recalled material
+  // to external search or model-generated child assignments.
+  const memory=!scheduledRun&&!publicProjectInvestigation(text)&&memoryScopeValid(s)&&!memoryFaultScopes.has(memoryFaultKey(s))?retrieveProjectMemory(db,s,text,secrets):{context:'',refs:[]}
   if(imageTurn)secrets.push(...imageTurn.pixels.map(image=>image.base64)) // redact echoed payloads at the main boundary
   // No selected skill or attachment draft is consumed by a scheduled turn.
   // Retain project instructions as untrusted conventions for local tools.
@@ -1068,7 +1270,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   const guideSession=scheduledRun?{...s,skillPrefs:{...skillPrefs(s),selected:[]}}:s
   const guidance=new GuidanceTurn({session:guideSession,catalog:frame.catalog,secrets})
   const prepared=guidance.prepare()
-  if(privateTurn||scheduledRun)guidance.mark() // untrusted evidence never grants silent side effects
+  if(privateTurn||scheduledRun||memory.context||snapshot?.messages?.some(m=>m.type==='compaction'&&m.status==='completed'))guidance.mark() // untrusted evidence never grants silent side effects
   const rosterRefs=prepareRosterReference(auto,guidance)
   const profiles=db.agentProfiles||[]
   const team=tasks?redactValue(manualPlan(tasks,eligibleProfiles(profiles,db.models),db.models),secrets):null
@@ -1076,21 +1278,30 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   // Tool schemas are fixed at native host creation. Rebind when the authorized
   // roster changes; importing the native session retains prior tool history.
   const interactionAdmission=scheduledRun?{browser:false,browserVision:false,computer:false}:interaction.admission(runtimeBinding(s))
+  const contextPolicy=workerContextPolicy(db,s.model,{auto:!scheduledRun&&!privateTurn&&!interactionAdmission.browserVision&&!s.recovery?.length&&!s.contextAutoHold&&!contextFaultOwners.has(db.profile)})
+  const contextBinding=JSON.stringify(contextPolicy)
+  const privateContext=privateTurn||interactionAdmission.browserVision
+  // Fast conservative preflight using the previous committed SDK estimate.
+  // If a model changed we still use the estimate only as a reason to ask for
+  // a manual compaction (never as the new model's measured usage).
+  if(privateContext&&s.contextUsage?.model===s.model&&s.contextUsage.input===contextPolicy.input&&Number.isSafeInteger(s.contextUsage.used)&&s.contextUsage.used>=(s.contextUsage.trigger||Math.floor(contextPolicy.input*.85))){
+    throw Error('当前上下文接近本地预算，附件或截图轮次不会自动压缩；请先手动压缩历史，草稿仍保留')
+  }
   const autoBinding=JSON.stringify([auto?[auto.mode||'legacy',auto.limit,!!auto.peerCollaboration,...(auto.profiles||[]).map(p=>p.id)]:[],interactionAdmission.browser,interactionAdmission.browserVision,interactionAdmission.computer])
   // Scheduled turns use an isolated host. Only invalidate an idle cached
   // host for this same conversation (its checkpoint will become stale).
   if(scheduledRun){
     if(runtime?.binding===runtimeBinding(s)&&![...jobs.values()].some(j=>j.runtime===runtime))retireRuntime()
-  }else if(runtime&&(privateTurn||runtime.autoBinding!==autoBinding))retireRuntime()
+  }else if(runtime&&(privateTurn||runtime.autoBinding!==autoBinding||runtime.contextBinding!==contextBinding))retireRuntime()
   const r=scheduledRun?spawnHost(s):createRuntime(s)
-  r.autoBinding=autoBinding
+  r.autoBinding=autoBinding;r.contextBinding=contextBinding
   text=redactString(text,secrets)
   const firstTitle=!s.messages.length&&!s.titleCustomized
   if(firstTitle)s.title=provisionalTitle(text,secrets)
   const titlePrompt=firstTitle&&!privateTurn&&!scheduledRun&&autoSessionTitles()?titleInput(text,secrets):''
   touchSession(db,s)
   const runId=scheduledRun?.runId||randomUUID()
-  const answer={startedAt:Date.now(),role:'assistant',text:'',model:s.model,tools:[],turnId:runId,runState:'running',...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...redactValue(guidance.provenance(),secrets)}
+  const answer={startedAt:Date.now(),role:'assistant',text:'',model:s.model,tools:[],turnId:runId,runState:'running',...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(contextPolicy.autoCompact?{contextAutoAllowed:true}:{}),...(memory.refs.length?{memoryRefs:memory.refs}:{}),...redactValue(guidance.provenance(),secrets)}
   if(auto){answer.autoLimit=auto.limit;if(auto.mode==='roster')answer.autoMode='roster'}
   if(auto?.peerCollaboration){answer.peerCollaboration=true;answer.peerStatus='planning';answer.peerMessages=[]}
   if(team){answer.team=team;guidance.mark();answer.localGuidance=true}
@@ -1104,18 +1315,18 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(documentTurn)s.documentDraft=[]
   s.messages.push({role:'user',text,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {})},answer)
   db.sessions=[s,...db.sessions.filter(other=>other!==s)]
-  const j=jobs.add({id:s.id,runId,session:s,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
+  const j=jobs.add({id:s.id,runId,session:s,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
   if(titlePrompt)j.titleAdmission={session:s,answer,profile:db.profile,keyScope:keyProfile(db.key),root:s.root,model:s.model,
     turnId:runId,provisional:s.title,prompt:titlePrompt}
   // Save admission before sending to the SDK. No tool can run when this
   // first durable write fails.
-  if(!await save()){
+  if(!await save(contextPolicy.autoCompact)){
     s.skillPrefs=priorPrefs
-    void endJob(j,{outcome:'interrupted',error:'保存新任务失败，未提交模型请求'})
+    void endJob(j,{outcome:'interrupted',error:'保存新任务失败，未提交模型请求',admitted:false,modelRequests:0})
     throw Error('保存新任务失败，未提交模型请求')
   }
   if(quitting||j.stopping){
-    void endJob(j,{outcome:'interrupted',error:'程序正在退出或任务已停止，未提交请求'})
+    void endJob(j,{outcome:'interrupted',error:'程序正在退出或任务已停止，未提交请求',admitted:false,modelRequests:0})
     return
   }
   if(!jobs.owns(j)||j.finalizing)return
@@ -1137,7 +1348,10 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     // The leader can choose roles, but cannot relay OCR or model-authored
     // descriptions through its delegated task string. A member receives the
     // user's own task text and a local-only assignment, not image material.
-    if(privateTurn)rows.forEach((row,index)=>{row.task=(documentTurn?privateDocumentTasks:privateImageTasks)[index]})
+    if(privateTurn||memory.context)rows.forEach((row,index)=>{
+      const neutral=['从用户本轮文字任务出发，只读检查当前项目中相关实现、结构或证据。','独立分析用户文字任务的可行方案和风险，不推断未提供的私有参考。','检查用户文字任务的验证方法、边界和兼容性。']
+      row.task=(privateTurn?(documentTurn?privateDocumentTasks:privateImageTasks):neutral)[index]
+    })
     const pack=makeResearchPack(answer,s.id,secrets,j.researchRequested||j.researchAttempted)
     answer.team=rows
     guidance.mark();answer.localGuidance=true
@@ -1158,7 +1372,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
         const signal=memberSignal(row)
         return runAssistant({row,signal,update,peer,
           launch:(receive,lost)=>createRuntime(s,{receive,lost}),retire:retireRuntime,send:sendRuntime,
-          input:{runId:id,localId:id,key:db.key,text:privateTurn?(team?'仅完成用户明确指定的文字分工。':text.slice(0,1200)):text,workspace:!!s.root,guidanceContexts:prepared.contexts,researchPack:pack},
+          input:{runId:id,localId:id,key:db.key,contextPolicy:workerContextPolicy(db,row.model,{auto:false}),text:privateTurn?(team?'仅完成用户明确指定的文字分工。':text.slice(0,1200)):text,workspace:!!s.root,guidanceContexts:prepared.contexts,researchPack:pack},
           redact:value=>redactString(value,secrets),
           read:async(name,args)=>{
             const ref=local.beforeWorkspace(name,args,false)
@@ -1192,7 +1406,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       prepared.contexts.push(teamContext(team))
     }
     sendRuntime(r,{type:'run',...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
-      snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount})
+      snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
   }catch{void endJob(j,{outcome:'interrupted',error:'运行时无法连接；未自动重试'})}
@@ -1447,6 +1661,7 @@ async function action(type,value){
   if(['scheduleSave','scheduleEnable','scheduleRemove','scheduleRun'].includes(type)){
     return scheduleAction(type,value)
   }
+  if(['memorySave','memoryEnable','memoryRemove','contextAuto','contextCompact'].includes(type))return contextAction(type,value)
   if(type==='stop'){if(job)requestStop(job,'已停止');return}
   if(type==='revokeSiteRead'){
     if(!job?.siteRead||job.runId!==value?.runId||job.siteRead.origin!==value?.origin)throw Error('网站读取授权已变化')
@@ -1749,9 +1964,11 @@ app.whenReady().then(async()=>{
     if(db.key&&!db.models.length)modelWarning='当前没有可用模型，请检查令牌分组并刷新模型目录'
   }
   if(fixtureTitleDefaults&&!Object.hasOwn(db,'autoSessionTitles'))db.autoSessionTitles=false
+  const contextRecovered=normalizeContextSessions(db)
   const normalized=normalizeStore(db)
   const schedulesRecovered=normalizeSchedules(db,Date.now())
-  if((normalized||schedulesRecovered)&&!await save(schedulesRecovered))throw Error('本机迁移或定时任务恢复记录保存失败')
+  const memoryRecovered=normalizeProjectMemory(db,rosterSecrets())
+  if((normalized||schedulesRecovered||contextRecovered||memoryRecovered)&&!await save(schedulesRecovered||contextRecovered||memoryRecovered))throw Error('本机迁移或恢复记录保存失败')
   // Recover draft refs after abrupt exits without reading historical pixels.
   let recovered=false
   for(const [owner,profile] of [[db.profile,db],...Object.entries(db.profiles||{})])for(const s of profile.sessions||[]){
@@ -1785,17 +2002,19 @@ app.whenReady().then(async()=>{
   activateConfiguredPermission()
   // Existing saved API-key sessions may not log in again on upgrade. Refresh
   // only the public catalog; capture identity and allowed roster before I/O.
-  if(!offlineTesting&&db.key&&db.models?.length&&Date.now()-(db.modelImageFacts?.checkedAt||0)>5*60000){
+  if(!offlineTesting&&db.key&&db.models?.length&&Date.now()-Math.min(db.modelImageFacts?.checkedAt||0,db.modelContextFacts?.checkedAt||0)>5*60000){
     const scope=capabilityScope(db),key=db.key,roster=JSON.stringify(db.models)
     void fetchPublicImageCatalog().then(rows=>{
-      if(!quitting&&!changing&&db.key===key&&capabilityScope(db)===scope&&JSON.stringify(db.models)===roster&&refreshPublicCapabilities(db,rows)){
-        void save();update()
+      if(!quitting&&!changing&&db.key===key&&capabilityScope(db)===scope&&JSON.stringify(db.models)===roster){
+        const imageChanged=refreshPublicCapabilities(db,rows),contextChanged=refreshPublicContextCapabilities(db,rows)
+        if(imageChanged||contextChanged){void save();update()}
       }
     })
   }
   if(!installerFixture&&softwareUpdates.view().checkingAllowed)setTimeout(()=>{if(!quitting&&softwareUpdates.view().checkingAllowed)void softwareUpdates.check().catch(()=>{})},15000).unref()
   // MANBO_DEV_ONLY_BEGIN test-runners
-  if(scheduleFixture)await require('../desktop/verify-p71-schedules.cjs')({win,db,store,action,update,state,app,schedulerTick,startScheduleTimer,stopScheduleTimer,scheduleFixtureNotices,save,runtimeInfo:()=>runtime?{pid:runtime.child.pid,binding:runtime.binding}:null})
+  if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-context.cjs')({win,db,store,action,update,state,app,save,schedulerTick,runtimeInfo:()=>runtime?{pid:runtime.child.pid,nativeID:runtime.nativeID,directory:runtime.directory,binding:runtime.binding}:null})
+  else if(scheduleFixture)await require('../desktop/verify-p71-schedules.cjs')({win,db,store,action,update,state,app,schedulerTick,startScheduleTimer,stopScheduleTimer,scheduleFixtureNotices,save,runtimeInfo:()=>runtime?{pid:runtime.child.pid,binding:runtime.binding}:null})
   else if(v6Testing&&['p682','p682-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p682-documents.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p681','p681-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p681-images.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing)await require('../desktop/verify-v6-offline.cjs')({win,db,store,action,update,state,app,autoRefresh,runtimeInfo:()=>runtime?{pid:runtime.child.pid,nativeID:runtime.nativeID,directory:runtime.directory,binding:runtime.binding}:null})

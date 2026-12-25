@@ -1,3 +1,4 @@
+import {readModelLimits} from './context-policy.mjs'
 // Capability information comes only from the currently authorized model list
 // and ManboAPI's public exact-ID model catalog. No name heuristics or paid probes.
 const catalogURL='https://api.manbo.cloud/api/pricing'
@@ -58,7 +59,7 @@ export async function fetchPublicImageCatalog({send=fetch,signal}={}){
     // Do not persist price, description, owner accounts, links or any arbitrary field.
     return p.data.filter(x=>typeof x?.model_name==='string'&&x.model_name.length<=255).map(x=>({
       model_name:x.model_name,tags:typeof x.tags==='string'&&x.tags.length<=512?x.tags:undefined,
-      input_modalities:x.input_modalities,architecture:{input_modalities:x.architecture?.input_modalities},capabilities:{input:x.capabilities?.input}
+      input_modalities:x.input_modalities,architecture:{input_modalities:x.architecture?.input_modalities},capabilities:{input:x.capabilities?.input},contextLimits:readModelLimits(x)
     }))
   }catch{return []}
 }

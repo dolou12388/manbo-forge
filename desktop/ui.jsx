@@ -12,6 +12,8 @@ import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library} from './library.jsx'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
+import {ContextMeter} from './context-ui.jsx'
+import {MemoryRefs} from './project-memory.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
 import {Settings,Users,Pin,Monitor,Globe2,GitBranch} from 'lucide-react'
@@ -198,12 +200,13 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
 
     {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div></div>
   const items=m.tools||[]
-  return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
+  return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})}/>
     {!!items.length&&<OperationGroup m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
     {m.plain&&<div className="search-output">{m.text}</div>}
     {!m.plain&&m.text&&<div className="message-text"><Markdown remarkPlugins={[gfm]} rehypePlugins={[[sourceCitations,sources]]} components={{img:()=>null,span:({node,children})=>{const id=node?.properties?.['data-source-citation'],source=sources.find(s=>s.id===id);return source?<button type="button" className="source-citation" aria-label={'查看来源 '+id+'：'+source.title} title={'查看本轮来源 '+id+'：'+source.title} onClick={()=>showCitation(id)}>{children}</button>:<span>{children}</span>},a:({href,children})=>{let url=null;try{const parsed=new URL(href);if(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href}catch{}return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:<span>{children}</span>}}}>{m.text}</Markdown></div>}
     <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} onCandidate={onCandidate} draftLength={draftLength}/>
+    <MemoryRefs refs={m.memoryRefs}/>
     {!locked&&<ChangeSummary items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
     {working&&<div className="working"><LoaderCircle className="spin"/><span>正在处理</span></div>}
     {m.error&&<p className="message-error"><AlertCircle/>{m.error}</p>}
@@ -446,7 +449,7 @@ function TeamPicker({state,activeMode,chooseMode,openSettings,open,onToggle,onCl
 }
 // A single open menu state for the three adjacent controls. Keyboard and
 // mouse interactions cannot leave multiple overlapping composer popovers.
-function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings}){
+function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,openContext}){
   const [menu,setMenu]=useState(null),root=useRef()
   useEffect(()=>{
     if(!menu)return
@@ -465,6 +468,7 @@ function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings})
     <TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>
     <Models state={state} s={s} run={run} {...control('model')}/>
     <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
+    <ContextMeter context={state.context} model={s.model} onOpen={()=>{setMenu(null);openContext()}}/>
   </div>
 }
 function TeamConfigDialog({mode,close,configure}){
@@ -730,7 +734,7 @@ function Desktop({state,run}){
             <DocumentPicker documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
-            <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings}/>
+            <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
             <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>

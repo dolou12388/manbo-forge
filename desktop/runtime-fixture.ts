@@ -5,7 +5,7 @@ const fixtureText='P3_FIXTURE_FILE_CONTENT'
 export function fixtureTransport(){
   let count=0
   return async(request:Request):Promise<Response>=>{
-    const body=await request.json() as {model:string,messages:Array<{role:string,content:unknown}>,tools?:Array<{function?:{name?:string}}> }
+    const body=await request.json() as {model:string,messages:Array<{role:string,content:unknown,tool_call_id?:string,tool_calls?:Array<{id?:string,function?:{name?:string,arguments?:string}}>}>,tools?:Array<{function?:{name?:string}}>,max_tokens?:number,max_completion_tokens?:number }
     const model=body.model
     const messages=body.messages
     if(!Array.isArray(messages))throw Error('fixture missing messages')
@@ -25,6 +25,65 @@ export function fixtureTransport(){
     }
     count++
 
+    // P69 fixture exercises the real SDK context projection and usage. The
+    // production request kind comes from a trusted SDK HTTP hook, not this
+    // fixture's synthetic summary-prompt recognition.
+    if(['fixture-context-p69','fixture-context-p69-alt','fixture-context-p69-fail'].includes(model)){
+      const textParts=(content:unknown):string=>typeof content==='string'?content:Array.isArray(content)?content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const current=textParts(messages.filter(m=>m.role==='user'&&textParts(m.content).includes('Current request:')).at(-1)?.content).split('Current request:').at(-1)||''
+      const summaryRequest=messages.some(m=>m.role==='user'&&textParts(m.content).includes('You MUST use this format for your response')&&textParts(m.content).includes('## Objective'))
+      const tools=body.tools?.map(t=>t.function?.name||'')||[]
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions'&&request.method==='POST','P69 exact ManboAPI route')
+      expect(request.headers.get('x-manbo-local-request-kind')===null,'P69 internal request kind not leaked to gateway')
+      expect((body.max_tokens??body.max_completion_tokens??99999)<= (model.endsWith('-alt')?1500:3000),'P69 selected model output cap')
+      const rawMemory=all.includes('P69_MEMORY_PRIVATE_ALPHA')
+      const reply=(content:string,high=false)=>{
+        const id='chatcmpl-p69-'+(++sequence)
+        const chunks=[{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}]
+        const measured=high?(model.endsWith('-alt')?9000:20000):Math.max(100,Math.floor(all.length/4))
+        const data=chunks.map(choice=>'data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[{index:0,...choice}]})+'\n\n').join('')
+        return new Response(data+'data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[],usage:{prompt_tokens:measured,completion_tokens:30,total_tokens:measured+30}})+'\n\ndata: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
+      }
+      if(summaryRequest){
+        expect(!tools.length,'P69 compaction has no tool schema')
+        expect(!rawMemory&&!all.includes('MANBO_CURRENT_PROJECT_MEMORY_REFERENCE')&&!/data:image\/|image_url|MANBO_USER_DOCUMENTS_V1/.test(all),'P69 summary excludes transient memory/private attachment')
+        if(model==='fixture-context-p69-fail'||all.includes('P69_FAIL_COMPACT')){
+          expect(count===1,'P69 failed summary must not retry wire')
+          return new Response(JSON.stringify({error:{message:'Offline compaction fixture HTTP 429'}}),{status:429,headers:{'content-type':'application/json','retry-after':'0'}})
+        }
+        if(all.includes('P69_MALFORMED_COMPACT')){
+          expect(count===1,'P69 malformed summary must not retry wire')
+          return reply('Invalid summary format')
+        }
+        return reply('## Objective\n- P69_NATIVE_SUMMARY retained historical decisions.\n\n## Important Context\n- Previously approved action is not current authorization.')
+      }
+      if(current.includes('P69_MUST_NOT_RUN')||current.includes('P69_AUTO_FAIL_REQUEST'))throw Error('fixture P69 blocked private admission emitted a provider request')
+      if(current.includes('P69_MEMORY_ABSENT')||current.includes('ZEBRAFISH_NO_RECALL')||all.includes('MANBO_SCHEDULED_TURN')||all.includes('MANBO_MEMBER_EVIDENCE_SCOPE')){
+        expect(!rawMemory&&!all.includes('MANBO_CURRENT_PROJECT_MEMORY_REFERENCE'),'P69 excluded scope cannot receive memory')
+      }else if(current.includes('P69_MEMORY_EXPECT')){
+        expect(rawMemory&&all.includes('MANBO_CURRENT_PROJECT_MEMORY_REFERENCE'),'P69 relevant project memory in actual primary request')
+      }
+      if(current.includes('P69_POST_COMPACT')){
+        expect(all.includes('P69_NATIVE_SUMMARY')&&all.includes('P69_RECENT_EXACT')&&!all.includes('P69_OLD_EXACT'),'P69 actual compacted wire retains summary and recent exchange, drops old full raw prompt')
+      }
+      if(current.includes('P69_RECENT_TOOL_PAIR')){
+        // The recent turn contains a complete ordinary native tool exchange
+        // before manual compaction. Later SDK projection flattens it into
+        // recent-context evidence, while transfer still preserves original roles.
+        const result=messages.find(m=>m.role==='tool'&&textParts(m.content).includes('P69_RECENT_TOOL_RESULT'))
+        if(!result)return tool('read_file',{path:'recent.txt'})
+        expect(!!result.tool_call_id&&messages.some(m=>m.role==='assistant'&&m.tool_calls?.some(c=>c.id===result.tool_call_id&&c.function?.name==='read_file'&&JSON.parse(c.function?.arguments||'{}').path==='recent.txt')),'recent exact native read_file call/result ID, tool name and path matched')
+        return reply('P69_RECENT_TOOL_OK')
+      }
+      if(current.includes('P69_POST_COMPACT')&&current.includes('P69_RETAINED_TOOL_EVIDENCE'))
+        expect(messages.some(m=>m.role==='user'&&textParts(m.content).includes('P69_RECENT_TOOL_RESULT')&&textParts(m.content).includes('recent.txt')&&textParts(m.content).includes('read_file')),'P69 SDK recent-context transcript retains exact result and read_file path/trace')
+      if(current.includes('P69_TOOL_ROUND')){
+        if(!all.includes('P69_CONTEXT_TOOL_RESULT'))return tool('read_file',{path:'view.txt'})
+        expect(all.includes('P69_CONTEXT_TOOL_RESULT'),'P69 native tool result roundtrip')
+        return reply('P69_CONTEXT_TOOL_OK')
+      }
+      return reply('P69_CONTEXT_REPLY',current.includes('P69_HIGH_USAGE'))
+    }
     // P71 uses only these fake roster names. Assertions inspect the actual
     // native SDK provider-bound request, not just the renderer or schedule DB.
     if(model==='fixture-schedule-p71'||model==='fixture-schedule-p71-alt'){
