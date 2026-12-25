@@ -1,4 +1,6 @@
 import {FORGE_NAME,Mark,Brand,ForgeLoginArt} from './forge-brand.jsx'
+import {HistoryImages,ImageDraft,ImageLightbox,ImagePicker,useImageComposer} from './image-composer.jsx'
+import {imageSendIssue} from './image-input.mjs'
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
@@ -15,7 +17,7 @@ import {createRoot} from 'react-dom/client'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {Plus,MessageSquare,FolderOpen,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,
-  X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle} from 'lucide-react'
+  X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw} from 'lucide-react'
 
 const api=window.manbo
 function Login({run,local,device,warning}){
@@ -181,7 +183,7 @@ function ChangeSummary({items,changes,run,turnKey,setView}){
     {row.c.files.map(f=><div key={f.path}><span>{f.path}</span>{f.stats&&<small><b>+{f.stats.added}</b> −{f.stats.removed}</small>}</div>)}
   </div>)}</div>
 }
-function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength}){
+function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,failedImageTurn,restoreImageText}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -192,7 +194,8 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     card.focus({preventScroll:true})
     card.scrollIntoView({block:'nearest'})
   }
-  if(m.role==='user')return <div className="user-wrap"><div className="user">{m.text}</div></div>
+  if(m.role==='user')return <div className="user-wrap"><div className="user">{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage}/>}
+    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div></div>
   const items=m.tools||[]
   return <section className="answer" data-run={m.turnId}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})}/>
@@ -422,7 +425,12 @@ function Desktop({state,run}){
   const locked=!!state.busy
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
-  const [manualBrowser,setManualBrowser]=useState(false)
+  const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
+  const refs=state.imageDraft||[],images=useImageComposer(s?.id,refs)
+  const visibleImage=lightbox&&lightbox.sessionId===s?.id&&!state.approval?lightbox:null
+  const currentSession=useRef();currentSession.current=s?.id
+  function previewImage(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setLightbox({sessionId:id,ref,index})})}
+  useEffect(()=>{setLightbox(null)},[s?.id,state.approval?.id])
   const browser=state.interaction?.browser, browserAllowed=browser?.allowed??browser?.enabled??false
   function suspendNative(fn){
     if(browser?.embedded&&browser.open&&browser.visible!==false){
@@ -485,14 +493,22 @@ function Desktop({state,run}){
   const reviewing=!!state.approval&&state.approval.id!==deferred&&!view&&!taskTab&&!page&&!workspacePanel&&!rename
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
-  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&(!reviewing||inlineReview)
+  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&(!reviewing||inlineReview)
   useEffect(()=>{if(showDock&&innerWidth<1240)collapse(true)},[showDock])
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
-  const draft=v=>{if(s)setDrafts(d=>({...d,[s.id]:v}))}
+  const version=useRef(new Map()),sendLocks=useRef(new Set())
+  const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
   const input=useRef(),feed=useRef(),follow=useRef(true)
+  function restoreImageText(value){
+    if(!s||currentSession.current!==s.id||text||typeof value!=='string'||!value||value.length>24000)return
+    version.current.set(s.id,(version.current.get(s.id)||0)+1)
+    setDrafts(previous=>(previous[s.id]||'')===''?{...previous,[s.id]:value}:previous)
+    input.current?.focus()
+  }
   function candidateDraft(fullName){
     if(!s)return
+    version.current.set(s.id,(version.current.get(s.id)||0)+1)
     setDrafts(previous=>{
       const current=previous[s.id]||''
       const next=current?current+'\n'+fullName:'/github '+fullName
@@ -512,23 +528,32 @@ function Desktop({state,run}){
   const rosterTurn=team.auto&&team.route==='roster'
   const rosterLimit=Math.min(team.limit,eligibleAgents(state).length)
   const peerTurn=rosterTurn&&team.peerCollaboration
+  const imageIssue=imageSendIssue({count:refs.length,command,capability:state.imageCapability?.status,working:images.view.working,failed:images.view.failed})
   async function send(){
-    if(!locked&&command){
+    const id=s?.id,stamp=version.current.get(id)||0
+    if(!id||locked||images.isBusy()||imageIssue||sendLocks.current.has(id))return
+    sendLocks.current.add(id)
+    const clearSentText=()=>{if((version.current.get(id)||0)===stamp)setDrafts(previous=>(previous[id]||'')===text?{...previous,[id]:''}:previous)}
+    try{
+    if(command){
       if(!command[2])return
       const params={name:command[1].toLowerCase()==='github'?'github_lookup':'web_search',query:command[2],engine:override||state.searchEngine}
       setFailedSearch(null)
-      if(await run('lookup',params))draft('')
+      if(await run('lookup',params))clearSentText()
       else if(params.name==='web_search')setFailedSearch({params,text,id:s.id})
       return
     }
-    if(!locked&&modelReady&&text.trim()&&!teamProblem){
+    if(modelReady&&(text.trim()||refs.length)&&!teamProblem){
       follow.current=true
       const tasks=team.tasks.map(row=>row.agentId?{agentId:row.agentId,task:row.task}:{model:row.model||s.model,task:row.task})
-      if(await (team.auto?run('autoSend',rosterTurn?{text,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,limit:team.limit,model:team.model||s.model}):team.enabled?run('teamSend',{tasks,text}):run('send',text))){
-        draft('')
-        setTeam(t=>({...t,enabled:false,auto:false,peerCollaboration:false}))
+      const attachments=refs.length?{attachmentIds:refs.map(ref=>ref.id)}:{}
+      const failed=message=>{if(refs.length)images.notice(message||'图片发送失败，草稿已保留。')}
+      if(await (team.auto?run('autoSend',rosterTurn?{text,...attachments,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,...attachments,limit:team.limit,model:team.model||s.model},failed):team.enabled?run('teamSend',{tasks,text,...attachments},failed):run('send',refs.length?{text,...attachments}:text,failed))){
+        clearSentText()
+        if(currentSession.current===id)setTeam(t=>({...t,enabled:false,auto:false,peerCollaboration:false}))
       }
     }
+    }finally{sendLocks.current.delete(id)}
   }
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
@@ -555,25 +580,27 @@ function Desktop({state,run}){
           <p>{s.root?'提个任务，或从下面的建议开始。':'从一个问题开始，也可以连接本地项目。'}</p>
           {s.root&&<div className="welcome-suggestions">{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
             <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
-        </div>:<div className="thread">{messages.map((m,i)=><Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length}/>)}</div>}
+        </div>:<div className="thread">{messages.map((m,i)=><Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} restoreImageText={restoreImageText} failedImageTurn={m.role==='user'&&!!m.attachments?.length&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)}/>)}</div>}
       </section>
       <div className="bottom">
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
         {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
-        <div className={'composer'+(full?' composer-elevated':'')}>
+        <div className={'composer'+(full?' composer-elevated':'')+(images.over?' mf-dropping':'')} {...images.dropProps}>
+          <ImageDraft key={s.id} refs={refs} sessionId={s.id} images={images} preview={previewImage} capability={state.imageCapability} model={s.model} command={command} team={team.enabled||team.auto}/>
           <SkillSelection skills={state.skills} locked={locked} onOpen={()=>navigate('skills')}/>
           {(team.enabled||team.auto)&&<div className="team-chip"><button disabled={locked} onClick={()=>navigate('team')}><Users/>{teamProblem?'协同配置待调整':peerTurn?'成员联调 · 最多 '+rosterLimit+' 名助手 · 额外计费':rosterTurn?'按能力分工 · 最多 '+rosterLimit+' 名助手 · 额外计费':team.auto?'自动调度 · 最多 '+team.limit+' 名助手 · 额外计费':'手动分工 · 2 名助手 · 额外计费'}</button><button aria-label="取消并行分析" onClick={()=>setTeam({...team,enabled:false,auto:false,peerCollaboration:false})}><X/></button></div>}
-          {!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
-          {command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
-          <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder="描述任务，输入 / 使用搜索命令…" onChange={e=>draft(e.target.value)}
-            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
+          {!refs.length&&!images.view.working&&!images.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
+          {!refs.length&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
+          <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder="描述任务，输入 / 使用搜索命令…" onChange={e=>draft(e.target.value)} onPaste={images.paste}
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){e.preventDefault();send()}}}/>
           <footer className="composer-controls">
+            <ImagePicker images={images}/>
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
             <div className="composer-tools"><button className="mode-select" id="team-mode" aria-label="协同设置" title="协同设置" disabled={locked} onClick={()=>navigate('team')}><Users/><span>{running?(messages.at(-1)?.autoLimit?'自动协同':messages.at(-1)?.team?'手动协同':'协同'):team.auto?'自动协同':team.enabled?'手动协同':'协同'}</span></button><Models state={state} s={s} run={run}/><Permissions state={state} s={s} project={project} run={run}/></div>
-            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||!text.trim()||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
+            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length)||!!imageIssue||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
         <div className={'composer-hint'+(full?' elevated':'')}><ShieldCheck/>{!modelReady?'请在模型菜单刷新目录，或在网页确认令牌分组。':full?'完整访问已启用；危险操作及读取本地指令或技能后的写入与命令仍需批准。':state.interaction?.browser?.open||state.interaction?.computer?.target?'可按网站授权本轮读取，其他操作逐次审批。':s.root?'文件修改与终端命令需要批准。':'未连接工作区。'}</div>
@@ -592,6 +619,7 @@ function Desktop({state,run}){
       {page==='account'&&!!state.tasks.length&&<p>任务结束后可刷新账单和切换登录。</p>}
       {page==='account'&&!state.tasks.length&&<Wallet state={state} run={run} close={()=>navigate(null)}/>}
     </SettingsPage>}
+    {visibleImage&&<ImageLightbox key={visibleImage.sessionId+':'+visibleImage.ref.id} sessionId={visibleImage.sessionId} item={visibleImage} close={()=>setLightbox(null)}/>}
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
   </div>
 }

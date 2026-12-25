@@ -25,6 +25,62 @@ export function fixtureTransport(){
     }
     count++
 
+    // Offline P68.1 models only. Examine actual provider-bound input, not
+    // renderer state or prompt.files. No image bytes in errors or logs.
+    if(model.startsWith('fixture-vision-p681-')){
+      const images:string[]=[]
+      const textParts=(content:unknown)=>typeof content==='string'?content:(Array.isArray(content)?content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):'')
+      const mainPrompt=messages.filter(m=>m.role==='user'&&textParts(m.content).includes('Current request:')).at(-1)
+      const current=textParts(mainPrompt?.content).split('Current request:').at(-1)||''
+      for(const message of messages)if(Array.isArray(message.content))for(const part of message.content){
+        if(part.type!=='image_url')continue
+        expect(message.role==='user'&&message===mainPrompt,'images belong to current user instruction')
+        expect(typeof part.image_url?.url==='string'&&/^data:image\/(?:png|jpeg);base64,/.test(part.image_url.url),'inline wire image')
+        images.push(part.image_url.url)
+      }
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions'&&request.method==='POST','pinned endpoint')
+      if(model.endsWith('-helper')){
+        expect(!images.length&&!/data:image\/|image_url/.test(all),'helper gets no image bytes')
+        return say('P681_HELPER_TEXT_ONLY')
+      }
+      if(current.includes('P681_TEXTNEXT')||current.includes('P681_REOPEN')){
+        expect(!images.length&&!/data:image\/|image_url/.test(all),'new text turn contains no image bytes')
+        return say('P681_TEXT_ONLY_OK')
+      }
+      expect(images.length===new Set(images).size,'expected distinct fixture images')
+      if(current.includes('P681_EDIT')){
+        const checked=current.match(/WIRE:([a-f0-9]{64}),([a-f0-9]{64})/)
+        const digests=await Promise.all(images.map(async src=>Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(src.slice(src.indexOf(',')+1),'base64'))).toString('hex')))
+        expect(!!checked&&digests.length===2&&digests.every((h,i)=>h===checked[i+1]),'exact wire bytes, order and count across tool rounds')
+        if(count===1)return tool('read_file',{path:'view.txt'})
+        expect(all.includes('P681_SOURCE_BLUE'),'synthetic project actually read')
+        if(count===2)return tool('edit_file',{path:'view.txt',oldText:'P681_SOURCE_BLUE',newText:'P681_EDITED_GOLD'})
+        return say('P681_EDIT_VERIFIED')
+      }
+      if(current.includes('P681_CANCEL')||current.includes('P681_DENY')){
+        expect(images.length===1,'explicitly selected single image')
+        if(count===1)return tool('edit_file',{path:'view.txt',oldText:'P681_EDITED_GOLD',newText:'UNAPPROVED_STATE'})
+        expect(all.includes('拒绝')||all.includes('未批准')||all.includes('未执行'),'denial delivered without alternative')
+        return say('P681_DENY_OK')
+      }
+      if(model.endsWith('-reject')){
+        expect(images.length===1,'one attachment on rejected request')
+        return new Response(JSON.stringify({error:{message:'offline rejected'}}),{status:400,headers:{'content-type':'application/json'}})
+      }
+      if(current.includes('P681_AUTO')){
+        expect(images.length===1,'only primary receives auto image')
+        if(count===1)return tool('delegate_tasks',{tasks:['Review the synthetic text contract']})
+        expect(all.includes('P681_HELPER_TEXT_ONLY'),'auto received text-only report')
+        return say('P681_AUTO_OK')
+      }
+      if(current.includes('P681_MANUAL')){
+        expect(images.length===1&&all.includes('P681_HELPER_TEXT_ONLY'),'manual received text-only reports')
+        return say('P681_MANUAL_OK')
+      }
+      expect(images.length===1,'image-only single wire part')
+      return say('P681_IMAGE_ONLY_OK')
+    }
+
     if(last.includes('P63_BROWSER_')){
       const names=body.tools?.map(t=>t.function?.name)||[]
       const actionSchema=(body.tools?.find(t=>t.function?.name==='browser_action')?.function as any)?.parameters?.properties?.action?.enum||[]

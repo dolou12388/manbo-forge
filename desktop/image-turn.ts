@@ -1,0 +1,84 @@
+import {createHash} from 'node:crypto'
+import type { OpenCode } from '@opencode/sdk'
+
+export type UserImage = { mime: 'image/png' | 'image/jpeg'; base64: string }
+type Transfer = Awaited<ReturnType<OpenCode.Interface['experimental']['session']['export']>>
+const PNG_HEADER = Buffer.from([137,80,78,71,13,10,26,10])
+const MAX_IMAGE_BASE64 = 4 * 1024 * 1024
+const MAX_TURN_BASE64 = 12 * 1024 * 1024
+
+// Only a broker-provided, decoded/re-encoded image can become an SDK inline file.
+// Do not accept filenames, paths, external URIs, or unbounded worker messages.
+export function userImageFiles(images: unknown, assistant = false) {
+  if (images === undefined) return []
+  if (!Array.isArray(images) || images.length > 8 || (assistant && images.length))
+    throw new Error('Invalid user image scope')
+  let total = 0
+  return images.map((img, i) => {
+    if (!img || typeof img !== 'object' || Array.isArray(img) ||
+      !['image/png','image/jpeg'].includes(img.mime) || typeof img.base64 !== 'string' ||
+      img.base64.length < 24 || img.base64.length > MAX_IMAGE_BASE64 ||
+      img.base64.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(img.base64))
+      throw new Error('Invalid inline image')
+    total += img.base64.length
+    if (total > MAX_TURN_BASE64) throw new Error('Image turn budget exceeded')
+    const decoded = Buffer.from(img.base64,'base64')
+    if (decoded.toString('base64') !== img.base64 ||
+      (img.mime === 'image/png' ? !decoded.subarray(0,8).equals(PNG_HEADER) : !(decoded[0] === 255 && decoded[1] === 216 && decoded[2] === 255)))
+      throw new Error('Invalid inline image signature')
+    return {name: 'image-' + (i+1) + (img.mime === 'image/png' ? '.png' : '.jpg'), uri: 'data:' + img.mime + ';base64,' + img.base64, source: {type:'inline' as const}}
+  })
+}
+
+// Preserve native user turns, assistant/tool messages, IDs and recovery metadata.
+// Only the *current* vision turn may contain raw user image data; history uses
+// separately encrypted attachment references, never SDK file bytes.
+export function stripUserImageFiles(snapshot: Transfer): Transfer {
+  return {...snapshot, messages:snapshot.messages.map(message => {
+    if (message.type !== 'user' || !message.files?.some(f => f.mime.startsWith('image/'))) return message
+    const retained = message.files.filter(f => !f.mime.startsWith('image/'))
+    return {...message, files:retained, text:message.text + '\n[Historical image attachment omitted. Ask the user to explicitly reattach it if needed.]'}
+  })}
+}
+
+/** SDK/provider-level retries are not user authorization to repeat a billable
+ * image request. Let distinct tool continuations through, but fail closed after
+ * any HTTP/transport failure or repetition of the same message sequence. */
+export type ImageBlockReason='budget'|'invalid'|'duplicate'|'prior-failure'
+export function guardUserImageTransport(send:(request:Request)=>Promise<Response>,onBlocked:(reason:ImageBlockReason)=>void=()=>{}) {
+  const seen=new Set<string>()
+  let failed=false
+  const blocked=(reason:ImageBlockReason)=>{onBlocked(reason);return new Response(JSON.stringify({error:{message:'Local image request blocked. Explicit user retry required.'}}),{status:400,headers:{'content-type':'application/json'}})}
+  return async (request:Request):Promise<Response>=>{
+    if(failed)return blocked('prior-failure')
+    // Includes tool schemas, historical text and base64 expansion, not just the
+    // original decoded picture sizes. Never transmit a larger vision payload.
+    const limit=12*1024*1024
+    const raw=await request.clone().arrayBuffer()
+    if(raw.byteLength>limit){failed=true;return blocked('budget')}
+    let body:{messages?:unknown,model?:unknown}
+    try{body=JSON.parse(new TextDecoder().decode(raw))}catch{failed=true;return blocked('invalid')}
+    if(!Array.isArray(body.messages)){failed=true;return blocked('invalid')}
+    // Keep only a transient digest; never log the body or image contents.
+    const hash=createHash('sha256').update(JSON.stringify([body.model,body.messages])).digest('hex')
+    if(seen.has(hash)){failed=true;return blocked('duplicate')}
+    seen.add(hash)
+    try{
+      const response=await send(request)
+      if(!response.ok){failed=true;return response}
+      if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))return response
+      const reader=response.body.getReader()
+      const stream=new ReadableStream<Uint8Array>({
+        async pull(controller){
+          try{
+            const next=await reader.read()
+            if(next.done){controller.close();reader.releaseLock()}
+            else controller.enqueue(next.value)
+          }catch(error){failed=true;controller.error(error)}
+        },
+        async cancel(reason){failed=true;try{await reader.cancel(reason)}catch{}finally{try{reader.releaseLock()}catch{}}}
+      })
+      return new Response(stream,{status:response.status,headers:response.headers})
+    }catch(error){failed=true;throw error}
+  }
+}
