@@ -11,6 +11,7 @@ import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,Retr
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
+import {ArtifactDock} from './artifact-ui.jsx'
 import {teamIssue,eligibleAgents} from './agent-roster.jsx'
 import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library,PermanentDeleteDialog} from './library.jsx'
@@ -23,7 +24,7 @@ import {MemoryRefs} from './project-memory.jsx'
 import {UsageHeatmap} from './usage-heatmap.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
-import {Settings,Users,Pin,Monitor,Globe2,GitBranch} from 'lucide-react'
+import {Settings,Users,Pin,Monitor,Globe2,GitBranch,PanelRight} from 'lucide-react'
 import {McpPanel} from './mcp-panel.jsx'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -520,6 +521,7 @@ function Desktop({state,run}){
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
   const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
+  const [artifactOwner,setArtifactOwner]=useState(null),artifactButton=useRef(null)
   const refs=state.imageDraft||[],docRefs=state.documentDraft||[]
   const documents=useDocumentComposer(s?.id,docRefs,validSessions),images=useImageComposer(s?.id,refs,ingestMixed,validSessions)
   const intakeLocks=useRef(new Set()),[intaking,setIntaking]=useState({})
@@ -590,6 +592,7 @@ function Desktop({state,run}){
   function showLibrary(mode){suspendNative(()=>{if(mode==='archive'){setPage('archive');setFeedback(null);return}setDestination(mode);focusSearch(n=>n+1);setFeedback(null);if(narrow)collapse(true)})}
   async function showBrowser(){
     if(!browserAllowed){navigate('interaction');return}
+    setArtifactOwner(null)
     setPage(null);setDestination(null);if(!browser?.open)setManualBrowser(true)
     if(browser?.open&&browser.visible===false)await run('interactionBrowser',{action:'focus'})
   }
@@ -600,7 +603,7 @@ function Desktop({state,run}){
   const canNavigateBrowser=!!browserAllowed&&(!state.busy||!!browser?.takeover)&&!state.approval
   async function browserLink(url){
     if(!canNavigateBrowser)return
-    if(await run('interactionBrowser',{action:browser?.open?'newTab':'open',url}))setDestination(null)
+    if(await run('interactionBrowser',{action:browser?.open?'newTab':'open',url})){setArtifactOwner(null);setDestination(null)}
   }
   useEffect(()=>{setManualBrowser(false)},[state.active,browserAllowed])
   useEffect(()=>{if(browser?.open)setManualBrowser(false)},[browser?.open])
@@ -641,7 +644,19 @@ function Desktop({state,run}){
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
   const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&(!reviewing||inlineReview)
-  useEffect(()=>{if(showDock&&viewportWidth<1240)collapse(true)},[showDock,viewportWidth])
+  const artifactScope=s?JSON.stringify([s.id,s.projectId||'',s.root||'']):null
+  const showArtifacts=!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
+  useEffect(()=>{setArtifactOwner(null)},[artifactScope])
+  function closeArtifacts(){setArtifactOwner(null);requestAnimationFrame(()=>artifactButton.current?.focus({preventScroll:true}))}
+  async function toggleArtifacts(){
+    if(showArtifacts){closeArtifacts();return}
+    const id=s?.id
+    if(browser?.embedded&&browser.open&&browser.visible!==false&&!await run('interactionBrowser',{action:'hide'}))return
+    if(!id||currentSession.current!==id)return
+    setManualBrowser(false);setArtifactOwner(artifactScope)
+    requestAnimationFrame(()=>document.getElementById('artifact-close')?.focus({preventScroll:true}))
+  }
+  useEffect(()=>{if((showDock||showArtifacts)&&viewportWidth<1240)collapse(true)},[showDock,showArtifacts,viewportWidth])
   const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
@@ -779,7 +794,7 @@ function Desktop({state,run}){
   const runningAnswer=running&&!state.localBusy?messages.findLast(m=>m.role==='assistant'&&m.turnId===state.tasks.find(t=>t.id===s.id)?.runId):null
   const activeTeamMode=running?(runningAnswer?.autoLimit?'auto':runningAnswer?.team?'manual':'off'):teamMode(team)
   const full=state.permission?.mode==='full'
-  return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')}>
+  return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')+(showArtifacts?' af-docked':'')}>
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
     <main className={view?'show-library':!messages.length?'new-conversation':'reading-conversation'}>
@@ -787,6 +802,7 @@ function Desktop({state,run}){
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
         <div className="header-tools"><button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
+        {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
         {s.root&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
       </header>
       {(background||state.awaiting)&&!reviewing&&<div className="job-strip" role="status">
@@ -846,6 +862,7 @@ function Desktop({state,run}){
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
     </main>
     {showDock&&<BrowserDock review={inlineReview?review:null} key={state.active} state={state} run={run} onHide={hideBrowser} onSettings={()=>navigate('interaction')}/>}
+    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root} overlay={viewportWidth<1000} close={closeArtifacts}/>}
     {taskTab&&<TaskCenter state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}
     {!inlineReview&&review}
     

@@ -27,6 +27,8 @@ import path from 'node:path'
 import {execute,cleanEnv,toolNames,mutatingTools} from './tools.mjs'
 import {undoFileChange} from './file-changes.mjs'
 import {captureRetraction,sealRetraction,invalidateRetraction,retractionView,buildRetractionPreview,confirmRetraction,dismissRetraction,normalizeRetractions} from './message-retraction.mjs'
+import {createArtifactBroker} from './artifact-broker.mjs'
+import {captureAppliedArtifact} from './artifact-registry.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
@@ -99,6 +101,7 @@ if(offlineTesting)fixtureTitleDefaults=true
 if(v6Testing&&['p71-schedules','p71-schedules-reopen','p71-schedules-clock'].includes(process.env.MANBO_V6_TEST_PHASE)){scheduleFixture=true;debugFixture=true}
 if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p72-artifacts','p72-artifacts-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
@@ -319,7 +322,15 @@ function state(){
     inspection:inspection?.binding===runtimeBinding(active())?{kind:inspection.kind,text:inspection.text}:null,
     changeNotice:changeNotice?.binding===runtimeBinding(active())?changeNotice.text:''}
 }
+let artifactBroker=null
+function artifactScope(validate=true){
+  const s=active()
+  if(!s||!db.key||s.archived||!s.root||!s.projectId||quitting||installHandoff||deletionInProgress||retractionInProgress)return null
+  if(validate&&!memoryScopeValid(s))return null
+  return {key:JSON.stringify([db.profile,s.projectId,s.id,s.root]),db,s,secrets:rosterSecrets()}
+}
 function update(){
+  artifactBroker?.audit()
   // Observe only admitted local jobs. This observer never dispatches another
   // update synchronously and excludes scheduled and unrelated local actions.
   taskNotices.observe()
@@ -830,6 +841,8 @@ async function resolveApproval(value){
 async function checkpointChange(j,item,receipt){
   if(!jobs.owns(j))return false
   storeChange(db,j.session,receipt)
+  // Optional verified postimage; failure never interferes with the durable undo journal.
+  if(receipt.state==='applied'&&receipt.kind!=='undo')try{captureAppliedArtifact(db,j.session,receipt,{secrets:rosterSecrets()})}catch{}
   item.changeId=receipt.id
   item.changeState=receipt.state
   if(receipt.state==='applying'||receipt.state==='rolling_back'){item.phase='executing';item.status=receipt.state==='applying'?'正在应用':'正在回滚'}
@@ -2303,6 +2316,18 @@ async function action(type,value){
     if(previousActiveId!==active()?.id||previousRoot!==active()?.root||previousProfile!==db.profile||previousLogged!==!!db.key)activateConfiguredPermission()
   }finally{doneChanging()}
 }
+ipcMain.handle('forge-artifacts',async(event,op,sessionId,payload)=>{
+  if(!win||win.isDestroyed()||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active||!artifactScope(true))return {error:'当前会话没有可用的项目成果'}
+  try{
+    artifactBroker??=createArtifactBroker({current:artifactScope,host:()=>win,dialog:trustedDialog,app,BrowserWindow,electronSession,Menu,
+      workerPath:path.join(app.getAppPath(),'document-worker.cjs'),protectedRoots:()=>[app.getAppPath(),path.dirname(process.execPath),store,globalSkillRoot,process.resourcesPath].filter(Boolean)})
+    return await artifactBroker.perform(op,sessionId,payload)
+  }catch(e){
+    const msg=String(e?.message||'')
+    // Never bubble up OS errors, canonical paths, raw file bytes or URLs.
+    return {error:msg.length<100&&/^[\p{Script=Han}A-Za-z0-9 ，、。：；（）/·]+$/u.test(msg)?msg:'成果暂不可用，请核对文件、版本和当前项目'}
+  }
+})
 ipcMain.handle('composer-references',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active)return {error:'引用请求来源无效'}
   const scope=currentReferenceScope()
@@ -2331,6 +2356,7 @@ ipcMain.handle('action',async(event,type,value,sessionId)=>{
 })
 app.on('window-all-closed',()=>app.quit())
 app.on('before-quit',event=>{
+  artifactBroker?.close()
   taskNotices.close();clearScheduleNotifications();clearTaskNoticeNavigation()
   updateScheduler.stop();if(app.isReady())powerMonitor.removeListener('resume',onPowerResume)
   softwareUpdates.close()
@@ -2415,7 +2441,8 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
-  if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})
+  if(v6Testing&&['p72-artifacts','p72-artifacts-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-artifacts.cjs'))({win,db,store,action,update,state,app})
+  else if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})
   else
   if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-reply.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-retract.cjs')({win,db,store,action,update,state,app,images,documents,save,confirmRetraction,buildRetractionPreview})

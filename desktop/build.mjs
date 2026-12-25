@@ -47,6 +47,7 @@ if(packaging){
   finally{unlinkSync(entry)}
   const bundle=readFileSync('build/main.cjs','utf8')
   if(!fixture&&['MANBO_INSTALLER_FIXTURE_REPORT','installer-fixture.mjs'].some(marker=>bundle.includes(marker)))throw Error('Installer fixture leaked into production')
+  if(['verify-artifacts.cjs','p72-artifacts-reopen','P72_ARTIFACTS_OK'].some(marker=>bundle.includes(marker)))throw Error('Artifact acceptance fixture leaked into production')
   if(['verify-p70-notifications.cjs','P70 NOTIFICATIONS ACCEPTANCE OK','P70 NOTIFICATIONS REOPEN ACCEPTANCE OK','p70-notifications-reopen'].some(marker=>bundle.includes(marker)))throw Error('Task-notification acceptance fixture leaked into production')
   if(['verify-p69-delete.cjs','P69 DELETE ACCEPTANCE OK','P69 DELETE REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Deletion acceptance fixture leaked into production')
   if(['verify-p693-references.cjs','P693 REFERENCES ACCEPTANCE OK','P693 REFERENCES REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Quick-reference acceptance fixture leaked into production')

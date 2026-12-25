@@ -7,3 +7,5 @@ third_party/pdfjs-dist-6.5.438/LICENSE_CMAPS whitespace=-blank-at-eol
 # Preserve exact upstream license text bytes.
 third_party/pdfjs-dist-6.5.438/LICENSE_OPENJPEG whitespace=-blank-at-eol
 third_party/pdfjs-dist-6.5.438/LICENSE_QCMS whitespace=-blank-at-eol
+# Preserve the exact Liberation upstream license bytes in published notices.
+third_party/pdfjs-dist-6.5.438/LICENSE_LIBERATION whitespace=-blank-at-eol

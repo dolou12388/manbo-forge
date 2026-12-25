@@ -1,6 +1,15 @@
 const {contextBridge,ipcRenderer}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
+  // Main owns paths, trusted versions, native dialogs and export bytes.
+  artifacts:{
+    list:s=>ipcRenderer.invoke('forge-artifacts','list',s,{}),
+    pick:s=>ipcRenderer.invoke('forge-artifacts','pick',s,{}),
+    preview:(s,id,versionId,page=1)=>ipcRenderer.invoke('forge-artifacts','preview',s,{id,versionId,page}),
+    compare:(s,id,fromVersionId,toVersionId)=>ipcRenderer.invoke('forge-artifacts','compare',s,{id,fromVersionId,toVersionId}),
+    open:(s,id,versionId,page=1)=>ipcRenderer.invoke('forge-artifacts','open',s,{id,versionId,page}),
+    export:(s,id,versionId)=>ipcRenderer.invoke('forge-artifacts','export',s,{id,versionId})
+  },
   // Only scoped, opaque picker handles. Main validates all request fields,
   // workspace paths, active identity and enabled local command metadata.
   references:{
