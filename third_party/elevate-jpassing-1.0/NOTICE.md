@@ -1,0 +1,2 @@
+Elevate Application 1.0.0.2894. Copyright (C) 2007 Johannes Passing (upstream executable version resource). The author distributes the source under the MIT license, reproduced verbatim in Elevate-MIT-upstream.txt. Upstream: https://github.com/jpassing/elevate/tree/d5cfc93d1ce06844a39d1a334a7a8081d26b6204
+The official NSIS bundle includes elevate.exe; the installed helper is bit-identical to the bundled helper (SHA256 9B1FBF0C11C520AE714AF8AA9AF12CFD48503EEDECD7398D8992EE94D1B4DC37).
