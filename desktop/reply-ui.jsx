@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {Reply,CornerUpLeft,RotateCcw,X,AlertCircle,ChevronRight,FileText,LoaderCircle} from 'lucide-react'
+import {Reply,CornerUpLeft,RotateCcw,X,AlertCircle,ChevronRight,FileText,LoaderCircle,Pencil} from 'lucide-react'
 import {messageTime} from './message-time.mjs'
 import {referenceBinding} from './prompt-references.mjs'
 
@@ -50,17 +50,38 @@ export function HistoryReply({value,jump,reselect,canReselect=false}){
     {value.available&&canReselect&&<button type="button" className="reply-reselect" title="重新引用这条消息，不会发送" aria-label="重新引用原消息" onClick={()=>reselect(value.index)}><CornerUpLeft/></button>}
   </div>
 }
-export function MessageActions({message,index,target,onReply,retraction,onRetract,locked}){
+export function MessageActions({message,index,target,onReply,retraction,onRetract,locked,onEdit,editBlocked}){
   const time=messageTime(message)
   if(!target&&!retraction&&!time)return null
   const reason=retraction?.reason||'当前不可撤回'
   return <div className="message-actions">
     {time&&<time dateTime={time.iso}>{time.label}</time>}
     {target&&<button type="button" aria-label="回复此消息" title="回复此消息" data-message-reply={index} onClick={()=>onReply(index)}><Reply/></button>}
+    {message?.role==='user'&&target&&onEdit&&<button type="button" aria-label="修改此消息" title={editBlocked?'请先结束任务或处理待发送修改':'修改此消息'} data-message-edit={index} disabled={editBlocked} onClick={()=>onEdit(index)}><Pencil/></button>}
     {retraction&&<button type="button" aria-label="撤回本轮消息" title={retraction.available&&!locked?'撤回本轮消息并检查文件变更':reason} data-retract-turn={retraction.turnId} disabled={!retraction.available||locked||retraction.busy} onClick={()=>onRetract(retraction.turnId)}><RotateCcw/></button>}
   </div>
 }
-export function RetractionDialog({sessionId,turnId,state,run,close}){
+export function MessageEditor({edit,onChange,onCancel,onSubmit,onAppend,disabled,stale}){
+  const field=useRef(null)
+  useEffect(()=>{field.current?.focus();field.current?.setSelectionRange(edit.text.length,edit.text.length)},[])
+  return <div className="message-editor">
+    <textarea ref={field} rows={4} maxLength={24000} aria-label="修改问题" value={edit.text} onChange={e=>onChange(e.target.value)} disabled={edit.pending} onKeyDown={e=>{if(e.key==='Escape'&&!edit.pending){e.preventDefault();onCancel()}}}/>
+    {edit.mode==='append'&&<small>保留原消息、后续对话及原附件，仅将修改后的文字作为新消息发送。</small>}
+    {stale&&<small role="status">会话状态已变化，请复制内容后重新选择原消息。</small>}
+    {edit.error&&<small role="alert" className="reply-error">{edit.error}</small>}
+    <div className="message-editor-actions"><button type="button" id="message-edit-cancel" onClick={onCancel} disabled={edit.pending}>取消</button>{edit.mode==='replace'&&edit.error&&<button type="button" id="message-edit-append" title="保留原消息和文件，仅发送编辑后的文字" onClick={onAppend} disabled={disabled||stale||edit.pending}>作为新消息发送</button>}<button type="button" id="message-edit-submit" onClick={onSubmit} disabled={disabled||stale||edit.pending||!edit.text.trim()||edit.text.trim()===edit.original.trim()}>{edit.pending?'正在提交…':edit.mode==='replace'?'保存并提交':'作为新消息发送'}</button></div>
+  </div>
+}
+export function PendingMessageEdit({pending,run,blocked}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function invoke(type){if(busy||blocked)return;setBusy(true);setError('');try{await run(type,pending.id,setError)}finally{setBusy(false)}}
+  return <div className="pending-message-edit" role="group" aria-label="待重新发送的修改">
+    <strong>原轮已撤回，修改待重新发送</strong><textarea aria-label="待发修改内容" value={pending.text} readOnly rows={3}/>
+    {error&&<small role="alert" className="reply-error">{error}</small>}
+    <div className="message-editor-actions"><button type="button" id="edit-discard" onClick={()=>invoke('editDiscard')} disabled={busy||blocked}>取消重发</button><button type="button" id="edit-retry" onClick={()=>invoke('editRetry')} disabled={busy||blocked}>重新发送</button></div>
+  </div>
+}
+export function RetractionDialog({sessionId,turnId,state,run,close,edit,finish,onEditError}){
   const preview=state.retractPreview?.turnId===turnId?state.retractPreview:null
   const row=state.messageRetraction?.turnId===turnId?state.messageRetraction:null
   const [pending,setPending]=useState(false)
@@ -69,14 +90,15 @@ export function RetractionDialog({sessionId,turnId,state,run,close}){
   useEffect(()=>{live.current=true;focus.current?.focus();return()=>{live.current=false}},[])
   const recovery=preview?.recovery||row?.recovery
   const canConfirm=!!preview?.token&&!!preview?.revision&&!pending&&recovery!=='unknown'
+  const complete=()=>{finish?.();close()}
   async function invoke(type,value,finish=false){
     if(pending||state.active!==sessionId)return
     setPending(true);setError('')
     try{
-      if(await run(type,value,e=>live.current&&setError(e))&&finish&&live.current)close()
+      if(await run(type,value,e=>{if(live.current)setError(e);if(edit)onEditError?.(e)})&&finish){if(type==='editConfirm'&&edit)complete();else if(live.current)close()}
     }finally{if(live.current)setPending(false)}
   }
-  function confirm(){if(canConfirm)invoke('retractConfirm',{turnId,revision:preview.revision,token:preview.token},true)}
+  function confirm(){if(canConfirm)invoke(edit?'editConfirm':'retractConfirm',{turnId,revision:preview.revision,token:preview.token,...(edit?{text:edit.text,sourceToken:edit.sourceToken}:{})},true)}
   function dismiss(){const revision=preview?.revision||row?.revision;if(recovery&&revision)invoke('retractDismiss',{turnId,revision},true)}
   function modalKey(e){
     if(e.key==='Escape'&&!pending){e.preventDefault();e.stopPropagation();close();return}
@@ -89,9 +111,10 @@ export function RetractionDialog({sessionId,turnId,state,run,close}){
   const files=Array.isArray(preview?.files)?preview.files:[]
   return <div className="shade" onKeyDown={modalKey}>
     <article ref={dialog} className="reply-retract-dialog" role="dialog" aria-modal="true" aria-labelledby="retract-title">
-      <header><strong id="retract-title">{recovery?'核对撤回结果':'撤回本轮消息'}</strong><button type="button" ref={focus} className="icon-btn" aria-label="关闭撤回窗口" disabled={pending} onClick={close}><X/></button></header>
+      <header><strong id="retract-title">{edit?'修改并重新提交':recovery?'核对撤回结果':'撤回本轮消息'}</strong><button type="button" ref={focus} className="icon-btn" aria-label="关闭撤回窗口" disabled={pending} onClick={close}><X/></button></header>
       <div className="retract-body">
         <p className="retract-warning"><AlertCircle/>已发送至模型的数据、网络请求及其他外部操作无法撤回。本轮文件变更只在核对通过后回滚。</p>
+        {edit&&<p className="edit-confirm-text">撤回本轮及其已核实的文件变更后，重新发送修改后的问题。<span>{edit.text}</span></p>}
         {preview?<><div className="retract-file-heading"><strong>{files.length?files.length+' 项文件变更':'无需回滚文件'}</strong>{preview.alreadyUndone>0&&<small>已撤销 {preview.alreadyUndone} 项</small>}</div>
           {!!files.length&&<ul className="retract-files">{files.map((file,i)=><li key={file.path+':'+i}><details><summary><FileText/><span>{file.path}</span><small>{({restore:'恢复',remove:'移除',recreate:'重建'})[file.operation]||'核对'}</small><ChevronRight/></summary>{file.stats&&<p className="retract-stats">+{file.stats.added??0} / −{file.stats.removed??0}</p>}<pre>{file.diff||'无可显示的文本差异'}</pre></details></li>)}</ul>}
           {typeof preview.warning==='string'&&preview.warning&&<p className="retract-note">{preview.warning}</p>}</>:<p className="retract-note">{row?.reason||'正在核对本轮操作与文件。'}</p>}
@@ -100,7 +123,7 @@ export function RetractionDialog({sessionId,turnId,state,run,close}){
       </div>
       <footer><button type="button" disabled={pending} onClick={close}>取消</button>
         {recovery&&<button id="retract-dismiss" type="button" disabled={pending||!(preview?.revision||row?.revision)} onClick={dismiss}>保留会话与现有文件</button>}
-        {!preview&&!recovery?<button id="retract-refresh" type="button" disabled={pending||!row?.available} onClick={()=>invoke('retractPreview',{turnId})}>重新核对</button>:<button id="retract-confirm" type="button" className="danger" disabled={!canConfirm} onClick={confirm}>{pending?<LoaderCircle className="spin"/>:recovery==='finalize'?'完成撤回记录':'确认撤回'}</button>}
+        {!preview&&!recovery?<button id="retract-refresh" type="button" disabled={pending||!row?.available} onClick={()=>invoke('retractPreview',{turnId})}>重新核对</button>:<button id="retract-confirm" type="button" className="danger" disabled={!canConfirm} onClick={confirm}>{pending?<LoaderCircle className="spin"/>:edit?'确认并重新发送':recovery==='finalize'?'完成撤回记录':'确认撤回'}</button>}
       </footer>
     </article>
   </div>

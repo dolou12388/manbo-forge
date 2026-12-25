@@ -6,7 +6,8 @@ import {documentSendIssue,isImageFile,planAttachments} from './document-input.mj
 import {useAttachmentDrop} from './attachment-drop.jsx'
 import {useReferenceDraft,usePromptPicker,PromptPicker,ReferenceDraftChips,HistoryReferences} from './composer-reference-picker.jsx'
 import {directCommand,referenceSendIssue} from './prompt-references.mjs'
-import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,RetractionDialog} from './reply-ui.jsx'
+import {editMode} from './message-edit.mjs'
+import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,RetractionDialog,MessageEditor,PendingMessageEdit} from './reply-ui.jsx'
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
@@ -192,7 +193,7 @@ function ChangeSummary({items,changes,run,turnKey,setView}){
     {row.c.files.map(f=><div key={f.path}><span>{f.path}</span>{f.stats&&<small><b>+{f.stats.added}</b> −{f.stats.removed}</small>}</div>)}
   </div>)}</div>
 }
-function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph}){
+function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -203,11 +204,11 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     card.focus({preventScroll:true})
     card.scrollIntoView({block:'nearest'})
   }
-  if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}><div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/>{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
+  if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}>{editor?<MessageEditor {...editor}/>:<div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/>{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
     {!!m.documents?.length&&<HistoryDocuments refs={m.documents} sessionId={sessionId} turnId={m.turnId} reuse={reuseDocument} preview={previewDocument} blocked={attachmentBlocked}/>}
     <HistoryReferences refs={m.references}/>
 
-    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div><MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply}/></div>
+    {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div>}{!editor&&<MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked} onEdit={onEdit} editBlocked={editBlocked}/>}</div>
   const items=m.tools||[]
   return <section className="answer" data-run={m.turnId} data-message-index={messageIndex} tabIndex={-1}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
@@ -546,6 +547,8 @@ function Desktop({state,run}){
   const visibleTeamConfig=teamConfig?.sessionId===s?.id&&!state.approval?teamConfig:null
   const visibleDelete=deletion&&!state.approval?deletion:null
   const [retractOpen,openRetraction]=useState(null)
+  const [editDrafts,setEditDrafts]=useState({})
+  const editDraft=s&&editDrafts[s.id]
   const visibleRetract=retractOpen?.sessionId===s?.id&&!state.approval?retractOpen:null
   function previewImage(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setLightbox({sessionId:id,ref,index})})}
   function previewDocument(ref,index){const id=s?.id;suspendNative(()=>{if(currentSession.current===id)setDocumentPreview({sessionId:id,ref,index})})}
@@ -654,6 +657,29 @@ function Desktop({state,run}){
     const target=feed.current?.querySelector('[data-message-index="'+index+'"]')
     if(target){follow.current=false;target.scrollIntoView({block:'center'});target.focus({preventScroll:true})}
   }
+  const canEdit=!!s&&!locked&&modelReady&&!state.messageRetraction?.busy&&!state.pendingMessageEdit&&!attachmentWorking&&!sendLocks.current.has(s.id)
+  function patchEdit(id,patch){setEditDrafts(prev=>prev[id]?{...prev,[id]:{...prev[id],...patch}}:prev)}
+  function clearEdit(id){setEditDrafts(prev=>{const next={...prev};delete next[id];return next})}
+  function selectEdit(index){
+    if(!canEdit||editDraft)return
+    const m=s.messages?.[index],target=state.replyTargets?.[index],mode=editMode(s.messages,index,state.messageRetraction)
+    if(!target||!mode)return
+    const text=String(m.text||'')
+    setEditDrafts(prev=>({...prev,[s.id]:{index,token:target.token,turnId:m.turnId,mode,original:text,text,pending:false,error:''}}))
+  }
+  const staleEdit=!!editDraft&&(state.replyTargets?.[editDraft.index]?.token!==editDraft.token||(!state.messageRetraction?.busy&&editMode(s.messages,editDraft.index,state.messageRetraction)!==editDraft.mode))
+  async function submitEdit(asNew=false){
+    const id=s?.id,d=editDraft
+    if(!canEdit||!d||d.pending||staleEdit||!d.text.trim()||d.text.trim()===d.original.trim()||sendLocks.current.has(id))return
+    if(d.mode==='replace'&&!asNew){
+      openRetraction({sessionId:id,turnId:d.turnId,edit:{text:d.text,sourceToken:d.token}})
+      await run('retractPreview',{turnId:d.turnId},message=>patchEdit(id,{error:message}))
+    }else{
+      sendLocks.current.add(id);patchEdit(id,{pending:true,error:''})
+      try{if(await run('editAppend',{sourceToken:d.token,text:d.text},message=>patchEdit(id,{error:message})))clearEdit(id)}
+      finally{sendLocks.current.delete(id);patchEdit(id,{pending:false})}
+    }
+  }
   async function requestRetraction(turnId){
     const row=state.messageRetraction
     if(!s||row?.turnId!==turnId||(!row.available&&!row.recovery))return
@@ -712,7 +738,7 @@ function Desktop({state,run}){
   const replyIssue=replySendIssue(replyDraft.target,command,team.enabled||team.auto)
   async function send(){
     const id=s?.id,stamp=version.current.get(id)||0
-    if(!id||locked||visibleRetract||picker.open||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||refIssue||replyIssue||graphProblem||sendLocks.current.has(id))return
+    if(!id||locked||visibleRetract||state.pendingMessageEdit||editDraft?.pending||picker.open||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||refIssue||replyIssue||graphProblem||sendLocks.current.has(id))return
     sendLocks.current.add(id)
     const clearSentText=()=>{if(validSessionsRef.current.has(id)&&(version.current.get(id)||0)===stamp)setDrafts(previous=>(previous[id]||'')===text?{...previous,[id]:''}:previous)}
     try{
@@ -777,13 +803,14 @@ function Desktop({state,run}){
             <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
         </div>:<div className="thread">{messages.map((m,i)=>{
           const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
-          return <Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='assistant'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+          return <Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} onEdit={selectEdit} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
         })}</div>}
       </section>
       <div className="bottom">
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
+        {state.pendingMessageEdit&&<PendingMessageEdit key={state.pendingMessageEdit.id} pending={state.pendingMessageEdit} blocked={locked||attachmentWorking||state.messageRetraction?.busy} run={run}/>}
         {state.messageRetraction?.recovery&&<div className="resume-notice" role="status"><span><AlertCircle/>上次撤回结果需要核对。</span><button id="retract-recovery" onClick={()=>requestRetraction(state.messageRetraction.turnId)}>核对结果</button></div>}
         {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
         <div className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
@@ -811,7 +838,7 @@ function Desktop({state,run}){
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
             <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
-            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
+            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止'):'发送'} aria-label={running?'停止任务':'发送消息'} disabled={state.stopping||(!locked&&(!!state.pendingMessageEdit||!!editDraft?.pending||!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
         {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'高风险操作及读取本地指令后的写入、终端仍需批准。':s.recoveryAvailable?'恢复期间按默认权限执行。':'已设置完整访问，连接项目后生效。'}</div>}
@@ -835,7 +862,7 @@ function Desktop({state,run}){
     {visibleTeamConfig&&<TeamConfigDialog key={visibleTeamConfig.sessionId+':'+visibleTeamConfig.mode} mode={visibleTeamConfig.mode} close={()=>setTeamConfig(null)} configure={configureTeam}/>}
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
     {visibleDelete&&<PermanentDeleteDialog key={visibleDelete.id} target={visibleDelete} state={deletionState} run={navRun} close={()=>setDeletion(null)}/>}
-    {visibleRetract&&<RetractionDialog key={visibleRetract.sessionId+':'+visibleRetract.turnId} sessionId={visibleRetract.sessionId} turnId={visibleRetract.turnId} state={state} run={run} close={()=>openRetraction(null)}/>}
+    {visibleRetract&&<RetractionDialog key={visibleRetract.sessionId+':'+visibleRetract.turnId} sessionId={visibleRetract.sessionId} turnId={visibleRetract.turnId} state={state} run={run} edit={visibleRetract.edit} finish={()=>clearEdit(visibleRetract.sessionId)} onEditError={error=>patchEdit(visibleRetract.sessionId,{error})} close={()=>openRetraction(null)}/>}
     <TaskProgressNotices state={state} run={run} visit={visit}/>
   </div>
 }

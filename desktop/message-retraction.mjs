@@ -1,3 +1,4 @@
+import {pendingEditScope} from './message-edit.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import fs from 'node:fs'
 import {keyProfile,snapshotFor,validTransfer,redactValue} from './runtime-state.mjs'
@@ -211,7 +212,7 @@ function finalizedSession(s,validated){
   return next
 }
 function candidateDB(db,s,next){return {...db,sessions:db.sessions.map(x=>x===s?next:x)}}
-export async function confirmRetraction({db,s,value,preview,save,workspaceAllowed=true,stillValid=()=>true,signal=new AbortController().signal}){
+export async function confirmRetraction({db,s,value,preview,save,workspaceAllowed=true,stillValid=()=>true,signal=new AbortController().signal,replacement=null}){
   check(exact(value,['turnId','revision','token'])&&tokenOK(value.token)&&preview&&value.token===preview.token&&value.revision===preview.revision&&value.turnId===preview.turnId&&Date.now()-preview.createdAt<=120000&&Date.now()>=preview.createdAt,'撤回确认已过期，请重新预览')
   check(sameScope(preview.scope,scope(db,s,workspaceAllowed))&&revision(s)===value.revision&&stillValid())
   const validated=validateTurn(db,s,workspaceAllowed),base=hash([validated.cp.seal,validated.receipts])
@@ -255,7 +256,9 @@ export async function confirmRetraction({db,s,value,preview,save,workspaceAllowe
   // For completed file transaction, confirm the exact post-image again just
   // before committing the detached message/checkpoint update.
   if(s.retractJournal?.receipt?.state==='applied')verifyTurnRollback(s.root,s.retractJournal.receipt,s.retractJournal.unchangedChecks)
-  const next=finalizedSession(s,validated),candidate=candidateDB(db,s,next)
+  const next=finalizedSession(s,validated)
+  if(replacement)next.pendingMessageEdit={...replacement,scope:pendingEditScope(next)}
+  const candidate=candidateDB(db,s,next)
   if(!await save(true,candidate))throw Error(s.retractJournal?'文件恢复已记录，但消息保存失败。原消息保留，可重新预览后仅完成撤回。':'消息保存失败，原会话已保留')
   check(db.sessions.includes(s),'会话状态意外变化')
   db.sessions=candidate.sessions

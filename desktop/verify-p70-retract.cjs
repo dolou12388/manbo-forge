@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict')
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{pathToFileURL}=require('node:url')
 const {dialog,shell}=require('electron')
-module.exports=async({win,db,store,action,update,state,app,images,documents})=>{
+module.exports=async({win,db,store,action,update,state,app,images,documents,save,confirmRetraction,buildRetractionPreview})=>{
   const phase=process.env.MANBO_V6_TEST_PHASE,key='offline-fixture-key',other='offline-fixture-key-B',model='fixture-retract-p70'
   const base=path.join(path.dirname(store),path.basename(store)+'-retract-workspace'),root=path.join(base,'Project'),evidence=path.join(path.dirname(store),path.basename(store)+'-retract-evidence')
   fs.mkdirSync(evidence,{recursive:true})
@@ -54,6 +54,65 @@ module.exports=async({win,db,store,action,update,state,app,images,documents})=>{
     for(const privateText of [key,'P70_RETRACT_LATEST_ANSWER','P70_RETRACT_PRIVATE_DOC','P70_RETRACT_FOREIGN_OK'])assert.ok(!encrypted.includes(Buffer.from(privateText)))
     fs.writeFileSync(path.join(evidence,phase+'.json'),JSON.stringify({checks,titleCalls,network},null,2))
   }
+  async function fillEdit(text){
+    const sel='textarea[aria-label="修改问题"]'
+    await until(()=>js('!!document.querySelector('+JSON.stringify(sel)+')'),'in-place editor')
+    await js('(()=>{const e=document.querySelector('+JSON.stringify(sel)+');e.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+JSON.stringify(text)+');e.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await until(()=>js('document.querySelector('+JSON.stringify(sel)+').value==='+JSON.stringify(text)),'edited question')
+  }
+  async function waitEditedTurn(expected,approvals=0){
+    const accepted=new Set()
+    await until(async()=>{
+      const row=state().approval
+      if(row&&!accepted.has(row.id)){assert.equal(row.kind,'file');accepted.add(row.id);await click('#allow')}
+      return !state().tasks.length&&active().messages.at(-1)?.text===expected
+    },'edited model answer '+expected)
+    assert.equal(accepted.size,approvals)
+  }
+  async function testEdit(){
+    await act('projectNew',active().projectId);await act('model',model);await act('autoSessionTitles',false)
+    const editId=db.active
+    fs.writeFileSync(file('edit.txt'),'before');fs.writeFileSync(file('edit-conflict.txt'),'seed')
+    await send('P702_EDIT_SEED')
+    await send('P702_EDIT_ORIGINAL',1)
+    assert.equal(read('edit.txt'),'from original')
+    const original=structuredClone(active().messages),count=original.length,index=count-2
+    await fill('普通未发送草稿')
+    await documents.perform('import',editId,{name:'edit-draft.txt',bytes:Buffer.from('P702_DRAFT_PRIVATE')});update()
+    const draftId=active().documentDraft[0].id
+    await click('[data-message-edit="'+index+'"]');await fillEdit('cancel this edit')
+    await click('#message-edit-cancel')
+    assert.deepEqual(active().messages,original);assert.equal(read('edit.txt'),'from original')
+    await click('[data-message-edit="'+index+'"]');await fillEdit('P702_EDIT_REPLACEMENT')
+    await click('#message-edit-submit');await until(()=>state().retractPreview?.turnId===original.at(-1).turnId,'editing preview')
+    assert.equal(read('edit.txt'),'from original');assert.deepEqual(active().messages,original)
+    await snap('edit-confirm');await close()
+    assert.equal(await js('document.querySelector("textarea[aria-label=\\\"修改问题\\\"]").value'),'P702_EDIT_REPLACEMENT')
+    await click('#message-edit-submit');await until(()=>state().retractPreview?.turnId===original.at(-1).turnId,'retry editing preview')
+    await click('#retract-confirm');await waitEditedTurn('P702_EDIT_NEW_ANSWER',1)
+    await until(()=>js('!document.querySelector(".message-editor")&&!document.querySelector(".reply-retract-dialog")'),'new message replaces original')
+    assert.equal(active().messages.length,count);assert.equal(active().messages[index].text,'P702_EDIT_REPLACEMENT');assert.notEqual(active().messages[index].turnId,original[index].turnId);assert.equal(read('edit.txt'),'from replacement')
+    assert.equal(active().documentDraft[0].id,draftId);assert.ok(!active().messages[index].documents);assert.equal(await js('document.querySelector(".composer textarea").value'),'普通未发送草稿')
+    await documents.perform('draft',editId,[]);update()
+    pass('P702 edit cancellation + preview cancel retain original files and native history; confirmed editing restores original checkpoint and uses normal new approval, unrelated composer text and private attachment untouched')
+    const conflict=await send('P702_EDIT_CONFLICT',1),conflictIndex=active().messages.length-2
+    await click('[data-message-edit="'+conflictIndex+'"]');await fillEdit('P702_EDIT_REPLACEMENT')
+    await click('#message-edit-submit');await until(()=>state().retractPreview?.turnId===conflict.turnId,'edit conflict preview')
+    fs.writeFileSync(file('edit-conflict.txt'),'external')
+    await click('#retract-confirm')
+    await until(()=>js('!!document.querySelector(".reply-retract-dialog [role=alert]")'),'edit conflict reported')
+    assert.equal(read('edit-conflict.txt'),'external');assert.equal(active().messages.at(-1).turnId,conflict.turnId)
+    await close();assert.equal(await js('document.querySelector("textarea[aria-label=\\\"修改问题\\\"]").value'),'P702_EDIT_REPLACEMENT')
+    await click('#message-edit-cancel')
+    const prefix=structuredClone(active().messages)
+    await click('[data-message-edit="0"]');await fillEdit('P702_EDIT_APPEND')
+    assert.match(await js('document.querySelector(".message-editor").innerText'),/作为新消息发送/)
+    await click('#message-edit-submit');await waitEditedTurn('P702_EDIT_APPEND_OK')
+    assert.deepEqual(active().messages.slice(0,prefix.length),prefix);assert.equal(active().messages.length,prefix.length+2)
+    assert.equal(read('edit-conflict.txt'),'external')
+    pass('P702 edit rejects external change after preview, keeps local draft; earlier-question edit appends only after explicit confirmation and preserves subsequent transcript and external file')
+    return {editId,editNative:active().native.data.info.id,editStamps:active().messages.map(m=>m.createdAt??m.startedAt)}
+  }
   const sha=x=>createHash('sha256').update(x).digest('hex')
   const scopeDir=(s,kind)=>path.join(store,kind==='image'?'user-images':'user-documents',sha((kind==='image'?'manbo-attachments-v1\0':'manbo-documents-v1\0')+JSON.stringify([db.profile,s.projectId||'',s.id,s.root||''])))
   if(phase==='p70-retract-reopen'){
@@ -69,6 +128,24 @@ module.exports=async({win,db,store,action,update,state,app,images,documents})=>{
     await send('P70_RETRACT_REOPEN')
     assert.equal(active().messages.at(-1).text,'P70_RETRACT_REOPEN_OK')
     pass('cold restart keeps exact encrypted native history; stale token and modified conflict file cannot be restored; subsequent real SDK context excludes revoked turn')
+    await act('select',r.editId)
+    assert.equal(active().native.data.info.id,r.editNative)
+    assert.deepEqual(active().messages.map(m=>m.createdAt??m.startedAt),r.editStamps)
+    assert.ok(active().messages.some(m=>m.text==='P702_EDIT_REPLACEMENT')&&!active().messages.some(m=>m.text==='P702_EDIT_ORIGINAL'))
+    await send('P702_EDIT_REOPEN')
+    assert.equal(active().messages.at(-1).text,'P702_EDIT_REOPEN_OK')
+    pass('P702 cold restart preserves edited local timeline and actual restored-and-continued SDK context')
+    await act('select',r.pendingId)
+    assert.equal(active().pendingMessageEdit.id,r.pendingToken)
+    assert.equal(active().messages.length,2)
+    await until(()=>js('!!document.querySelector("#edit-retry")'),'durable retry card on cold start')
+    assert.ok(await js('document.querySelector("textarea[aria-label=\\\"待发修改内容\\\"]").value==="P702_PENDING_RETRY"'))
+    await assert.rejects(action('send','P702_PENDING_RETRY'))
+    await click('#edit-retry');await waitEditedTurn('P702_PENDING_RETRY_OK')
+    assert.equal(active().messages.length,4);assert.equal(active().pendingMessageEdit,undefined)
+    await assert.rejects(action('editRetry',r.pendingToken))
+    pass('P702 durable rollback transaction saved before a synthetic interruption; real cold start does not send; explicit retry sends once and stale retry is rejected')
+    await act('select',r.id)
     await act('logout');await act('login',other);assert.ok(active().messages.some(m=>m.text==='P70_RETRACT_FOREIGN_OK'));assert.ok(!active().messages.some(m=>m.text==='P70_RETRACT_PRIOR_ANSWER'))
     pass('foreign account retained its independent history across cold restart')
     writeReport();console.log('P70 RETRACT REOPEN ACCEPTANCE OK');app.quit();return
@@ -140,6 +217,17 @@ module.exports=async({win,db,store,action,update,state,app,images,documents})=>{
   await assert.rejects(action('retractConfirm',stale))
   assert.equal(active().messages.at(-1).turnId,conflict.turnId)
   pass('external modification after preview cancels all work; account switch rejects prior owner preview/confirmation, independent thread retained')
-  fs.writeFileSync(path.join(evidence,'resume.json'),JSON.stringify({owner,id,nativeID:active().native.data.info.id,conflictTurn:conflict.turnId,stale}))
+  const editEvidence=await testEdit()
+  // Emulate a crash exactly between the real durable rollback transaction and
+  // the new model admission (same transaction implementation as editConfirm).
+  await act('projectNew',active().projectId);await act('model',model);await act('autoSessionTitles',false)
+  await send('P702_EDIT_SEED');const stopped=await send('P702_PENDING_ORIGINAL')
+  const pendingId=db.active,pendingToken=require('node:crypto').randomUUID(),pre=buildRetractionPreview(db,active(),{turnId:stopped.turnId})
+  const {turnId,revision,token}=pre.view
+  await confirmRetraction({db,s:active(),value:{turnId,revision,token},preview:pre.internal,save,replacement:{id:pendingToken,text:'P702_PENDING_RETRY'}})
+  assert.equal(active().messages.length,2);assert.equal(active().pendingMessageEdit.id,pendingToken)
+  Object.assign(editEvidence,{pendingId,pendingToken})
+  await act('select',id)
+  fs.writeFileSync(path.join(evidence,'resume.json'),JSON.stringify({...editEvidence,owner,id,nativeID:active().native.data.info.id,conflictTurn:conflict.turnId,stale}))
   writeReport();console.log('P70 RETRACT ACCEPTANCE OK');app.quit()
 }

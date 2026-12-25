@@ -1192,3 +1192,18 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .reply-retract-dialog footer .danger{color:#fff;background:#b6533b;border-color:#b6533b}
 .reply-retract-dialog footer button:disabled{opacity:.55}
 .reply-retract-dialog footer button:not(:disabled):hover{filter:brightness(.95)}
+
+/* Inline question editing shares the original message alignment, not the composer. */
+.user-wrap:has(.message-editor){justify-content:flex-end;margin-bottom:29px}
+.message-editor{width:min(100%,600px);min-width:0;background:#f2f4f1;border:1px solid #dadfd7;border-radius:14px;padding:11px 14px;color:#30362f}
+.message-editor textarea,.pending-message-edit textarea{width:100%;resize:vertical;min-height:80px;max-height:45vh;border:0;background:transparent;color:inherit;font:inherit;line-height:1.55;padding:5px;outline-offset:2px}
+.message-editor small,.pending-message-edit small{font-size:12px;color:#626d61;display:block;margin:5px 0}
+.message-editor-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
+.message-editor-actions button{border:1px solid #cdd4ca;border-radius:7px;background:#fff;padding:5px 12px;font:inherit;font-size:13px;color:#414940}
+.message-editor-actions button:last-child{background:#3d4e3c;border-color:#3d4e3c;color:#fff}
+.message-editor-actions button:disabled{opacity:.45}
+.message-editor-actions button:focus-visible{outline:2px solid #698875;outline-offset:2px}
+.pending-message-edit{padding:9px 12px;border:1px solid #d4ded1;border-radius:10px;background:#f6f8f5;margin-bottom:8px}
+.edit-confirm-text{font-size:13px;line-height:1.6}
+.edit-confirm-text span{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;padding:8px 10px;background:#f5f6f4;border-radius:6px}
+@media (hover:none),(pointer:coarse){.message-actions button[data-message-edit]{height:36px;width:36px}}

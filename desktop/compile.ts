@@ -33,7 +33,7 @@ try{
     if(['fixture-refs-p693','P693_REFERENCE_TASK','P693_FILE_BODY'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Quick-reference fixture leaked into production worker')
     if(['fixture-graph-p70-','P70_GRAPH_T1_REPORT','P70_GRAPH_BUDGET_MUST_NOT_RUN'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Advanced collaboration fixture leaked into production worker')
     if(['fixture-reply-p70','P70_REPLY_SEED','P70_REPLY_SELECTED'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Message-reply fixture leaked into production worker')
-    if(['fixture-retract-p70','P70_RETRACT_CHANGE','P70_RETRACT_LATEST_ANSWER'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Message-retraction fixture leaked into production worker')
+    if(['fixture-retract-p70','P70_RETRACT_CHANGE','P70_RETRACT_LATEST_ANSWER','P702_EDIT_REPLACEMENT','P702_EDIT_NEW_ANSWER'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Message-retraction fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-context-p69'))||binary.includes(Buffer.from('P69_HIGH_USAGE'))||binary.includes(Buffer.from('P69_FAIL_COMPACT')))throw Error('Context acceptance fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-schedule-p71'))||binary.includes(Buffer.from('P71_SCHEDULE_MUST_NOT_RUN')))throw Error('Schedule acceptance fixture leaked into production worker')
     if(binary.includes(Buffer.from('fixture-doc-p682-')))throw Error('Document acceptance fixture leaked into production worker')

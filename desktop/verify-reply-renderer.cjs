@@ -68,6 +68,9 @@ async function testMessageFooter(){
  try{
    const labels=await js('Array.from(document.querySelectorAll("[data-message-index]"),e=>e.querySelector("time")?.textContent??null)')
    assert.deepEqual(labels,[null,'12月15日 20:35','12月15日 20:35','12月15日 20:36'])
+   assert.equal(await js('document.querySelectorAll(".user-wrap [data-message-edit]").length'),2)
+   assert.ok(await js('!!document.querySelector(".user-wrap[data-message-index=\\\"2\\\"] [data-retract-turn]")'))
+   assert.equal(await js('document.querySelectorAll(".answer [data-retract-turn],.answer [data-message-edit]").length'),0)
    for(const width of [1240,760]){
      win.setContentSize(width,width===760?620:790);await until(()=>js('innerWidth==='+width),'footer dimensions')
      if(await has('.rail-scrim'))await click('.rail-scrim')
@@ -89,7 +92,18 @@ async function testMessageFooter(){
        if(index===2){await shotFrame('message-hover-'+width);await mouse('mousePressed',btn.x,btn.y);await mouse('mouseReleased',btn.x,btn.y);await until(()=>has('.reply-draft'),'physical reply click');await click('#reply-cancel')}
        await mouse('mouseMoved',1,1);await until(()=>mode(index,false),'mouseout '+index)
        assert.deepEqual(await boxes(),geometry)
-       if(index===2)await shotFrame('message-idle-'+width)
+       if(index===2){
+         await shotFrame('message-idle-'+width)
+         const editBtn=await point('[data-message-edit="2"]',true)
+         const bubble=await point(rowsel(2)+' .user',true);const editTarget=await point('[data-message-edit="2"]')
+         await mouse('mouseMoved',bubble.x,bubble.y);await until(()=>mode(2,true),'edit hover')
+         await mouse('mouseMoved',editTarget.x,editTarget.y);await mouse('mousePressed',editTarget.x,editTarget.y);await mouse('mouseReleased',editTarget.x,editTarget.y)
+         await until(()=>has('.message-editor'),'actual edit icon click')
+         assert.equal(await js(node('.message-editor textarea')+'.value'),'最新用户消息');assert.ok(await js(node('#message-edit-submit')+'.disabled'))
+         await shotFrame('message-editor-'+width);await click('#message-edit-cancel')
+         await until(async()=>!await has('.message-editor'),'cancel does not change fixture history')
+         assert.equal(active().messages.length,4);assert.equal(calls.length,0);await allQuiet()
+       }
      }
      const id=2
      await js(node(rowsel(id))+'.focus()');await key('Tab','Tab',9)

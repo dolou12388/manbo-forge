@@ -179,3 +179,20 @@ test('missing canonical project permits exact owner metadata-only keep-history d
     expect(x.db.sessions[0].retractJournal).toBeUndefined();expect(fs.existsSync(x.root)).toBe(false);expect(fs.readFileSync(path.join(moved,'a'),'utf8')).toBe('A0')
   }finally{clean(x)}
 })
+
+test('replacement text commits with rolled back history and unrelated file draft, or neither commits',async()=>{
+ const x=fixture(true)
+ try{
+   const t=start(x);seal(x,t);const p=preview(x,t),replacement={id:randomUUID(),text:'edited text'}
+   const prior=structuredClone(x.s.messages)
+   x.s.documentDraft=[{id:'fixture-draft'}]
+   await expect(confirmRetraction({db:x.db,s:x.s,value:intent(p),preview:p.internal,save:async()=>false,replacement})).rejects.toThrow()
+   expect(x.s.messages).toEqual(prior);expect(x.s.pendingMessageEdit).toBeUndefined()
+   const disk=diskWriter(x),fresh=preview(x,t)
+   const r=await confirmRetraction({db:x.db,s:x.s,value:intent(fresh),preview:fresh.internal,save:disk.save,replacement})
+   expect(r.session.messages).toEqual(prior.slice(0,2))
+   expect(r.session.pendingMessageEdit.text).toBe('edited text')
+   expect(r.session.documentDraft).toEqual([{id:'fixture-draft'}])
+   expect(disk.disk().sessions[0].pendingMessageEdit).toEqual(r.session.pendingMessageEdit)
+ }finally{clean(x)}
+})

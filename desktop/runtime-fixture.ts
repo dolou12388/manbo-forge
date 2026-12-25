@@ -34,6 +34,33 @@ export function fixtureTransport(){
       const current=parts(messages[index]?.content).split('Current request:').at(-1)||''
       const recent=messages.slice(index+1),calls=recent.flatMap(m=>m.tool_calls||[]),results=recent.filter(m=>m.role==='tool').map(m=>parts(m.content)).join('\n')
       expect(request.url==='https://api.manbo.cloud/v1/chat/completions','P70 retraction exact provider route')
+      if(current.includes('P702_PENDING_ORIGINAL'))return say('P702_PENDING_OLD_ANSWER')
+      if(current.includes('P702_PENDING_RETRY')){
+        expect(all.includes('P702_EDIT_SEED_OK')&&!all.includes('P702_PENDING_ORIGINAL')&&!all.includes('P702_PENDING_OLD_ANSWER'),'retry after durable rollback only')
+        return say('P702_PENDING_RETRY_OK')
+      }
+      if(current.includes('P702_EDIT_SEED'))return say('P702_EDIT_SEED_OK')
+      if(current.includes('P702_EDIT_ORIGINAL')){
+        if(!calls.length)return tool('edit_file',{path:'edit.txt',oldText:'before',newText:'from original'})
+        expect(results.includes('已编辑'),'old edit approved');return say('P702_EDIT_OLD_ANSWER')
+      }
+      if(current.includes('P702_EDIT_REPLACEMENT')){
+        expect(all.includes('P702_EDIT_SEED_OK')&&!all.includes('P702_EDIT_ORIGINAL')&&!all.includes('P702_EDIT_OLD_ANSWER')&&!all.includes('P702_DRAFT_PRIVATE'),'replacement starts from exact preceding native context without ordinary draft')
+        if(!calls.length)return tool('edit_file',{path:'edit.txt',oldText:'before',newText:'from replacement'})
+        expect(results.includes('已编辑'),'replacement edit approved');return say('P702_EDIT_NEW_ANSWER')
+      }
+      if(current.includes('P702_EDIT_CONFLICT')){
+        if(!calls.length)return tool('edit_file',{path:'edit-conflict.txt',oldText:'seed',newText:'from conflict'})
+        expect(results.includes('已编辑'),'conflict source approved');return say('P702_EDIT_CONFLICT_ANSWER')
+      }
+      if(current.includes('P702_EDIT_APPEND')){
+        expect(all.includes('P702_EDIT_SEED_OK')&&all.includes('P702_EDIT_NEW_ANSWER')&&all.includes('P702_EDIT_CONFLICT_ANSWER')&&!all.includes('P702_EDIT_OLD_ANSWER'),'append preserves history')
+        return say('P702_EDIT_APPEND_OK')
+      }
+      if(current.includes('P702_EDIT_REOPEN')){
+        expect(all.includes('P702_EDIT_APPEND_OK')&&all.includes('P702_EDIT_NEW_ANSWER')&&!all.includes('P702_EDIT_OLD_ANSWER'),'cold restart uses edited native checkpoint')
+        return say('P702_EDIT_REOPEN_OK')
+      }
       if(current.includes('P70_RETRACT_SEED'))return say('P70_RETRACT_PRIOR_ANSWER')
       if(current.includes('P70_RETRACT_CHANGE')){
         if(calls.length===0)return tool('edit_file',{path:'a.txt',oldText:'A0',newText:'A1'})

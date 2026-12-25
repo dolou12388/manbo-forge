@@ -34,6 +34,7 @@ import {permissionScope,samePermissionScope,permissionDecision} from './permissi
 import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
 import {ComposerReferences,referenceScope,referencePayload,checkReferenceSend,commandReferences} from './composer-references.mjs'
+import {editMode,editedText,pendingEditScope} from './message-edit.mjs'
 import {MessageReplies,replyPayload,visibleReplySession} from './message-reply.mjs'
 const composerReferences=new ComposerReferences()
 const messageReplies=new MessageReplies()
@@ -310,7 +311,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -1302,11 +1303,57 @@ function currentRetractionView(){
   const s=active()
   return retractionView(db,s,{busy:deletionAdmission().busy,workspaceAllowed:retractionWorkspaceAllowed(s)})
 }
+function editSource(s,value,mode,view){
+  if(!value||typeof value!=='object'||Object.keys(value).some(k=>!['sourceToken','text','turnId','revision','token'].includes(k)))throw Error('无效的编辑请求')
+  const {ref}=messageReplies.resolve(currentReferenceScope(s),s.messages,value.sourceToken,rosterSecrets())
+  const text=editedText(value.text)
+  if(ref.role!=='user'||(mode==='replace'&&editMode(s.messages,ref.index,view)!=='replace'))throw Error('可编辑范围已变化，请重新选择消息')
+  if(text===s.messages[ref.index].text?.trim())throw Error('请先修改问题')
+  return {ref,text}
+}
+function editAdmission(s,discard=false){
+  if(!s||s.archived||projectFor(db,s)?.archived||!db.key||(!discard&&!db.models.includes(s.model))||deletionAdmission().busy)throw Error('请先选择有效模型并等待当前任务完成')
+  if(s.retractJournal)throw Error('请先核对上次撤回结果')
+  jobs.admit(s.id)
+}
+async function sendPersistedEdit(s){
+  const pending=s.pendingMessageEdit
+  if(!pending)throw Error('没有待重新发送的修改')
+  if(pending.scope!==pendingEditScope(s))throw Error('原会话或模型已变化，请复制修改内容后取消此草稿')
+  await start(s,editedText(pending.text),null,null,null,null,null,null,null,true)
+}
+async function messageEditAction(type,value){
+  const s=active()
+  editAdmission(s,type==='editDiscard')
+  changing=true
+  try{
+    const pending=s.pendingMessageEdit,scope=runtimeBinding(s)
+    if(type==='editDiscard'){
+      if(!pending||value!==pending.id)throw Error('修改草稿已变化')
+      const next={...s};delete next.pendingMessageEdit
+      const candidate={...db,sessions:db.sessions.map(x=>x===s?next:x)}
+      if(!await save(true,candidate))throw Error('修改草稿保存失败')
+      db.sessions=candidate.sessions
+      return
+    }
+    if(!jobs.size)await renew()
+    if(quitting||!db.key||active()!==s||scope!==runtimeBinding(s)||!db.models.includes(s.model))throw Error('登录或模型已变化，请重新确认')
+    if(type==='editRetry'){
+      if(!pending||value!==pending.id)throw Error('修改草稿已变化')
+      return await sendPersistedEdit(s)
+    }
+    if(pending)throw Error('请先处理待重新发送的修改')
+    const selected=editSource(s,value,'append',retractionView(db,s,{workspaceAllowed:retractionWorkspaceAllowed(s)}))
+    await start(s,selected.text,null,null,null,null,null,null,null,true)
+  }finally{doneChanging();update()}
+}
 async function retractionAction(type,value){
   const guard=deletionAdmission(),s=active(),workspaceAllowed=type==='retractDismiss'?false:retractionWorkspaceAllowed(s)
   if(guard.busy||!db.key||!s)throw Error('请先结束任务、审批、附件处理或保存操作，再撤回消息')
   const view=retractionView(db,s,{workspaceAllowed})
   if(!view.turnId||!view.available)throw Error(view.reason||'当前消息无法安全撤回')
+  const replacement=type==='editConfirm'?editSource(s,value,'replace',view):null
+  if(replacement&&(s.pendingMessageEdit||!db.models.includes(s.model)))throw Error('请先处理待发修改并选择可用模型')
   const priorPreview=retractionPreview
   changing=true;retractionInProgress=true
   retractionController=new AbortController()
@@ -1316,21 +1363,38 @@ async function retractionAction(type,value){
       retractionPreview=buildRetractionPreview(db,s,value,{workspaceAllowed,secrets:rosterSecrets()})
       return
     }
+    if(replacement){
+      const scopeBefore=runtimeBinding(s)
+      await renew()
+      if(quitting||!db.key||active()!==s||runtimeBinding(s)!==scopeBefore||!db.models.includes(s.model))throw Error('登录或模型已变化，请重新确认')
+      editSource(s,value,'replace',view)
+    }
     retractionPreview=null
     const scope=runtimeBinding(s)
     const stillValid=()=>!quitting&&!installHandoff&&retractionInProgress&&db.active===s.id&&db.sessions.includes(s)&&runtimeBinding(s)===scope&&retractionWorkspaceAllowed(s)&&!jobs.size&&!scheduleAdmissions.size
     if(runtime?.binding===scope)retireRuntime()
     cancelSessionTitle(s.id);clearPermission()
-    const result=type==='retractDismiss'?await dismissRetraction({db,s,value,save,workspaceAllowed}):await confirmRetraction({db,s,value,preview:priorPreview?.internal,save,workspaceAllowed,stillValid,signal:retractionController.signal})
+    const result=type==='retractDismiss'?await dismissRetraction({db,s,value,save,workspaceAllowed}):await confirmRetraction({db,s,value:replacement?{turnId:value.turnId,revision:value.revision,token:value.token}:value,preview:priorPreview?.internal,save,workspaceAllowed,stillValid,signal:retractionController.signal,
+      replacement:replacement?{id:randomUUID(),text:redactString(replacement.text,rosterSecrets())}:null})
     // Only after the detached checkpoint/message update is durably committed
     // can unreferenced encrypted attachments be collected in this exact scope.
-    if(type==='retractConfirm'){
+    if(type==='retractConfirm'||replacement){
       let cleanup=false
       try{await vault.sweep(imageScope(db.profile,result.session),imageRefs(result.session))}catch{cleanup=true}
       try{await documentVault.sweep(documentScope(db.profile,result.session),[...(result.session.documentDraft||[]),...result.session.messages.filter(m=>m.role==='user'&&Array.isArray(m.documents)).flatMap(m=>m.documents)])}catch{cleanup=true}
       changeNotice={binding:runtimeBinding(result.session),text:'末轮消息已撤回；已确认恢复 '+result.files+' 个文件。'+(cleanup?'附件待下次启动安全清理。':'')}
     }else changeNotice={binding:runtimeBinding(result.session),text:'已保留原消息和当前工作区，不会自动重复撤回。'}
     inspection=null;guidanceCache=null
+    if(replacement){
+      try{await sendPersistedEdit(result.session)}
+      catch(e){
+        // The rollback is already committed. Never retry automatically or
+        // report that the original turn still exists. Pending text remains
+        // encrypted until admission succeeds or is explicitly discarded.
+        if(result.session.pendingMessageEdit)changeNotice={binding:runtimeBinding(result.session),text:'原轮已撤回，修改待重新发送：'+redactString(String(e.message||e),rosterSecrets()).slice(0,160)}
+        else changeNotice={binding:runtimeBinding(result.session),text:'修改后的任务未正常完成，请核对新消息。'}
+      }
+    }
   }finally{retractionController=null;retractionInProgress=false;doneChanging();update()}
 }
 async function deletionAction(type,value){
@@ -1465,7 +1529,7 @@ async function endCompact(j,msg){
   if(quitting)app.quit()
 }
 
-async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,scheduledRun=null,referenceTurn=null,replyTurn=null){
+async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,scheduledRun=null,referenceTurn=null,replyTurn=null,editAdmission=false){
   jobs.admit(s.id)
   if(s.retractJournal)throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
   if(referenceTurn&&(scheduledRun||tasks||auto))throw Error('请移除引用或关闭协同后发送')
@@ -1496,7 +1560,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   // No selected skill or attachment draft is consumed by a scheduled turn.
   // Retain project instructions as untrusted conventions for local tools.
   const frame=scheduledRun?{catalog:{skills:[],issues:[]}}:referenceTurn?.frame||guidanceFrame(s,true)
-  const guideSession=scheduledRun||auto?.resume?{...s,skillPrefs:{...skillPrefs(s),selected:[]}}:referenceTurn?{...s,skillPrefs:{...skillPrefs(s),selected:[...new Set([...skillPrefs(s).selected,...referenceTurn.skills])]}}:s
+  const guideSession=scheduledRun||auto?.resume||editAdmission?{...s,skillPrefs:{...skillPrefs(s),selected:[]}}:referenceTurn?{...s,skillPrefs:{...skillPrefs(s),selected:[...new Set([...skillPrefs(s).selected,...referenceTurn.skills])]}}:s
   const guidance=new GuidanceTurn({session:guideSession,catalog:frame.catalog,secrets})
   const prepared=guidance.prepare()
   if(privateTurn||scheduledRun||memory.context||snapshot?.messages?.some(m=>m.type==='compaction'&&m.status==='completed'))guidance.mark() // untrusted evidence never grants silent side effects
@@ -1546,11 +1610,12 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       output:JSON.stringify({sources:answer.instructionUses,issues:answer.instructionIssues})})
   for(const info of prepared.manual)answer.tools.push({name:'load_skill',label:info.id,args:{id:info.id,source:'manual'},phase:'completed',status:'已加载',
     output:'已按用户本轮选择读取技能正文；作为本机不可信参考提供给模型，不代表授权执行脚本或新的操作。'})
-  if(!scheduledRun&&!auto?.resume)consumeSkillSelection(s)
+  if(!scheduledRun&&!auto?.resume&&!editAdmission)consumeSkillSelection(s)
   if(imageTurn)s.imageDraft=[]
   if(documentTurn)s.documentDraft=[]
   if(scheduledRun)invalidateRetraction(s)
   else captureRetraction(db,s,runId,{workspaceAllowed:retractionWorkspaceAllowed(s),priorTitle:priorRetractTitle})
+  if(editAdmission)delete s.pendingMessageEdit
   s.messages.push({role:'user',text,createdAt:answer.startedAt,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {}),...(replyTurn?{replyRef:replyTurn.ref}:{})},answer)
   db.sessions=[s,...db.sessions.filter(other=>other!==s)]
   const j=jobs.add({id:s.id,runId,session:s,referenceTurn:!!referenceTurn,replyTurn:!!replyTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
@@ -1939,7 +2004,8 @@ async function action(type,value){
     return scheduleAction(type,value)
   }
   if(type==='deleteSession'||type==='deleteArchivedSessions')return deletionAction(type,value)
-  if(['retractPreview','retractConfirm','retractDismiss'].includes(type))return retractionAction(type,value)
+  if(['retractPreview','retractConfirm','retractDismiss','editConfirm'].includes(type))return retractionAction(type,value)
+  if(['editAppend','editRetry','editDiscard'].includes(type))return messageEditAction(type,value)
   if(['memorySave','memoryEnable','memoryRemove','contextAuto','contextCompact'].includes(type))return contextAction(type,value)
   if(type==='stop'){if(job)requestStop(job,'已停止');return}
   if(type==='revokeSiteRead'){
@@ -1991,6 +2057,7 @@ async function action(type,value){
     if(job&&!['permission','globalPermission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
       throw Error('任务进行中，暂时不能修改此项')
     const s=active(),previousActiveId=s?.id,previousRoot=s?.root,previousProfile=db.profile,previousLogged=!!db.key
+    if(s?.pendingMessageEdit&&['send','continue','autoSend','teamSend','lookup','undo','graphResume','folder','detach'].includes(type))throw Error('请先处理待重新发送的修改')
     if(s?.retractJournal&&['send','continue','autoSend','teamSend','lookup','undo','model','folder','detach'].includes(type))throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
     if(type==='browser'&&!db.key)await browserLogin()
     else if(type==='login'&&!db.key)await login(value===null?localKey:value)
@@ -2351,7 +2418,7 @@ app.whenReady().then(async()=>{
   if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})
   else
   if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-reply.cjs')({win,db,store,action,update,state,app})
-  else if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-retract.cjs')({win,db,store,action,update,state,app,images,documents})
+  else if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-retract.cjs')({win,db,store,action,update,state,app,images,documents,save,confirmRetraction,buildRetractionPreview})
   else if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p70-graph.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p693-references.cjs')({win,db,store,action,update,state,app})
   else if(v6Testing&&['p69-delete','p69-delete-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require('../desktop/verify-p69-delete.cjs')({db,store,action,update,state,app,images,documents})
