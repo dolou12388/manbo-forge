@@ -45,7 +45,7 @@ export async function getImageModels({key,device,signal,send=fetch}){
   const read=(url,headers)=>send(base+url,{method:'GET',headers:{Accept:'application/json',...headers},signal:sig,redirect:'error',credentials:'omit',cache:'no-store'})
   const [catalog,prices]=await Promise.all([read('/v1/models',{Authorization:'Bearer '+key}),read('/api/pricing',{})])
   const [authorized,pricing]=await Promise.all([jsonBounded(catalog,2*1024*1024,sig),jsonBounded(prices,2*1024*1024,sig)])
-  if(device&&!catalog.headers.get('x-manbo-forge-image-scopes'))fail('此设备授权尚未开放图像操作。可使用具有图片模型权限的 API Key；未发起付费请求')
+  if(device&&!catalog.headers.get('x-manbo-forge-image-scopes'))throw Object.assign(Error('此设备授权尚未开放图像操作。可使用具有图片模型权限的 API Key；未发起付费请求'),{code:'IMAGE_DEVICE_SCOPE_REQUIRED'})
   return imageModels(authorized?.data,pricing,device,catalog.headers.get('x-manbo-forge-image-scopes'),catalog.headers.get('x-manbo-forge-image-models'))
 }
 export function imagePlan(args,{models,refs,secrets=[],preferred=''}){

@@ -254,10 +254,31 @@ function withScheduleLock(work){
   scheduleLock=next.catch(()=>{})
   return next
 }
-let studioCatalog=null,studioEpoch=0
+let studioCatalog=null,studioEpoch=0,studioRefresh=null
 const preferredStudio=()=>db.key&&typeof db.studioPreferences?.[db.profile]?.model==='string'?db.studioPreferences[db.profile].model:''
 const studioEnabled=()=>!!db.key&&db.studioPreferences?.[db.profile]?.enabled===true
-const currentStudioCatalog=()=>db.key&&studioCatalog?.key===db.key&&studioCatalog?.owner===db.profile?studioCatalog.rows:[]
+const studioCatalogValid=()=>!!db.key&&studioCatalog?.key===db.key&&studioCatalog?.owner===db.profile
+const currentStudioCatalog=()=>studioCatalogValid()?studioCatalog.rows:[]
+const studioCatalogStatus=()=>studioCatalogValid()?studioCatalog.status||'ready':'idle'
+async function refreshStudioModels(){
+  // Discovery is read-only; do not take the desktop action mutex for a
+  // network round trip. Only the current admitted profile can apply a result.
+  if(!db.key||!studioEnabled()||jobs.size||changing)return
+  const key=db.key,owner=db.profile,epoch=studioEpoch,device=!!db.account
+  if(studioRefresh?.key===key&&studioRefresh?.owner===owner&&studioRefresh?.epoch===epoch)return studioRefresh.promise
+  studioRefresh?.controller.abort()
+  const controller=new AbortController(),flight={key,owner,epoch,controller,promise:null}
+  const valid=()=>studioRefresh===flight&&db.key===key&&db.profile===owner&&studioEpoch===epoch&&studioEnabled()&&!quitting
+  studioRefresh=flight
+  flight.promise=(async()=>{
+    try{
+      const rows=await getImageModels({key,device,signal:controller.signal})
+      if(valid())studioCatalog={key,owner,rows,status:'ready'}
+    }catch(e){if(valid())studioCatalog={key,owner,rows:[],status:e?.code==='IMAGE_DEVICE_SCOPE_REQUIRED'?'legacy':'error'}}
+    finally{if(studioRefresh===flight){studioRefresh=null;update()}}
+  })()
+  return flight.promise
+}
 const autoSessionTitles=()=>db.autoSessionTitles!==false
 function cancelSessionTitle(id){
   const work=pendingTitles.get(id)
@@ -356,7 +377,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -2139,12 +2160,13 @@ async function action(type,value){
     requestStop(job,'已收回电脑授权，任务停止；请核对已发生的操作')
     update();return
   }
+  if(type==='imageStudioRefresh'){await refreshStudioModels();return}
   if(type==='imageStudioEnabled'){
     if(!db.key||typeof value!=='boolean'||changing&&value||value&&jobs.size)throw Error('当前不能变更图像调用设置')
     const owner=db.profile,map=db.studioPreferences??={},old=map[owner]||{}
     if(value!==studioEnabled()){
       map[owner]={...old,enabled:value};studioEpoch++
-      if(!value)for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()
+      if(!value){studioRefresh?.controller.abort();for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()}
       if(!await save()){map[owner]={...old,enabled:false};throw Error('图像调用设置未保存，已暂停图像调用')}
     }
     update();return
@@ -2187,15 +2209,7 @@ async function action(type,value){
       },update,save)
       return
     }
-    else if(type==='imageStudioRefresh'){
-      if(!db.key||jobs.size)throw Error('请在当前任务结束后刷新图像模型')
-      const key=db.key,owner=db.profile
-      try{
-        const rows=await getImageModels({key,device:!!db.account,signal:AbortSignal.timeout(10000)})
-        if(db.key!==key||db.profile!==owner)throw Error('账号已变化')
-        studioCatalog={key,owner,rows}
-      }catch(e){studioCatalog=null;update();throw e}
-    }else if(type==='imageStudioPreference'){
+    else if(type==='imageStudioPreference'){
       if(!db.key||jobs.size||typeof value!=='string'||value&&!currentStudioCatalog().some(m=>m.id===value))throw Error('当前账号未授权该图像模型，请刷新列表')
       const map=db.studioPreferences??={},prior=map[db.profile];map[db.profile]={...prior,model:value,enabled:studioEnabled()}
       if(!await save()){if(prior===undefined)delete map[db.profile];else map[db.profile]=prior;throw Error('保存生图模型失败')}

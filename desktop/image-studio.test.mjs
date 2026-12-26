@@ -29,7 +29,7 @@ test('catalog fixed-origin reads separate authenticated model list from credenti
  if(u.endsWith('/api/pricing')){expect(o.headers.Authorization).toBeUndefined();return Response.json(p)}
  expect(u).toBe('https://api.manbo.cloud/v1/models');expect(o.headers.Authorization).toBe('Bearer '+key);return Response.json({data:roster})}
  expect(await getImageModels({key,device:false,signal:signal(),send})).toEqual(select());expect(seen.length).toBe(2)
- await expect(getImageModels({key:'mba_abc',device:true,signal:signal(),send:async u=>Response.json(u.endsWith('pricing')?p:{data:roster})})).rejects.toThrow('设备授权')
+ await expect(getImageModels({key:'mba_abc',device:true,signal:signal(),send:async u=>Response.json(u.endsWith('pricing')?p:{data:roster})})).rejects.toMatchObject({code:'IMAGE_DEVICE_SCOPE_REQUIRED'})
 })
 test('plans reject foreign references, secrets, paths and field overrides',()=>{
  for(const a of [{operation:'edit',reference:'I-foreign',prompt:'paint'}, {operation:'generate',prompt:'paint',reference:'A1'}, {operation:'generate',prompt:key},{operation:'generate',prompt:'paint',url:'https://elsewhere'},{operation:'generate',prompt:'paint',model:'dummy'}])expect(()=>planning(a)).toThrow()

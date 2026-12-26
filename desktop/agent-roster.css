@@ -66,6 +66,10 @@
 .pref-setting-info{flex:1 1 auto;min-width:0;display:grid;gap:4px}
 .pref-setting-info small{font-size:12px;font-weight:400;line-height:1.6;color:var(--muted);max-width:460px;overflow-wrap:anywhere}
 .pref-general .pref-setting-row select{flex:0 1 180px;min-width:132px;max-width:46%;padding:7px 10px;font-size:13px}
+.pref-general .studio-model-control{display:flex;min-width:0;flex:0 1 210px;justify-content:flex-end;align-items:center;gap:6px}
+.pref-general .studio-model-control select{flex:1 1 auto;min-width:0;max-width:none;width:100%;overflow:hidden;text-overflow:ellipsis}
+.pref-general .studio-model-control button{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:transparent}
+.pref-general .studio-model-control button:not(:disabled):hover{color:var(--text);background:var(--sidebar)}
 .pref-general .pref-setting-row>span{font-size:13px;text-align:right;overflow-wrap:anywhere}
 .preferences input.pref-toggle[type=checkbox]{appearance:none;position:relative;display:inline-block;width:36px;height:21px;background:#d9ded8;border:1px solid #bfc7bf;border-radius:50px;flex:none;cursor:pointer;box-sizing:border-box;vertical-align:middle}
 .preferences input.pref-toggle[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 2px #0002}
