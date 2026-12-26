@@ -13,8 +13,19 @@ export function TaskProgressNotices({state,run,visit}){
     void visit({id:target.id,runId:target.runId,approvalId:target.approvalId})
   },[state.taskNotifications,state.active,target?.nonce])
   const rows=state.taskNotifications===true&&Array.isArray(state.taskNotices)?state.taskNotices.slice(-3):[]
-  if(!rows.length)return null
+  const studio=state.taskNotifications===true&&Array.isArray(state.studioNotices)?state.studioNotices.filter(n=>['completed','failed','unknown','cancelled'].includes(n.phase)).slice(-3):[]
+  // Images have their own terminal receipts. Keep one popup stack, no focus
+  // or session selection, and avoid duplicate progress indicators.
+  if(!rows.length&&!studio.length)return null
   return <section className="task-progress-notices" aria-label="任务进度提醒">
+    {studio.map(item=>{
+      const Icon=item.phase==='completed'?CheckCircle2:item.phase==='cancelled'?OctagonPause:CircleAlert
+      const variant=item.phase==='completed'?'succeeded':item.phase==='cancelled'?'stopped':'failed'
+      return <div key={'studio:'+item.id} data-studio-notice={item.id} data-studio-phase={item.phase} className={'task-progress-notice '+variant}>
+        <Icon aria-hidden="true"/><div className="task-progress-note" role="status" aria-live="polite">{item.text}</div>
+        <button type="button" aria-label="关闭图像任务提醒" title="关闭提醒" onClick={()=>run('dismissStudioNotice',{id:item.id})}><X aria-hidden="true"/></button>
+      </div>
+    })}
     {rows.map(item=>{
       const Icon=icons[item.kind]||Clock3
       return <div key={item.id} data-task-notice={item.kind} className={'task-progress-notice '+item.kind}>

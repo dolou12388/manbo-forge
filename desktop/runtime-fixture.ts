@@ -1,3 +1,4 @@
+import {p74Transport} from './verify-p74-transport'
 // A deterministic transport used ONLY by the isolated development UI test.
 // The real SDK still creates prompts, tool-call messages and SSE responses.
 let sequence=0
@@ -35,6 +36,7 @@ export function fixtureTransport(){
       return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'call_fixture_'+sequence,type:'function',function:{name,arguments:JSON.stringify(args)}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
     }
     count++
+    if(model==='fixture-p74-background')return p74Transport({body,say,tool,fixtureCredential:request.headers.get('authorization')==='Bearer mba_'+('71'.repeat(26))?'device-A':request.headers.get('authorization')==='Bearer mba_'+('72'.repeat(26))?'device-B':'other-fixture'})
 
     if(model==='fixture-p73-studio'){
       const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''

@@ -1294,3 +1294,53 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .studio-chat-image figcaption svg{width:16px;height:16px}
 .resume-marker{display:flex;align-items:center;justify-content:center;gap:9px;color:var(--muted);font-size:12px;margin:10px 0 18px}
 .resume-marker .message-actions{margin:0;min-height:24px}
+
+/* P74: task receipts live in the original reply; no global detach control. */
+.bg-card,.bg-suggestion{margin:8px 0;max-width:100%;border:1px solid var(--line);border-radius:10px;min-width:0;overflow:hidden;background:var(--paper,#fff);font-size:13px}
+.bg-head,.bg-reveal,.bg-suggestion,.bg-suggestion>span,.bg-suggestion>div,.bg-shelf button,.bg-manager-row strong{display:flex;align-items:center;gap:8px}
+.bg-head{gap:2px;padding:2px 6px}
+.bg-card button,.bg-shelf button,.bg-suggestion button{appearance:none;cursor:pointer;font:inherit;border:0;background:transparent;color:inherit}
+.bg-card button:focus-visible,.bg-shelf button:focus-visible,.bg-suggestion button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.bg-card svg,.bg-shelf svg,.bg-suggestion svg,.bg-manager-row svg{width:15px;height:15px;flex:none}
+.bg-reveal{padding:8px 5px;flex:1;min-width:0;text-align:left}
+.bg-reveal>strong,.bg-shelf button>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bg-path{color:var(--muted);white-space:nowrap;font-size:11px;font-weight:400;flex:none}
+.bg-reveal>.bg-phase{margin-left:auto;white-space:nowrap}
+.bg-attention .bg-head>.bg-reveal:hover{background:transparent}
+.bg-attention{border-color:color-mix(in srgb,#9a692c 28%,var(--line))}
+.bg-attention .bg-head>.bg-reveal>svg,.bg-attention .bg-phase{color:#9a651e}
+.bg-phase,.bg-detail,.bg-card time,.bg-shelf time,.bg-manager-row small,.bg-approval-origin{font-size:12px;color:var(--muted)}
+.bg-card time,.bg-shelf time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bg-chevron,.bg-shelf button>svg:last-child{transition:transform .15s;color:var(--muted)}
+.bg-chevron.opened{transform:rotate(90deg)}
+.bg-shelf>button>svg.opened{transform:rotate(180deg)}
+.bg-stop{display:grid;place-items:center;min-width:32px;height:32px;border-radius:6px}
+.bg-stop:hover,.bg-reveal:hover,.bg-shelf button:hover{background:var(--sidebar)}
+.bg-stop:disabled,.bg-suggestion button:disabled{opacity:.5;cursor:wait}
+.bg-detail{padding:4px 10px 10px 28px;overflow-wrap:anywhere}
+.bg-detail p{margin:4px 0 0;white-space:pre-wrap}
+.bg-detail .bg-retry-summary{margin-top:5px;border-radius:6px;padding:5px 8px;color:var(--accent);background:var(--accent-soft)}
+.bg-detail .bg-retry-summary:disabled{opacity:.5;cursor:wait}
+.bg-suggestion{padding:8px 10px;justify-content:space-between;flex-wrap:wrap}
+.bg-suggestion>span{flex:1 1 220px;min-width:0}
+.bg-suggestion>span>span{overflow-wrap:anywhere}
+.bg-suggestion strong{margin-right:7px}
+.bg-suggestion>div{margin-left:auto;gap:4px}
+.bg-suggestion button{padding:6px 9px;border-radius:6px;white-space:nowrap}
+.bg-suggestion .bg-primary{color:var(--accent);background:var(--accent-soft)}
+.bg-suggestion .bg-secondary{color:var(--muted)}
+.bg-suggestion button:hover{filter:brightness(.96);background:var(--sidebar)}
+.bg-user-waiting{margin:0 0 5px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.bg-user-waiting svg{width:14px;height:14px}
+.composer-controls .bg-queue-send{display:grid;place-items:center;background:#316ac6;color:white;border:0;border-radius:50%;flex:0 0 34px;width:34px;height:34px;padding:0}
+.composer-controls .bg-queue-send svg{width:19px;height:19px}
+.composer-controls .bg-queue-send:hover{background:#245ab2}
+.bg-shelf{margin:0 0 5px;min-width:0;font-size:12px}
+.bg-shelf button{padding:4px 7px;min-height:27px;max-width:100%;border-radius:6px;text-align:left}
+.bg-shelf button>span,.bg-shelf button>svg{color:var(--muted)}
+.bg-shelf>div{max-height:min(112px,16vh);overflow:auto}
+.bg-shelf>div>button{width:100%;padding-left:16px}
+.bg-shelf time{margin-left:auto}
+.bg-unread{display:block;flex:none;width:7px;height:7px;margin-left:auto;border-radius:50%;background:var(--accent)}
+.bg-manager-row>footer small{margin-right:auto}
+@media(prefers-reduced-motion:reduce){.bg-card .spin,.bg-chevron,.bg-shelf svg{animation:none;transition:none}}

@@ -53,3 +53,53 @@ test('server errors, URL-only / malformed / inflated / unsupported outputs never
  }
  const stop=new AbortController();stop.abort();let sent=0;await expect(requestImage(plan,{key,signal:stop.signal,send:()=>sent++})).rejects.toThrow('取消');expect(sent).toBe(0)
 })
+
+// No network or provider text logging. Distinguish the actual phase so an
+// HTTP200 is not mistaken for a successful locally saved image.
+test('terminal image diagnostics identify response contract, truncated transfer and PNG validation without repeating POST',async()=>{
+ const plan=planning({operation:'generate',prompt:'fixture'})
+ const cases=[
+   [new Response('secret error',{status:503}),'http-status'],
+   [new Response('data: []',{headers:{'content-type':'text/event-stream'}}),'response-media'],
+   [Response.json({}, {headers:{'content-length':'9999999999'}}),'response-limit'],
+   [new Response('{bad',{headers:{'content-type':'application/json'}}),'response-json'],
+   [new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{"data":'));c.error(Error('provider-private-response'))}}),{headers:{'content-type':'application/json'}}),'response-incomplete'],
+   [Response.json({data:[{url:'https://private.invalid'}]}),'response-url-only'],
+   [Response.json({data:[{b64_json:'!!!!'}]}),'response-base64'],
+   [Response.json({data:[{b64_json:'AAAA'}]}),'response-png']
+ ]
+ for(const [response,code] of cases){
+   let n=0,error
+   try{await requestImage(plan,{key,signal:signal(),send:async()=>{n++;return response}})}catch(e){error=e}
+   expect(n).toBe(1);expect(error?.studioCode).toBe(code);expect(error?.message||'').not.toMatch(/secret error|provider-private-response|private\.invalid/)
+ }
+})
+
+test('gateway verified object/split and URL+base64 envelopes save exactly one inline image without fetching URLs',async()=>{
+ const [a,b]=syntheticPair(),plan=planning({operation:'generate',prompt:'envelope fixture'})
+ const url='https://private.invalid/do-not-visit?opaque=sensitive-signed-value',x=a.toString('base64'),y=b.toString('base64')
+ for(const data of [
+   [{url,b64_json:x}],{url,b64_json:x},[{url},{b64_json:x}], [{url},{revised_prompt:'opaque private description'},{b64_json:x}],
+   [{b64_json:x},{b64_json:x,url}], [{url,b64_json:null},{b64_json:x}]
+ ]){
+   let requests=0
+   const result=await requestImage(plan,{key,signal:signal(),send:async(u,opts)=>{
+     requests++;expect(u).toBe('https://api.manbo.cloud/v1/images/generations');expect(opts.method).toBe('POST')
+     return Response.json({data})
+   }})
+   expect(requests).toBe(1);expect(result.bytes.equals(a)).toBe(true);expect(result.mime).toBe('image/png')
+ }
+ for(const [data,reason] of [
+   [[{url}],'response-url-only'],[{url,b64_json:null},'response-url-only'],
+   [[{url,b64_json:x},{b64_json:y}],'response-image-contract'],
+   [[{b64_json:x},{b64_json:42}],'response-base64'],
+   [[{b64_json:'data:image/png;base64,'+x}],'response-base64'],
+   [[{},null,{b64_json:x}],'response-image-contract'],
+   [[{image:{b64_json:x}}],'response-image-contract'],
+   [Array.from({length:9},()=>({b64_json:x})),'response-image-contract']
+ ]){
+   let requests=0,failure
+   try{await requestImage(plan,{key,signal:signal(),send:async(u,o)=>{requests++;expect(u).toBe('https://api.manbo.cloud/v1/images/generations');expect(o.method).toBe('POST');return Response.json({data})}})}catch(e){failure=e}
+   expect(requests).toBe(1);expect(failure?.studioCode).toBe(reason);expect(failure?.message).toContain('data=');expect(failure?.message).not.toMatch(/private\.invalid|sensitive-signed-value|opaque private description/)
+ }
+})

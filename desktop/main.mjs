@@ -20,7 +20,7 @@ import {app,BrowserWindow,WebContentsView,desktopCapturer,screen,session as elec
 import {authorizeURL,billing,chatCatalog,pair,request,session} from './account.mjs'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,markInterrupted,redactString,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
 import {pathToFileURL} from 'node:url'
 import fs from 'node:fs'
@@ -30,7 +30,8 @@ import {undoFileChange} from './file-changes.mjs'
 import {captureRetraction,sealRetraction,invalidateRetraction,retractionView,buildRetractionPreview,confirmRetraction,dismissRetraction,normalizeRetractions} from './message-retraction.mjs'
 import {createArtifactBroker} from './artifact-broker.mjs'
 import {getImageModels,imagePlan,requestImage} from './image-studio.mjs'
-import {studioRefs,studioCapacity,stageStudioResult,readArtifactVersion,studioMessageArtifacts} from './artifact-registry.mjs'
+import {closeImageCodec} from './attachments/codec.mjs'
+import {studioOwner,studioRefs,studioCapacity,stageStudioResult,readArtifactVersion,studioMessageArtifacts} from './artifact-registry.mjs'
 import {captureAppliedArtifact} from './artifact-registry.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
@@ -96,6 +97,13 @@ if(!app.requestSingleInstanceLock()){ app.quit(); process.exit(0) }
 let win,runtime,inspection,changeNotice
 let scheduleFixture=false
 let taskNoticeFixture=false,fixtureTaskNative=[],fixtureTaskForeground=true,fixtureTaskPresenter=null
+import {controlBackground} from './background-control.mjs'
+import {publishingImages,publishingSummaries,committedBackgroundView,studioContext,planStudioCredentialRotation,reserveBackground,transferBackground,finishBackground,summaryReady,recoverBackground,publicBackground} from './background-jobs.mjs'
+const backgroundLive=new Map(),backgroundBarriers=new Set(),backgroundUsers=new Map(),studioNotices=new Map(),studioNotified=new WeakSet();let userWake=null,studioRotationPending=null
+// MANBO_DEV_ONLY_BEGIN p741-notice-records
+const studioNoticeRecords=[]
+// MANBO_DEV_ONLY_END p741-notice-records
+let backgroundWake=null,backgroundReady=false
 let debugFixture=false,fixtureTitleDefaults=false,computerOptions={helperPath:path.join(app.getAppPath(),'computer-uia.ps1')},browserOptions={BrowserWindow,WebContentsView,session:electronSession,parent:()=>win,onChange:()=>update()},browserFactory=createBrowserRuntime
 let mediaFixture=null
 // MANBO_DEV_ONLY_BEGIN interaction-fixture
@@ -107,6 +115,7 @@ if(v6Testing&&['p683','p683-reopen'].includes(process.env.MANBO_V6_TEST_PHASE)){
 // Existing offline cases explicitly start with title generation disabled;
 // the dedicated title fixture enables it and intercepts the title endpoint.
 if(offlineTesting)fixtureTitleDefaults=true
+if(v6Testing&&process.env.MANBO_V6_TEST_PHASE?.startsWith('p74-e2e-'))debugFixture=true
 if(v6Testing&&['p71-schedules','p71-schedules-reopen','p71-schedules-clock'].includes(process.env.MANBO_V6_TEST_PHASE)){scheduleFixture=true;debugFixture=true}
 if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
@@ -338,7 +347,7 @@ function browserSource(sid){
 }
 const captureBroker=createCaptureBroker({BrowserWindow,desktopCapturer,screen,session:electronSession,nativeImage,parent:()=>win,
   context:mediaScope,browser:browserSource,...(mediaFixture?{platform:mediaFixture.capturePlatform}:{})})
-const updateIdle=()=>!images.mutating&&!documents.mutating&&!quitting&&!installHandoff&&!jobs.size&&!pairing&&!nativeDialogs&&!browserManaging&&!browserPolicyChanging&&!pendingWrites
+const updateIdle=()=>!backgroundLive.size&&!images.mutating&&!documents.mutating&&!quitting&&!installHandoff&&!jobs.size&&!pairing&&!nativeDialogs&&!browserManaging&&!browserPolicyChanging&&!pendingWrites
 const softwareUpdates=createUpdates({app,policy:distribution,notify:()=>{if(softwareUpdates.view().status==='error')installHandoff=false;update()},canInstall:updateIdle,
   fixtureCache:installerFixture?path.join(distribution.fixtureRoot,'cache'):undefined,
   beforeInstall:async()=>{
@@ -377,7 +386,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(committedBackgroundView(s,viewSession(s,s.id===db.active)),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -393,6 +402,7 @@ function artifactScope(validate=true){
   return {key:JSON.stringify([db.profile,s.projectId,s.id,s.root]),db,s,secrets:rosterSecrets()}
 }
 function update(){
+  auditBackground();nudgeUsers();nudgeBackground()
   auditMedia()
   artifactBroker?.audit()
   // Observe only admitted local jobs. This observer never dispatches another
@@ -590,26 +600,40 @@ async function login(value,account=null,signal){
 }
 async function renew(force=false){
   if(!db.account||(!force&&db.account.expires>Date.now()+11*60000))return
-  let accepted=false
+  const prior={key:db.key,account:db.account,profile:db.profile}
+  let accepted=false,releaseRotation
   try{
-    const response=await request('/api/agent/refresh',{body:{refresh:db.account.refresh}})
+    const response=await request('/api/agent/refresh',{body:{refresh:prior.account.refresh}})
     accepted=true
     const next=session(response)
-    if(next.account.id!==db.account.id)throw Error('账号不匹配')
+    if(next.account.id!==prior.account.id)throw Error('账号不匹配')
+    const rotate=planStudioCredentialRotation(db,prior,next,safeBackgroundScope,row=>{
+      const e=backgroundLive.get(row.id)
+      return e?.row===row&&backgroundPass(e)&&!e.ctrl.controller.signal.aborted
+    })
     cancelAllSessionTitles()
-    Object.assign(db,next)
+    // Commit the validated continuation and the exact eligible task
+    // bindings in one synchronous state mutation / one durable write.
+    // Image result callbacks wait until this rotation settles.
+    studioRotationPending=new Promise(resolve=>releaseRotation=resolve)
+    Object.assign(db,next);rotate()
     retryAt=next.account.expires<Date.now()+11*60000?next.account.expires:0;warning=''
-    if(!await save())throw Error('刷新凭证保存失败，请重新登录')
+    if(!await save(true))throw Error('刷新凭证保存失败，请重新登录')
   }catch(e){
-    if(e.status===401||accepted){
+    // A malformed/empty 2xx exchange can already have consumed the old
+    // refresh credential. It is not evidence of a usable new grant.
+    const acceptedInvalid=Number.isInteger(e?.status)&&e.status>=200&&e.status<300
+    if(e.status===401||accepted||acceptedInvalid){
       // Once the server accepted rotation, an invalid response must not keep
       // reusing the old refresh token or switch to a different account.
       cancelAllSessionTitles()
       pauseSchedules(db,'account-changed',Date.now())
+      cancelBackground(()=>true,'设备授权已失效，后台任务已停止','account-revoked')
+      for(const s of db.sessions)suppressBackground(s,'设备授权已失效')
       db.key='';db.models=[];db.account=null;bill=null;modelWarning=''
       interaction.reset();clearPermission()
       retireRuntime()
-      warning=accepted?'授权刷新响应异常，请重新登录':'授权已失效，请重新登录'
+      warning=accepted||acceptedInvalid?'授权刷新响应异常，请重新登录':'授权已失效，请重新登录'
       await save()
     }else{
       warning='登录状态刷新失败，将自动重试'
@@ -617,6 +641,8 @@ async function renew(force=false){
     }
     update()
     throw e
+  }finally{
+    if(releaseRotation){studioRotationPending=null;releaseRotation()}
   }
 }
 async function autoRefresh(){
@@ -625,14 +651,14 @@ async function autoRefresh(){
   try{await renew()}catch{}finally{doneChanging();update()}
 }
 function doneChanging(){
-  changing=false
+  changing=false;settleBackgroundBarriers()
   if(retractionPreview&&(!db.key||retractionPreview.internal.scope.profile!==db.profile||retractionPreview.internal.scope.session!==db.active||retractionPreview.internal.scope.root!==(active()?.root||'')||retractionPreview.internal.scope.model!==active()?.model))retractionPreview=null
   composerReferences.reconcile(currentReferenceScope())
   messageReplies.reconcile(currentReferenceScope())
   interaction.reconcile(runtimeBinding(active()))
   if(permissionGrant&&!samePermissionScope(permissionGrant,validatedPermissionScope(active())))clearPermission()
   reconcileRuntime()
-  if(quitting)app.quit()
+  if(quitting)app.quit();else nudgeBackground()
 }
 async function revoke(refresh){
   const result=await request('/api/agent/revoke',{body:{refresh}})
@@ -691,7 +717,7 @@ function retireRuntime(r=runtime){
 }
 function reconcileRuntime(){
   // A scheduled host never becomes the foreground cache, even if selected.
-  const selected=jobs.get(db.active),current=selected?.scheduleRun||selected?.compactionOnly?null:selected
+  const selected=jobs.get(db.active),current=selected?.summaryRow||selected?.scheduleRun||selected?.compactionOnly?null:selected
   for(const j of jobs.values())if(j!==current&&j.mcp===mcp)mcp=new MCP()
   if(current?.mcp&&mcp!==current.mcp){mcp.reset();mcp=current.mcp}
   mcp.reset(runtimeBinding(active()))
@@ -768,7 +794,7 @@ function spawnHost(s,delegate){
       return
     }
     if(msg.type==='tool'){
-      if(j.compactionOnly){requestStop(j,'上下文压缩不得执行工具');return}
+      if(j.compactionOnly||j.summaryRow){requestStop(j,'当前内部轮次不得执行工具');return}
       j.queue=j.queue.then(()=>processTool(j,msg)).catch(()=>requestStop(j,'工具处理失败；请核对执行结果'))
       return
     }
@@ -786,7 +812,7 @@ function cancelApproval(j){
 }
 function requestStop(j,reason='已停止'){
   if(!jobs.owns(j)||j.stopping||j.finalizing)return
-  j.stopping=true;j.stopReason=reason
+  j.stopping=true;j.stopReason=reason;cancelUserQueue(j.id,'当前回复已停止，排队消息未发送；草稿仍保留')
   if(db.active===j.id){clearPermission();if(!j.scheduleRun&&!j.compactionOnly)interaction.reset()}
   j.controller.abort()
   cancelApproval(j)
@@ -1047,16 +1073,19 @@ async function processTool(j,msg){
         // Completion is retained, not executed twice. Even a request with a
         // different prompt does not get another paid call in this turn.
         item.phase='not_executed';item.status='未重复提交 · 已有图像'
-        result='本轮已有已保存图像 '+j.studioReceipt+'；本次未提交任何新的图像请求。聊天中直接显示既有结果，请结束本轮回复，不要再次调用。'
+        result=(j.studioDetached?'本轮已有后台图像请求回执 ':'本轮已有已保存图像 ')+j.studioReceipt+'；本次未提交任何新的图像请求。请结束本轮回复，不要再次调用。'
       }else{
       j.studioAttempted=true
       try{studioCapacity(db,j.session)}catch{throw Error('图像成果空间或项目范围不可用，未发起付费请求')}
       const models=await getImageModels({key:db.key,device:!!db.account,signal:toolSignal})
       if(!now())throw Error('图像请求范围已变化，未提交')
       studioCatalog={key:db.key,owner:db.profile,rows:models}
-      const plan=imagePlan(msg.args,{models,refs:j.studioRefs,secrets:j.secrets,preferred:preferredStudio()})
+      const {background,dependsOnResult,...imageArgs}=msg.args
+      if((background!==undefined&&typeof background!=='boolean')||(dependsOnResult!==undefined&&typeof dependsOnResult!=='boolean'))throw Error('图像执行方式无效，未提交')
+      const source=background===true&&!dependsOnResult?'model':null
+      const plan=imagePlan(imageArgs,{models,refs:j.studioRefs,secrets:j.secrets,preferred:preferredStudio()})
       const ref=plan.reference,detail='模型：'+plan.model+' · 1 张 PNG · 1024 × 1024'+(ref?'\n参考图：'+ref.name:'')+'\n\n'+plan.prompt
-      const ok=await askApproval(j,item,{kind:'image_studio',title:plan.op==='edit'?'编辑图片':'生成图片',detail,cwd:'api.manbo.cloud',risk:'提示词'+(ref?'和上列参考图':'')+'将发送至 ManboAPI，按当前模型和账号计费；提交后停止或撤回不能退费。'},toolSignal)
+      const ok=await askApproval(j,item,{kind:'image_studio',title:plan.op==='edit'?'编辑图片':'生成图片',detail:detail+(source?'\n执行方式：后台':'\n执行方式：前台'),cwd:'api.manbo.cloud',risk:'提示词'+(ref?'和上列参考图':'')+'将发送至 ManboAPI，按当前模型和账号计费；提交后停止或撤回不能退费。'},toolSignal)
       if(!ok){item.phase='not_executed';item.status='已拒绝';result='未向图像模型发送内容，未提交付费请求；不要重试。'}
       else{
         if(!now())throw Error('审批范围已变化，未提交')
@@ -1065,11 +1094,9 @@ async function processTool(j,msg){
         else if(ref){const snap=readArtifactVersion(db,j.session,{id:ref.id,versionId:ref.versionId},{secrets:j.secrets});reference={bytes:snap.bytes,mime:'image/png'}}
         if(!now())throw Error('参考图归属已过期，未提交')
         j.guidance.mark();syncGuidance(j)
-        const image=await requestImage(plan,{key:db.key,reference,signal:toolSignal})
-        if(!now())throw Error('返回时会话已变化，未保存；请求可能已计费')
-        const r=stageStudioResult(db,j.session,item,j.answer,image,ref?.versionId?ref:null)
-        j.studioReceipt=plan.model+' · v'+r.number+' · '+r.ref
-        item.studioModel=plan.model;item.phase='completed';item.status='已完成';result=j.studioReceipt+' · 已生成并保存 PNG，直接在当前聊天中显示，可打开成果、导出或继续编辑。不要再次调用或伪造链接，向用户简短说明完成即可。未写入项目文件。'
+        const launched=await runApprovedImage({j,item,plan,ref,reference,source,depends:!!dependsOnResult,toolSignal,now})
+        j.studioReceipt=launched.receipt;j.studioDetached=!!launched.detached
+        result=launched.detached?launched.receipt:j.studioReceipt+' · 已生成并保存 PNG，直接在当前聊天中显示，可打开成果、导出或继续编辑。不要再次调用或伪造链接，向用户简短说明完成即可。未写入项目文件。'
       }
       }
     }else if(interactiveTool){
@@ -1176,7 +1203,7 @@ async function processTool(j,msg){
   }catch(e){
     if(searchNames.includes(msg.name))j.researchBlocked=true
     result='操作失败 '+e.message
-    if(item.decision==='allowed'&&item.phase==='executing'){
+    if(item.decision==='allowed'&&['executing','unknown'].includes(item.phase)){
       item.phase='unknown';item.status='失败 · 请核对实际结果'
     }else if(j.stopping||item.phase==='not_executed'||item.phase==='awaiting_approval'){
       item.phase='not_executed';item.status='未执行 · 已停止'
@@ -1248,7 +1275,270 @@ function queueSessionTitle(j){
     finally{if(pendingTitles.get(j.id)===work){pendingTitles.delete(j.id);update()}}
   })()
 }
+// Release summaries use a fresh, tool-free native host and the *current* committed
+// snapshot. Dispatch intent and the assistant slot are saved together before a
+// model request; uncertain outcomes are never retried by a restart or a timer.
+
+function safeBackgroundScope(s){
+  try{
+    if(!s||!db.key||s.archived||db.projects?.some(p=>p.id===s.projectId&&p.archived)||s.retractJournal||!!s.root!==!!s.projectId||!db.sessions.includes(s))return ''
+    return JSON.stringify([studioOwner(db,s),db.profile,keyProfile(db.key),s.id,s.root||'',s.projectId||''])
+  }catch{return ''}
+}
+function backgroundScopeFailure(entry){
+  const {row,s,answer,item,epoch}=entry
+  if(quitting||installHandoff)return 'client-exit'
+  if(!studioEnabled()||epoch!==studioEpoch)return 'studio-disabled'
+  if(!db.key||row.profile!==db.profile)return 'account-revoked'
+  if(!db.sessions.includes(s)||s.archived||projectFor(db,s)?.archived)return 'session-unavailable'
+  if(row.scope!==safeBackgroundScope(s))return 'scope-invalid'
+  if(row.phase!=='running'||!s.backgroundRuns?.includes(row)||!s.messages.includes(answer)||!answer.tools?.includes(item)||item.decision!=='allowed')return 'origin-unavailable'
+  return null
+}
+const backgroundPass=entry=>!backgroundScopeFailure(entry)
+async function backgroundBarrier(){
+  if(studioRotationPending)await studioRotationPending
+  if(!deletionInProgress&&!retractionInProgress)return
+  return new Promise(resolve=>backgroundBarriers.add(resolve))
+}
+function settleBackgroundBarriers(){
+  if(deletionInProgress||retractionInProgress)return
+  for(const done of backgroundBarriers)done()
+  backgroundBarriers.clear()
+}
+function suppressBackground(s,reason){
+  for(const r of s?.backgroundRuns||[])if(r.eventState==='pending'){
+    r.eventState='cancelled';r.detail='图像已保存；'+reason+'，未自动总结。'
+  }
+  const j=s&&jobs.get(s.id);if(j?.summaryRow)requestStop(j,reason)
+}
+function cancelBackground(filter,reason,code='cancelled'){
+  for(const entry of backgroundLive.values())if(filter(entry)){
+    entry.reason=reason;entry.scopeFault=code;entry.ctrl.controller.abort()
+  }
+}
+function auditBackground(){
+  const reasonCodes={'client-exit':'客户端正在退出','studio-disabled':'已关闭图像调用','account-revoked':'设备或账号授权已失效','session-unavailable':'原会话或项目已归档、删除','scope-invalid':'原任务所属工作区或凭证范围发生未授权变化','origin-unavailable':'原消息或已批准的操作记录不可用'}
+  for(const e of backgroundLive.values())if(e.row.phase==='running'){
+    const code=backgroundScopeFailure(e)
+    if(code){e.scopeFault||=code;e.reason||=reasonCodes[code];e.ctrl.controller.abort()}
+  }
+}
+function studioNoticeView(){
+  for(const [id,n] of studioNotices)if(n.owner!==taskNoticeOwner(db)||!taskNotificationsEnabled(db)||!db.sessions.some(s=>s.id===n.sessionId&&!s.archived&&!projectFor(db,s)?.archived))studioNotices.delete(id)
+  return [...studioNotices.values()].slice(-3).map(({id,sessionId,originTurnId,phase,text})=>({id,sessionId,originTurnId,phase,text}))
+}
+function backgroundNotice(row){
+  // Generic, local, single terminal notification. No prompt, project,
+  // account or image bytes in the popup; it cannot grant a new operation.
+  if(studioNotified.has(row)||row.phase==='running'||!taskNotificationsEnabled(db)||quitting||installHandoff||row.profile!==db.profile||!db.sessions.some(s=>s.id===row.sessionId&&!s.archived&&!projectFor(db,s)?.archived&&s.backgroundRuns?.includes(row)))return
+  studioNotified.add(row)
+  const text=({completed:'图片已生成并保存',failed:'图片生成未完成，请查看原消息',unknown:'图片任务已结束，结果待确认',cancelled:'图片任务已停止'})[row.phase]
+  if(!text)return
+  // MANBO_DEV_ONLY_BEGIN p741-notice-fixture
+  if(offlineTesting)studioNoticeRecords.push({phase:row.phase,taskId:row.id,sessionId:row.sessionId})
+  // MANBO_DEV_ONLY_END p741-notice-fixture
+  if(!offlineTesting&&(!win||win.isDestroyed()||!win.isVisible()||win.isMinimized()||!win.isFocused())){
+    try{if(Notification.isSupported()){new Notification({title:'Manbo Forge',body:text,silent:true}).show();return}}catch{}
+  }
+  const n={id:row.id,owner:taskNoticeOwner(db),sessionId:row.sessionId,originTurnId:row.originTurnId,phase:row.phase,text}
+  studioNotices.set(n.id,n)
+  while(studioNotices.size>3)studioNotices.delete(studioNotices.keys().next().value)
+  const timer=setTimeout(()=>{if(studioNotices.get(n.id)===n){studioNotices.delete(n.id);update()}},8_000);timer.unref?.()
+}
+async function runApprovedImage({j,item,plan,ref,reference,source,depends,toolSignal,now}){
+  const s=j.session,answer=j.answer,epoch=studioEpoch,scope=safeBackgroundScope(s)
+  if(!now()||!scope)throw Error('任务归属已过期，未提交')
+  // No await between quota check and reservation. All image submissions,
+  // foreground and background, go through this same main-process boundary.
+  studioCapacity(db,s)
+  const row=reserveBackground(db,s,{originTurnId:j.runId,toolCallId:item.callId,scope,model:plan.model,label:plan.op==='edit'?'编辑图片':'生成图片',source,
+    referenceVersion:ref?.versionId||'',referenceDigest:reference?createHash('sha256').update(reference.bytes).digest('hex'):'',promptDigest:createHash('sha256').update(plan.prompt).digest('hex')})
+  const ctrl=controlBackground({row,signal:toolSignal,durable:()=>save(true),changed:update,allowed:()=>backgroundPass(entry)&&db.active===s.id,depends})
+  const entry={row,ctrl,s,item,answer,epoch,reason:''}
+  backgroundLive.set(row.id,entry)
+  if(row.source)item.backgroundTaskId=row.id
+  // A raw API key, prompt and immutable reference bytes stay in memory only,
+  // fixed at approval; an inactive session can never fetch a fresh reference.
+  const key=db.key
+  const run=async()=>{
+    let staged=null,stage='prepare'
+    try{
+      if(!await save(true)||!now()||ctrl.controller.signal.aborted)throw Error('授权或持久化已失效，未提交')
+      row.submitted=true
+      if(!await save(true)){row.submitted=false;throw Error('提交记录未能保存，未提交')}
+      if(!backgroundPass(entry)||!now()||toolSignal.aborted||ctrl.controller.signal.aborted){row.submitted=false;throw Error('提交前已停止，未执行')}
+      if(row.source)entry.submitted()
+      stage='response';const out=await requestImage(plan,{key,reference,signal:ctrl.controller.signal})
+      await ctrl.beginFinish();await backgroundBarrier()
+      if(!backgroundPass(entry)||(!row.source&&!now())||ctrl.controller.signal.aborted)throw Error('返回时会话或权限已变化')
+      // Only the narrow, approved origin can stage bytes after a handoff.
+      // Original native tool-result text is never rewritten by this callback.
+      if(row.source)item.backgroundTaskId=row.id
+      stage='artifact-stage';staged=stageStudioResult(db,s,item,answer,out,ref?.versionId?ref:null,row)
+      stage='persisted-record';const receipt=plan.model+' · v'+staged.number+' · '+staged.ref
+      publishingImages.add(row)
+      finishBackground(row,'completed','图像已保存',{version:staged.versionId,unread:s.id!==db.active})
+      if(!row.source){item.studioModel=plan.model;item.phase='completed';item.status='已完成'}
+      if(!await save(true)){
+        // Avoid announcing a file which was not durably committed.
+        s.studioImages=s.studioImages.filter(v=>v.versionId!==staged.versionId)
+        if(item.studioImageVersion===staged.versionId)delete item.studioImageVersion
+        delete row.eventState;delete row.eventId;delete row.artifactVersion;row.phase='unknown';row.reasonCode='storage-failed';row.detail='结果未能在本机安全保存；可能已计费，不重试。'
+        if(!row.source){item.phase='unknown';item.status='结果待确认'}
+        await save(true);throw Error(row.detail)
+      }
+      publishingImages.delete(row)
+      backgroundNotice(row)
+      return {receipt}
+    }catch(err){
+      await ctrl.beginFinish();await backgroundBarrier()
+      const aborted=ctrl.controller.signal.aborted
+      const phase=aborted?'cancelled':row.submitted?'unknown':'failed'
+      row.reasonCode=row.reasonCode||entry.scopeFault||((entry.reason||aborted)?'cancelled':typeof err?.studioCode==='string'?err.studioCode:!row.submitted?'not-submitted':stage==='artifact-stage'?'artifact-registration':stage==='persisted-record'?'storage-failed':!backgroundPass(entry)?'scope-invalid':'result-unknown')
+      const cause=redactString(entry.reason||err?.message||'未成功',j.secrets).slice(0,180)
+      finishBackground(row,phase,cause+(row.submitted?'；可能已计费，不会自动重试。':'；未提交。'),{unread:s.id!==db.active})
+      if(!row.source){item.phase=row.submitted?'unknown':'not_executed';item.status=row.submitted?'结果待确认':'未执行'}
+      await save(true);backgroundNotice(row);return {error:row.detail||cause}
+    }finally{publishingImages.delete(row);ctrl.close();backgroundLive.delete(row.id);update();if(quitting)app.quit()}
+  }
+  // Persist/submit and return a running receipt only once a durable submission
+  // intent exists. Failing either barrier returns the actual failure instead.
+  let acknowledged
+  entry.ack=new Promise(resolve=>acknowledged=resolve)
+  entry.submitted=()=>acknowledged({detached:true})
+  const completion=run()
+  const response=source?await Promise.race([entry.ack,completion]):await Promise.race([ctrl.release,completion])
+  if(response.detached){
+    item.backgroundTaskId=row.id;item.phase='completed';item.status='已移交后台';item.studioModel=plan.model
+    return {receipt:JSON.stringify({status:'running',taskId:row.id,runId:row.runId,originTurnId:row.originTurnId,toolCallId:row.toolCallId,source:row.source})+' 后台已受理，不代表图像已生成。请现在结束本轮；不要等待、轮询、重复调用或宣称完成。完成后宿主自动续答。',detached:true}
+  }
+  if(response.error)throw Error(response.error)
+  return response
+}
+
+// An explicit plain-text send may arrive just before the current writer's
+// export. Keep its IPC promise (and the renderer draft) pending; never save an
+// executable queue to disk. A switch/stop/quit rejects it, not a later replay.
+function canQueueUser(s=active()){
+  const j=s&&jobs.get(s.id)
+  return !!(s&&s.id===db.active&&db.key&&j&&!j.stopping&&!j.approval&&!j.localOnly&&!s.recovery?.length&&!s.retractJournal&&!s.archived&&
+    !s.imageDraft?.length&&!s.documentDraft?.length&&(j.summaryRow||s.backgroundRuns?.some(r=>r.source&&(r.phase==='running'||r.eventState==='pending'))))
+}
+function cancelUserQueue(sid,reason){
+  const q=backgroundUsers.get(sid);if(q&&!q.admitting){backgroundUsers.delete(sid);clearTimeout(q.timer);q.reject(Error(reason))}
+}
+function enqueueUser(s,text){
+  if(backgroundUsers.has(s.id)||typeof text!=='string'||!text.trim()||text.length>32000||/^[\s]*\//.test(text))throw Error('仅支持一条普通文字排队消息，请保留草稿')
+  const scope=safeBackgroundScope(s),model=s.model
+  if(!scope)throw Error('会话范围已变化，草稿仍保留')
+  return new Promise((resolve,reject)=>{
+    const q={s,text,scope,model,permissionEpoch,permissionPreferenceEpoch,resolve,reject}
+    q.timer=setTimeout(()=>{cancelUserQueue(s.id,'等待超时，草稿仍保留');update()},610000)
+    q.timer.unref?.();backgroundUsers.set(s.id,q);update()
+  })
+}
+function nudgeUsers(){
+  if(!backgroundUsers.size||userWake)return
+  userWake=setTimeout(()=>{
+    userWake=null
+    for(const [sid,q] of backgroundUsers){
+      if(q.admitting)continue
+      if(quitting||installHandoff||db.active!==sid||safeBackgroundScope(q.s)!==q.scope||q.s.model!==q.model||q.permissionEpoch!==permissionEpoch||q.permissionPreferenceEpoch!==permissionPreferenceEpoch||q.s.recovery?.length||q.s.imageDraft?.length||q.s.documentDraft?.length){
+        cancelUserQueue(sid,'会话或权限已变化，排队消息未发送；草稿仍保留');continue
+      }
+      if(changing||jobs.has(sid)||jobs.size>=jobs.limit||deletionInProgress||retractionInProgress)continue
+      q.admitting=true;clearTimeout(q.timer)
+      void action('send',q.text).then(q.resolve,q.reject).finally(()=>{if(backgroundUsers.get(sid)===q)backgroundUsers.delete(sid);update()})
+    }
+  },0)
+  userWake.unref?.()
+}
+
+function nudgeBackground(){
+  if(!backgroundReady||backgroundWake||quitting||installHandoff||!db.key||!db.sessions.some(s=>s.backgroundRuns?.some(r=>r.eventState==='pending')))return
+  backgroundWake=setTimeout(()=>{backgroundWake=null;void dispatchBackground().catch(()=>{})},150)
+  backgroundWake.unref?.()
+}
+async function dispatchBackground(){
+  if(quitting||changing||installHandoff||retractionInProgress||deletionInProgress||jobs.size>=jobs.limit)return
+  for(const s of db.sessions){
+    if(quitting||changing||installHandoff||deletionInProgress||retractionInProgress||jobs.size>=jobs.limit)break
+    if(!db.sessions.includes(s))continue
+    if(backgroundUsers.has(s.id)){nudgeUsers();continue}
+    if(!jobs.has(s.id)&&!s.archived&&!s.retractJournal){
+      for(const r of s.backgroundRuns||[])if(r.eventState==='pending'&&!backgroundLive.has(r.id)){
+        const origin=s.messages.find(m=>m.role==='assistant'&&m.turnId===r.originTurnId)
+        if(!origin){r.eventState='cancelled';await save(true);continue}
+        if(!s.native||origin.runState!=='succeeded'&&!r.manualSummary){
+          r.eventState='failed';r.detail='图像已保存；原对话检查点未安全结算。请处理会话恢复后再总结。'
+          await save(true);update()
+        }
+      }
+    }
+    // A user's send/renewal can have begun while another row was flushing.
+    // Recheck immediately before synchronous writer acquisition.
+    if(quitting||changing||installHandoff||deletionInProgress||retractionInProgress||jobs.size>=jobs.limit)break
+    if(!db.sessions.includes(s)||backgroundUsers.has(s.id))continue
+    const row=summaryReady(db,s,jobs.has(s.id))
+    if(!row||backgroundLive.has(row.id))continue
+    if(!studioEnabled()||row.scope!==safeBackgroundScope(s)||!db.models.includes(s.model)||!s.studioImages?.some(v=>v.versionId===row.artifactVersion&&v.turnId===row.originTurnId&&v.callId===row.toolCallId)){
+      row.eventState='failed';await save(true);update();continue
+    }
+    let snapshot,r,policy
+    try{
+      snapshot=snapshotFor(db,s);if(!snapshot)throw Error('missing')
+      policy=workerContextPolicy(db,s.model,{auto:false})
+      // Only the source session's idle cache is stale. Other sessions keep
+      // their writers. Never let one corrupt import starve later sessions.
+      if(runtime?.binding===runtimeBinding(s)&&![...jobs.values()].some(v=>v.runtime===runtime))retireRuntime()
+      r=spawnHost(s)
+    }catch{
+      if(r)retireRuntime(r)
+      row.eventState='failed';row.detail='图像已保存；原生会话或总结运行时不可用，未提交模型请求。'
+      await save(true);update();continue
+    }
+    const runId=randomUUID(),controller=new AbortController()
+    const answer={role:'assistant',text:'',tools:[],turnId:runId,model:s.model,startedAt:Date.now(),runState:'running',backgroundEventId:row.eventId}
+    const j=jobs.add({id:s.id,runId,session:s,summaryRow:row,answer,runtime:r,controller,secrets:rosterSecrets(),queue:Promise.resolve(),calls:new Map(),mcp:new MCP(),contextPolicy:policy,oldNative:s.native})
+    row.summaryTurnId=runId;row.eventState='dispatching';s.messages.push(answer);invalidateRetraction(s)
+    if(!await save(true)||quitting||j.stopping||!jobs.owns(j)||!backgroundSummaryScope(j)){
+      await endBackgroundSummary(j,{outcome:'failed',modelRequests:0});continue
+    }
+    j.timeout=setTimeout(()=>requestStop(j,'后台总结超时'),610000)
+    try{sendRuntime(r,{type:'run',studioStatuses:studioContext(db,s),localId:s.id,runId,model:s.model,key:db.key,workspace:false,directory:r.location,contextPolicy:policy,snapshot,backgroundEvent:{eventId:row.eventId,taskId:row.id,originTurnId:row.originTurnId,status:'completed',resultRef:'I-'+row.artifactVersion.slice(0,16)}})}
+    catch{await endBackgroundSummary(j,{outcome:'failed',modelRequests:0})}
+    update()
+  }
+}
+function backgroundSummaryScope(j){
+  const r=j.summaryRow,s=j.session
+  return !quitting&&!installHandoff&&studioEnabled()&&db.sessions.includes(s)&&s.backgroundRuns?.includes(r)&&db.profile===r.profile&&s.native===j.oldNative&&r.scope===safeBackgroundScope(s)&&s.messages.includes(j.answer)&&s.messages.some(m=>m.turnId===r.originTurnId&&m.role==='assistant')
+}
+async function endBackgroundSummary(j,msg){
+  if(!jobs.owns(j)||j.finalizing)return
+  j.finalizing=true;clearTimeout(j.timeout);clearTimeout(j.stopTimer);clearTimeout(j.partialTimer)
+  const s=j.session,r=j.summaryRow,a=j.answer
+  let ok=false
+  publishingSummaries.add(r)
+  if(!j.stopping&&msg.outcome==='succeeded'&&msg.modelRequests===1&&msg.text&&backgroundSummaryScope(j)&&msg.snapshot?.info?.id===j.oldNative?.data?.info?.id&&msg.snapshot.info.id===j.runtime.nativeID){
+    try{s.native=makeNative(db,s,msg.snapshot,j.secrets);a.text=redactString(msg.text,j.secrets);a.runState='succeeded';a.elapsed=Math.max(1,Math.round((Date.now()-a.startedAt)/1000));r.eventState='delivered';ok=true}catch{}
+  }
+  if(!ok){
+    // Do not turn a failed summary into a failed original task or a second
+    // user message. Its artifact and original successful receipt survive.
+    s.messages=s.messages.filter(m=>m!==a);r.eventState=j.stopping||!msg.outcome||msg.outcome==='interrupted'?'unknown':'failed'
+  }
+  if(!await save(true)){
+    if(ok)s.native=j.oldNative
+    s.messages=s.messages.filter(m=>m!==a);r.eventState='unknown';await save(true)
+  }
+  publishingSummaries.delete(r);jobs.finish(j);j.controller.abort();retireRuntime(j.runtime);j.mcp.reset();update()
+  if(quitting)app.quit()
+}
+
 async function endJob(j,msg){
+  if(j.summaryRow)return endBackgroundSummary(j,msg)
   if(j.compactionOnly)return endCompact(j,msg)
   if(!jobs.owns(j)||j.finalizing)return
   j.finalizing=true
@@ -1868,7 +2158,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     if(studioAdmission&&studioEnabled()&&studioEpoch===studioAdmission.epoch&&db.active===s.id&&studioAdmission.bind===auditMedia()+'#'+mediaEpoch){
       j.studioRefs=studioAdmission.refs;j.studioBind=studioAdmission.bind;j.studioEpoch=studioEpoch
     }
-    sendRuntime(r,{type:'run',...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+    sendRuntime(r,{type:'run',...(!scheduledRun?{studioStatuses:studioContext(db,s)}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
       snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
@@ -2085,6 +2375,21 @@ async function action(type,value){
   if(deletionInProgress)throw Error('会话删除正在安全保存，请稍后再试')
   if(retractionInProgress)throw Error('消息撤回正在安全保存，请稍后再试')
   if(quitting||installHandoff)throw Error('程序正在退出或安装更新')
+  if(type==='send'&&typeof value==='string'&&canQueueUser())return enqueueUser(active(),value)
+  if(type==='retryBackgroundSummary'){
+    const s=active(),r=s?.backgroundRuns?.find(x=>x.id===value?.id)
+    if(!r||r.profile!==db.profile||r.scope!==safeBackgroundScope(s)||r.phase!=='completed'||r.eventState!=='failed'||!studioEnabled()||jobs.has(s.id)||!s.studioImages?.some(v=>v.versionId===r.artifactVersion&&v.turnId===r.originTurnId))throw Error('不能重新总结；不会重新生图')
+    if(!s.native||s.recovery?.length||s.retractJournal)throw Error('请先安全结算当前会话，再重新总结；图像已保留')
+    r.manualSummary=true;r.eventState='pending';if(!await save(true)){r.eventState='failed';throw Error('总结请求未保存')}
+    update();return
+  }
+  if(type==='backgroundSuggestion'||type==='stopBackgroundTask'){
+    const e=backgroundLive.get(value?.id)
+    if(!e||e.s.id!==db.active||!backgroundPass(e))throw Error('任务已结束或会话已变化')
+    if(type==='backgroundSuggestion')return e.ctrl.choose(value?.accept)
+    if(!e.row.source)throw Error('不是后台任务');e.reason='用户已停止后台任务';e.ctrl.controller.abort();return
+  }
+  if(type==='dismissStudioNotice'){studioNotices.delete(value?.id);update();return}
   if(type==='taskNotifications')return taskNotificationPreference(value)
   if(type==='taskNotificationDismiss'){taskNotices.dismiss(value);update();return}
   if(type==='taskNotificationOpen')return openTaskNotification(value)
@@ -2176,13 +2481,13 @@ async function action(type,value){
     const owner=db.profile,map=db.studioPreferences??={},old=map[owner]||{}
     if(value!==studioEnabled()){
       map[owner]={...old,enabled:value};studioEpoch++
-      if(!value){studioRefresh?.controller.abort();for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()}
+      if(!value){cancelBackground(()=>true,'已关闭图像调用');for(const s of db.sessions)suppressBackground(s,'已关闭图像调用');studioRefresh?.controller.abort();for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()}
       if(!await save()){map[owner]={...old,enabled:false};throw Error('图像调用设置未保存，已暂停图像调用')}
     }
     update();return
   }
-  if(type==='permission'&&value==='default'){await downgradePermission();return}
-  if(type==='globalPermission'&&value==='default'){await changeGlobalPermission('default');return}
+  if(type==='permission'&&value==='default'){cancelBackground(e=>e.s.id===db.active,'本会话权限已收回');suppressBackground(active(),'本会话权限已收回');await downgradePermission();return}
+  if(type==='globalPermission'&&value==='default'){cancelBackground(()=>true,'全局权限已收回');for(const s of db.sessions)suppressBackground(s,'全局权限已收回');await changeGlobalPermission('default');return}
   if(changing)throw Error('请等待当前操作完成')
   changing=true
   try{
@@ -2277,6 +2582,7 @@ async function action(type,value){
       })()
     }
     else if(type==='logout'){
+      cancelBackground(()=>true,'账号已退出');for(const s of db.sessions)suppressBackground(s,'账号已退出');
       await withScheduleLock(async()=>{
         if(pauseSchedules(db,'account-changed',Date.now())&&!await save(true)){scheduleStorageFault=true;throw Error('定时任务暂停记录保存失败，请稍后重试退出')}
       })
@@ -2358,7 +2664,7 @@ async function action(type,value){
         if(prior){clearPermission();selectSession(db,prior.id)}else create(root)
       }
     }
-    else if(type==='select'){if(value!==db.active)clearPermission();selectSession(db,value)}
+    else if(type==='select'){if(value!==db.active){cancelUserQueue(db.active,'已切换会话，排队消息未发送；草稿仍保留');clearPermission()}selectSession(db,value);for(const r of active()?.backgroundRuns||[])r.unread=false}
     else if(type==='toggleProject'){
       const p=db.projects.find(p=>p.id===value)
       if(!p)throw Error('项目不存在')
@@ -2378,14 +2684,14 @@ async function action(type,value){
       if(typeof value?.archived!=='boolean')throw Error('归档参数无效')
       if(value.archived&&db.sessions.some(s=>s.projectId===value.id&&s.retractJournal))throw Error('该项目仍有未完成的消息撤回，请先核对')
       setProjectArchived(db,value.id,value.archived)
-      if(value.archived)for(const s of db.sessions)if(s.projectId===value.id)cancelSessionTitle(s.id)
+      if(value.archived)for(const s of db.sessions)if(s.projectId===value.id){cancelSessionTitle(s.id);suppressBackground(s,'项目已归档')}
       if(!active())create()
     }
     else if(type==='archiveSession'){
       if(typeof value?.archived!=='boolean')throw Error('归档参数无效')
       if(value.archived&&db.sessions.some(s=>s.id===value.id&&s.retractJournal))throw Error('该会话仍有未完成的消息撤回，请先核对')
       setSessionArchived(db,value.id,value.archived)
-      if(value.archived)cancelSessionTitle(value.id)
+      if(value.archived){cancelSessionTitle(value.id);suppressBackground(db.sessions.find(s=>s.id===value.id),'会话已归档')}
       if(!active())create()
     }
     else if(type==='model'&&db.models.includes(value)){
@@ -2497,6 +2803,7 @@ ipcMain.handle('action',async(event,type,value,sessionId)=>{
 })
 app.on('window-all-closed',()=>app.quit())
 app.on('before-quit',event=>{
+  closeImageCodec()
   captureBroker.reset()
   artifactBroker?.close()
   taskNotices.close();clearScheduleNotifications();clearTaskNoticeNavigation()
@@ -2505,10 +2812,11 @@ app.on('before-quit',event=>{
   stopScheduleTimer()
   interaction.reset();mcp.reset()
   for(const task of jobs.values())task.mcp?.reset()
-  quitting=true
+  quitting=true;for(const sid of backgroundUsers.keys())cancelUserQueue(sid,'客户端已退出，排队消息未发送')
   retractionController?.abort()
   cancelAllSessionTitles()
   pairing?.abort()
+  if(backgroundLive.size){event.preventDefault();cancelBackground(()=>true,'退出前已停止后台任务')}
   if(jobs.size){event.preventDefault();for(const j of jobs.values())requestStop(j,'退出前已停止');return}
   // Let in-flight authorization/rotation settle and persist; otherwise a
   // consumed refresh token or issued device could be lost on normal close.
@@ -2529,6 +2837,9 @@ app.whenReady().then(async()=>{
   if(fixtureTitleDefaults&&!Object.hasOwn(db,'autoSessionTitles'))db.autoSessionTitles=false
   const contextRecovered=normalizeContextSessions(db)
   const normalized=normalizeStore(db)
+  backgroundReady=true
+  const backgroundRecovered=recoverBackground(db)
+  if(backgroundRecovered&&!await save(true))throw Error('后台任务恢复记录未能保存')
   const retractionsRecovered=normalizeRetractions(db)
   const schedulesRecovered=normalizeSchedules(db,Date.now())
   const memoryRecovered=normalizeProjectMemory(db,rosterSecrets())
@@ -2585,6 +2896,7 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
+  if(v6Testing&&process.env.MANBO_V6_TEST_PHASE?.startsWith('p74-e2e-'))return await require(path.join(__dirname,'..','desktop','verify-p74-e2e.cjs'))({win,db,store,action,update,state,app,studioNoticeRecords})
   if(v6Testing&&['p73-studio','p73-studio-reopen','p73-studio-device','p73-studio-failure','p73-studio-failure-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-studio.cjs'))({win,db,store,action,update,state,app})
   else if(mediaFixture)await mediaFixture({win,db,store,action,update,state,app})
   else

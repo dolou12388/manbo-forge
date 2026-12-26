@@ -2,6 +2,7 @@
 // This index joins the broker's tool links to its scoped, applied write journal.
 // An explicit native file pick is a separate, in-memory capability, not evidence
 // that the agent generated that file. No directory enumeration takes place.
+import {studioReservations,hiddenStudioVersion} from './background-jobs.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
@@ -214,9 +215,9 @@ function derive(db,s,sc,known){
 // P73 images live in the encrypted session, never at a model-selected path.
 // Only an approved broker result in the original authenticated turn can surface.
 // The ordinary workspace write journal and its size/undo limits remain unchanged.
-function studioScope(db,s,completedRead=false){
-  if(s?.root||s?.projectId)return checkedOwnerScope(db,s,false,completedRead)
-  must(s&&isUUID(s.id)&&s===db.sessions?.find(x=>x.id===db.active)&&db.sessions.filter(x=>x.id===s.id).length===1&&!s.archived&&!s.retractJournal&&(completedRead||!s.recovery?.length)&&!!db.key&&!Object.hasOwn(db.profiles||{},db.profile)&&
+function studioScope(db,s,completedRead=false,background=false){
+  if(s?.root||s?.projectId)return checkedOwnerScope(db,s,background,completedRead)
+  must(s&&isUUID(s.id)&&(background?db.sessions?.includes(s):s===db.sessions?.find(x=>x.id===db.active))&&db.sessions.filter(x=>x.id===s.id).length===1&&!s.archived&&!s.retractJournal&&(completedRead||!s.recovery?.length)&&!!db.key&&!Object.hasOwn(db.profiles||{},db.profile)&&
     /^(?:user-[1-9]\d{0,15}|key-[a-f0-9]{64})$/.test(db.profile)&&db.profile===(db.account?'user-'+db.account.id:keyProfile(db.key)))
   return {key:token('studio-rootless-v1',db.profile,s.id)}
 }
@@ -231,19 +232,24 @@ function studioGroups(s,sc){
     for(const t of a.tools)if(t?.name==='manbo_image'&&t.decision==='allowed'&&t.phase==='completed'&&isId(t.studioImageVersion))
       valid.add(a.turnId+':'+t.callId+':'+t.studioImageVersion)
   }
+  for(const bg of s.backgroundRuns||[]){
+    if(bg?.source&&bg.phase==='completed'&&bg.sessionId===s.id&&isId(bg.artifactVersion)&&s.messages.some(a=>a.role==='assistant'&&a.turnId===bg.originTurnId&&a.tools?.some(t=>t.name==='manbo_image'&&t.callId===bg.toolCallId&&t.backgroundTaskId===bg.id&&t.decision==='allowed')))valid.add(bg.originTurnId+':'+bg.toolCallId+':'+bg.artifactVersion)
+  }
   const groups=new Map()
   for(const r of studioBook(s)){
-    if(!validImageEntry(r,sc)||!valid.has(r.turnId+':'+r.callId+':'+r.versionId))continue
+    if(hiddenStudioVersion(s,r?.versionId)||!validImageEntry(r,sc)||!valid.has(r.turnId+':'+r.callId+':'+r.versionId))continue
     const name='图像-'+r.id.slice(0,8)+'.png',g=groups.get(r.id)||{id:r.id,path:name,name,kind:'image',format:'png',source:'studio',versions:[]}
     g.versions.unshift({id:r.versionId,number:r.number,state:'snapshot',size:r.size,turnId:r.turnId,createdAt:r.createdAt,reference:'I-'+r.versionId.slice(0,16)})
     g.latestVersionId=r.versionId;groups.delete(r.id);groups.set(r.id,g)
   }return [...groups.values()].reverse()
 }
-export function studioCapacity(db,s){
-  studioScope(db,s)
+export const studioOwner=(db,s)=>studioScope(db,s,true,true).key
+export function studioCapacity(db,s,reservation){
+  studioScope(db,s,!!reservation?.source,!!reservation)
+  const held=studioReservations(db,s,reservation)
   const n=studioBook(s).reduce((a,x)=>a+(x?.data?.length||0),0)
   const total=[db,...Object.values(db.profiles||{})].reduce((sum,b)=>sum+(b.sessions||[]).reduce((v,x)=>v+studioBook(x).reduce((a,r)=>a+(r?.data?.length||0),0),0),0)
-  must(n<=24*1024*1024-8*1024*1024&&total<=64*1024*1024-8*1024*1024&&studioBook(s).length<64)
+  must(n+held.session*8*1024*1024<=16*1024*1024&&total+held.global*8*1024*1024<=56*1024*1024&&studioBook(s).length+held.session<64)
 }
 // Renderer receives only trusted, immutable version selectors bound to the
 // originating completed tool turn. Pixels remain in the artifact broker.
@@ -256,17 +262,19 @@ export function studioRefs(db,s){
   const groups=studioGroups(s,studioScope(db,s))
   return groups.flatMap(g=>g.versions.map(v=>({label:v.reference,id:g.id,versionId:v.id,name:g.name+' v'+v.number})))
 }
-export function stageStudioResult(db,s,item,answer,image,parent=null){
-  const sc=studioScope(db,s);studioCapacity(db,s)
-  must(item.name==='manbo_image'&&item.decision==='allowed'&&item.phase==='executing'&&answer===s.messages.at(-1)&&answer.tools.includes(item)&&isUUID(answer.turnId)&&
+export function stageStudioResult(db,s,item,answer,image,parent=null,reservation=null){
+  const bg=!!reservation?.source
+  if(reservation)must(s.backgroundRuns?.includes(reservation)&&reservation.phase==='running'&&reservation.submitted&&reservation.profile===db.profile&&reservation.originTurnId===answer.turnId&&reservation.toolCallId===item.callId&&reservation.sessionId===s.id&&reservation.referenceVersion===(parent?.versionId||''))
+  const sc=studioScope(db,s,bg,bg);studioCapacity(db,s,reservation)
+  must(item.name==='manbo_image'&&item.decision==='allowed'&&(bg?(item.backgroundTaskId===reservation.id&&['completed','executing'].includes(item.phase)&&s.messages.includes(answer)):(item.phase==='executing'&&answer===s.messages.at(-1)))&&answer.tools.includes(item)&&isUUID(answer.turnId)&&
     Buffer.isBuffer(image.bytes)&&image.bytes.length>0&&image.bytes.length<=6*1024*1024&&image.sha256===sha(image.bytes))
-  const refs=studioRefs(db,s)
-  must(!parent||refs.some(r=>r.id===parent.id&&r.versionId===parent.versionId))
+  const groups=studioGroups(s,sc)
+  must(!parent||groups.some(g=>g.id===parent.id&&g.versions.some(v=>v.id===parent.versionId)))
   const id=parent?.id||token('studio',sc.key,randomUUID()),versionId=token('studio-version',id,randomUUID())
   const number=1+studioBook(s).filter(r=>r.id===id).length
   const entry={v:1,scope:sc.key,id,versionId,number,turnId:answer.turnId,callId:item.callId,createdAt:Date.now(),size:image.bytes.length,sha256:image.sha256,data:image.bytes.toString('base64')}
-  ;(s.studioImages??=[]).push(entry);item.studioImageVersion=versionId
-  return {ref:'I-'+versionId.slice(0,16),number}
+  ;(s.studioImages??=[]).push(entry);if(!bg)item.studioImageVersion=versionId
+  return {versionId,ref:'I-'+versionId.slice(0,16),number}
 }
 function studioHit(s,sc,request){
   const g=studioGroups(s,sc).find(v=>v.id===request.id),v=g?.versions.find(v=>v.id===request.versionId)

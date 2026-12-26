@@ -29,7 +29,7 @@ if(packaging){
   const source=readFileSync('desktop/main.mjs','utf8')
   const re=/^[ \t]*\/\/ MANBO_DEV_ONLY_BEGIN[^\r\n]*\r?\n[\s\S]*?^[ \t]*\/\/ MANBO_DEV_ONLY_END[^\r\n]*\r?\n/gm
   const blocks=[...source.matchAll(re)]
-  if(blocks.length!==3)throw Error('Development-only source boundary mismatch')
+  if(blocks.length!==5)throw Error('Development-only source boundary mismatch')
   let stripped=source.replace(re,'')
   // Test harness admitted only when building a separate, immutable fixture
   // identity; regular legacy/formal install builds physically exclude it.
@@ -40,6 +40,7 @@ if(packaging){
     if(stripped.split(hook).length!==2)throw Error('Fixture hook boundary invalid')
     stripped="import {runInstalledFixture} from './installer-fixture.mjs'\n"+stripped.replace(hook,"    await runInstalledFixture({app,win,db,store,action,softwareUpdates,save,state,update,distribution})")
   }
+  if(stripped.includes('studioNoticeRecords')||stripped.includes('p74-e2e-')||stripped.includes('verify-p74-e2e'))throw Error('P74 development fixture leaked into production')
   if(stripped.includes('MANBO_DEV_ONLY_BEGIN')||stripped.includes('MANBO_DEV_ONLY_END'))throw Error('Development-only source remains')
   const entry='desktop/.manbo-package-main-'+randomUUID()+'.mjs'
   writeFileSync(entry,stripped,{flag:'wx',encoding:'utf8'})
