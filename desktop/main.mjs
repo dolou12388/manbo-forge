@@ -3,6 +3,7 @@ import {distribution,isInstallerFixture,isUpdateFixture,LEGACY_IDENTITY,BRAND_NA
 import {createUpdates} from './update-runtime.mjs'
 import {createUpdateScheduler} from './update-scheduler.mjs'
 import {titleInput,provisionalTitle,requestSessionTitle} from './session-title.mjs'
+import {createCaptureBroker} from './capture-broker.mjs'
 import {ImageVault,validateImageTurn} from './attachments/vault.mjs'
 import {createImageBroker,imageScope,imageRefs,recoverImageScopes} from './image-broker.mjs'
 import {DocumentVault,validateDocumentTurn} from './document-vault.mjs'
@@ -15,7 +16,7 @@ import {engineId} from './search-engines.mjs'
 import {prepareSearch,lookup,searchNames} from './research.mjs'
 import {addLookupSources,registerLookup,checkedSourceFields} from './research-sources.mjs'
 import {publicProjectInvestigation,projectLookupBlock,researchDelegationBlock,makeResearchPack} from './research-team.mjs'
-import {app,BrowserWindow,WebContentsView,session as electronSession,nativeImage,ipcMain,dialog,safeStorage,Menu,shell,powerMonitor,Notification,net} from 'electron'
+import {app,BrowserWindow,WebContentsView,desktopCapturer,screen,session as electronSession,nativeImage,ipcMain,dialog,safeStorage,Menu,shell,powerMonitor,Notification,net} from 'electron'
 import {authorizeURL,billing,chatCatalog,pair,request,session} from './account.mjs'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
@@ -94,7 +95,13 @@ let win,runtime,inspection,changeNotice
 let scheduleFixture=false
 let taskNoticeFixture=false,fixtureTaskNative=[],fixtureTaskForeground=true,fixtureTaskPresenter=null
 let debugFixture=false,fixtureTitleDefaults=false,computerOptions={helperPath:path.join(app.getAppPath(),'computer-uia.ps1')},browserOptions={BrowserWindow,WebContentsView,session:electronSession,parent:()=>win,onChange:()=>update()},browserFactory=createBrowserRuntime
+let mediaFixture=null
 // MANBO_DEV_ONLY_BEGIN interaction-fixture
+if(v6Testing&&['p683','p683-reopen'].includes(process.env.MANBO_V6_TEST_PHASE)){
+  debugFixture=true
+  app.commandLine.appendSwitch('force-device-scale-factor','1.5')
+  mediaFixture=require(path.join(__dirname,'..','desktop','verify-p683.cjs'))
+}
 // Existing offline cases explicitly start with title generation disabled;
 // the dedicated title fixture enables it and intercepts the title endpoint.
 if(offlineTesting)fixtureTitleDefaults=true
@@ -276,6 +283,33 @@ const images=createImageBroker({db:()=>db,vault,save,notify:update,unavailable:(
 const documentVault=new DocumentVault({directory:path.join(store,'user-documents'),safeStorage,
   parse:input=>inspectDocumentIsolated(input,{workerPath:path.join(app.getAppPath(),'document-worker.cjs')})})
 const documents=createDocumentBroker({db:()=>db,vault:documentVault,save,notify:update,unavailable:()=>quitting||installHandoff,imagePending:images.pending})
+// Native capture handles never enter the encrypted
+// conversation serializer, SDK tools, analytics, logs, or other account profiles.
+let mediaOwner=null,mediaKey=null,mediaEpoch=0
+function trustedMedia(sender,frame){
+  return !!win&&!win.isDestroyed()&&sender===win.webContents&&frame===sender.mainFrame&&frame?.url===pathToFileURL(home).href
+}
+function mediaIdentity(){
+  const s=active()
+  if(!db.key||!s||s.archived||db.projects.some(p=>p.id===s.projectId&&p.archived)||quitting||installHandoff||deletionInProgress||retractionInProgress)return ''
+  return JSON.stringify([db.profile,s.id,s.projectId||'',s.root||'',s.model||'',permissionEpoch,permissionPreferenceEpoch])
+}
+function auditMedia(){
+  const id=mediaIdentity()
+  if(id!==mediaOwner||mediaKey!==db.key){
+    mediaEpoch++;mediaOwner=id;mediaKey=db.key
+    captureBroker.reset()
+  }
+  return id
+}
+function mediaScope(sid){const id=auditMedia();return id&&sid===db.active&&!changing?id+'#'+mediaEpoch:null}
+function browserSource(sid){
+  if(!mediaScope(sid)||!interaction.view(runtimeBinding(active())).browser.allowed)return null
+  if(mediaFixture)return mediaFixture.captureBrowser(sid)
+  return interaction.browser.manualCaptureSource?.(runtimeBinding(active()))||null
+}
+const captureBroker=createCaptureBroker({BrowserWindow,desktopCapturer,screen,session:electronSession,nativeImage,parent:()=>win,
+  context:mediaScope,browser:browserSource,...(mediaFixture?{platform:mediaFixture.capturePlatform}:{})})
 const updateIdle=()=>!images.mutating&&!documents.mutating&&!quitting&&!installHandoff&&!jobs.size&&!pairing&&!nativeDialogs&&!browserManaging&&!browserPolicyChanging&&!pendingWrites
 const softwareUpdates=createUpdates({app,policy:distribution,notify:()=>{if(softwareUpdates.view().status==='error')installHandoff=false;update()},canInstall:updateIdle,
   fixtureCache:installerFixture?path.join(distribution.fixtureRoot,'cache'):undefined,
@@ -305,6 +339,7 @@ function recentTasks(){
   }).sort((a,b)=>b.startedAt-a.startedAt).slice(0,12)
 }
 function state(){
+  auditMedia()
   const observed=db.key?db.profile:null
   if(observed!==rendererOwner){rendererOwner=observed;rendererScope=randomUUID()}
   const sessionDeletion=sessionDeletionView(db,deletionAdmission())
@@ -314,7 +349,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -330,6 +365,7 @@ function artifactScope(validate=true){
   return {key:JSON.stringify([db.profile,s.projectId,s.id,s.root]),db,s,secrets:rosterSecrets()}
 }
 function update(){
+  auditMedia()
   artifactBroker?.audit()
   // Observe only admitted local jobs. This observer never dispatches another
   // update synchronously and excludes scheduled and unrelated local actions.
@@ -2338,6 +2374,19 @@ ipcMain.handle('composer-references',async(event,op,sessionId,payload)=>{
     return await composerReferences.query(scope,payload,{commands:()=>currentCommandReferences(active()),secrets:rosterSecrets(),current:()=>changing||jobs.get(sessionId)?null:currentReferenceScope()})
   }catch(e){return {error:'引用查询已取消或不可安全访问，请重试',requestId:typeof payload?.requestId==='string'?payload.requestId.slice(0,80):undefined}}
 })
+ipcMain.handle('forge-capture',async(event,op,sid,payload)=>{
+  if(!trustedMedia(event.sender,event.senderFrame)||!mediaScope(sid))return {error:'截图会话已失效'}
+  try{
+    if(['list','take','attach'].includes(op)&&!await event.sender.executeJavaScript('navigator.userActivation.isActive',false))throw Error('请点击截图按钮重新选择')
+    if(!trustedMedia(event.sender,event.senderFrame)||!mediaScope(sid))throw Error('截图会话已失效')
+    if(op==='attach'){
+      if(!payload||payload.mime!=='image/png'||documents.pending(active()))throw Error('当前不能添加截图')
+      const initial=mediaScope(sid)
+      return await images.perform('import',sid,payload,()=>!!initial&&mediaScope(sid)===initial)
+    }
+    return await captureBroker.perform(op,sid,payload)
+  }catch(e){return {error:/(?:[a-z]:[\\/]|data:|base64|https?:|\n)/i.test(String(e?.message))?'截图不可用，请重新选择':String(e?.message||'截图不可用').slice(0,96)}}
+})
 ipcMain.handle('user-images',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return {error:'图片请求来源无效'}
   if(deletionInProgress||retractionInProgress||(changing||documents.pending(db.sessions.find(s=>s.id===sessionId)))&&op!=='preview')return {error:'会话或文件正在变更，请稍后再试'}
@@ -2356,6 +2405,7 @@ ipcMain.handle('action',async(event,type,value,sessionId)=>{
 })
 app.on('window-all-closed',()=>app.quit())
 app.on('before-quit',event=>{
+  captureBroker.reset()
   artifactBroker?.close()
   taskNotices.close();clearScheduleNotifications();clearTaskNoticeNavigation()
   updateScheduler.stop();if(app.isReady())powerMonitor.removeListener('resume',onPowerResume)
@@ -2417,10 +2467,12 @@ app.whenReady().then(async()=>{
   win.on('page-title-updated',event=>event.preventDefault())
   win.on('resize',()=>interaction.setViewport(runtimeBinding(active()),{visible:false}))
   registerTextEditContextMenu(win,Menu)
-  win.webContents.on('render-process-gone',()=>interaction.reset())
+  win.webContents.on('render-process-gone',()=>{captureBroker.reset();interaction.reset()})
+  win.webContents.on('did-start-navigation',(_e,_url,_inPlace,isMainFrame)=>{if(isMainFrame){captureBroker.reset()}})
   win.webContents.on('will-navigate',e=>e.preventDefault())
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
-  win.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
+  win.webContents.session.setPermissionRequestHandler((_wc,_permission,cb)=>cb(false))
+  win.webContents.session.setPermissionCheckHandler(()=>false)
   win.on('close',event=>{if(jobs.size){event.preventDefault();app.quit()}})
   await win.loadFile(home)
   powerMonitor.on('resume',onPowerResume)
@@ -2441,6 +2493,8 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
+  if(mediaFixture)await mediaFixture({win,db,store,action,update,state,app})
+  else
   if(v6Testing&&['p72-artifacts','p72-artifacts-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-artifacts.cjs'))({win,db,store,action,update,state,app})
   else if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})
   else

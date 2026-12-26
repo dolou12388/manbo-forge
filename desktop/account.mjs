@@ -45,7 +45,7 @@ export function chatCatalog(data){
     if(typeof id!=='string'||id.length>255||!/^[-\p{L}\p{N}_.:/+@~()[\]]+$/u.test(id)||['__proto__','prototype','constructor'].includes(id)){
       invalid++;continue
     }
-    if(/image|embedding|rerank|tts|whisper/i.test(id)){unsupported++;continue}
+    if(/image|embedding|rerank|tts|whisper|(?:^|-)transcrib(?:e|er)(?:-|$)/i.test(id)){unsupported++;continue}
     models.add(id)
   }
   const message=models.size?'':!data.length?'当前令牌分组未返回模型，请检查网页令牌分组（如 Auto），再刷新模型目录':

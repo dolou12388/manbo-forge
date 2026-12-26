@@ -701,6 +701,16 @@ export function createLiveBrowserRuntime({BrowserWindow,WebContentsView,session,
       return {status:'ok',origin:safeOrigin(t.url),tab:t.id}
     })
   }
-  return {state,manual,prepare,execute,reset,setViewport,setObscured,captureLocal:scope=>manual(scope,'capture')}
+  // User-chosen browser image: bind the precise tab/navigation generation,
+  // retain sensitive-page rejection and masks; no implicit open or navigation.
+  function manualCaptureSource(scope){
+    const l=live,t=active(l);if(!l||l.scope!==scope||!t||l.takeover||!t.url)return null
+    const stamp=epoch,id=t.id+'#'+stamp
+    return {id,capture:async()=>{
+      if(l!==live||active(l)!==t||epoch!==stamp||l.takeover)fail('当前网页已变化，请重新选择')
+      return await screenshot(l,t,l.controller.signal,false)
+    }}
+  }
+  return {state,manual,prepare,execute,reset,setViewport,setObscured,manualCaptureSource,captureLocal:scope=>manual(scope,'capture')}
 }
 export const createBrowserRuntime=createLiveBrowserRuntime

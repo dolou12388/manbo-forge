@@ -1,3 +1,5 @@
+import {SnapshotComposer} from './snapshot-dialog.jsx'
+import {ScanLine} from 'lucide-react'
 import {FORGE_NAME,Mark,Brand,ForgeLoginArt} from './forge-brand.jsx'
 import {HistoryImages,ImageDraft,ImageLightbox,ImagePicker,useImageComposer} from './image-composer.jsx'
 import {imageSendIssue} from './image-input.mjs'
@@ -521,6 +523,11 @@ function Desktop({state,run}){
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
   const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
+  const mediaScope=s?JSON.stringify([state.rendererScope,s.id,s.projectId||'',s.root||'',s.model||'',state.mediaRevision||0]):''
+  const mediaRef=useRef(mediaScope);mediaRef.current=mediaScope
+  const [snapshotOwner,setSnapshotOwner]=useState(null)
+  const snapshotOpen=!!mediaScope&&snapshotOwner===mediaScope&&!state.busy&&!state.approval&&!page&&!view&&!taskTab&&!workspacePanel
+  useEffect(()=>{setSnapshotOwner(null)},[mediaScope])
   const [artifactOwner,setArtifactOwner]=useState(null),artifactButton=useRef(null)
   const refs=state.imageDraft||[],docRefs=state.documentDraft||[]
   const documents=useDocumentComposer(s?.id,docRefs,validSessions),images=useImageComposer(s?.id,refs,ingestMixed,validSessions)
@@ -643,9 +650,9 @@ function Desktop({state,run}){
   const reviewing=!!state.approval&&state.approval.id!==deferred&&!view&&!taskTab&&!page&&!workspacePanel&&!rename
   const inlineReview=reviewing&&browser?.embedded&&state.approval.kind==='browser'
   const review=reviewing?<Approval key={state.approval.id} inline={inlineReview} later={()=>defer(state.approval.id)} a={state.approval} run={run} permission={state.permission}/>:null
-  const showDock=!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&(!reviewing||inlineReview)
+  const showDock=!snapshotOpen&&!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&(!reviewing||inlineReview)
   const artifactScope=s?JSON.stringify([s.id,s.projectId||'',s.root||'']):null
-  const showArtifacts=!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
+  const showArtifacts=!snapshotOpen&&!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
   useEffect(()=>{setArtifactOwner(null)},[artifactScope])
   function closeArtifacts(){setArtifactOwner(null);requestAnimationFrame(()=>artifactButton.current?.focus({preventScroll:true}))}
   async function toggleArtifacts(){
@@ -657,7 +664,7 @@ function Desktop({state,run}){
     requestAnimationFrame(()=>document.getElementById('artifact-close')?.focus({preventScroll:true}))
   }
   useEffect(()=>{if((showDock||showArtifacts)&&viewportWidth<1240)collapse(true)},[showDock,showArtifacts,viewportWidth])
-  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
+  const drop=useAttachmentDrop({sessionId:s?.id,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!reviewing&&!state.awaiting&&!attachmentWorking&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000),onFiles:ingestMixed})
   const modelReady=!!s?.model&&state.models.includes(s.model)
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
@@ -665,7 +672,7 @@ function Desktop({state,run}){
   const input=useRef(),feed=useRef(),follow=useRef(true)
   const referenceDraft=useReferenceDraft(state,s)
   const replyDraft=useReplyDraft(state,s)
-  const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
+  const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
   function selectReply(index){if(replyDraft.choose(index))input.current?.focus()}
   function jumpReply(index){
     if(!Number.isSafeInteger(index)||index<0)return
@@ -851,6 +858,7 @@ function Desktop({state,run}){
           <footer className="composer-controls">
             <ImagePicker images={images} blocked={attachmentWorking} intake={ingestMixed}/>
             <DocumentPicker documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
+            {api.capture&&<button className="icon-btn media-shot-trigger" data-testid="snapshot-open" type="button" title="截图" aria-label="截图" aria-haspopup="dialog" disabled={locked||attachmentWorking} onClick={()=>setSnapshotOwner(mediaScope)}><ScanLine/></button>}
             <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
             {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
             <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
@@ -861,6 +869,16 @@ function Desktop({state,run}){
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
     </main>
+    {snapshotOpen&&<SnapshotComposer key={mediaScope} sessionId={s.id} onClose={()=>{setSnapshotOwner(null);requestAnimationFrame(()=>document.querySelector('[data-testid="snapshot-open"]')?.focus({preventScroll:true}))}} onAttach={async file=>{
+      if(mediaRef.current!==mediaScope||file.type!=='image/png')return false
+      const bytes=new Uint8Array(await file.arrayBuffer())
+      try{
+        if(mediaRef.current!==mediaScope)return false
+        const result=await api.capture.attach(s.id,{mime:'image/png',bytes})
+        if(result?.error)throw Error(result.error)
+        return mediaRef.current===mediaScope
+      }finally{bytes.fill(0)}
+    }}/>}
     {showDock&&<BrowserDock review={inlineReview?review:null} key={state.active} state={state} run={run} onHide={hideBrowser} onSettings={()=>navigate('interaction')}/>}
     {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root} overlay={viewportWidth<1000} close={closeArtifacts}/>}
     {taskTab&&<TaskCenter state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}

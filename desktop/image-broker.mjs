@@ -31,11 +31,11 @@ export async function recoverImageScopes(db,vault){
 }
 export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
   const busy=new Set(),viewing=new Set()
-  async function perform(op,sessionId,payload){
+  async function perform(op,sessionId,payload,admit=()=>true){
     const db=readDB(),s=db.sessions.find(x=>x.id===sessionId)
-    if(!db.key||typeof sessionId!=='string'||!s||s.archived||db.projects.some(p=>p.id===s.projectId&&p.archived)||unavailable())throw Error('会话不可用，请重新检查')
+    if(!admit()||!db.key||typeof sessionId!=='string'||!s||s.archived||db.projects.some(p=>p.id===s.projectId&&p.archived)||unavailable())throw Error('会话不可用，请重新检查')
     if(op!=='import'&&db.active!==s.id)throw Error('会话已切换')
-    const owner=db.profile,scope=imageScope(owner,s),stillValid=()=>!unavailable()&&db.key&&db.profile===owner&&db.sessions.includes(s)&&!s.archived&&!db.projects.some(p=>p.id===s.projectId&&p.archived)&&imageScope(db.profile,s)===scope
+    const owner=db.profile,scope=imageScope(owner,s),stillValid=()=>admit()&&!unavailable()&&db.key&&db.profile===owner&&db.sessions.includes(s)&&!s.archived&&!db.projects.some(p=>p.id===s.projectId&&p.archived)&&imageScope(db.profile,s)===scope
     if(op==='preview'){
       const ref=idOk(payload?.id)&&imageRefs(s).find(x=>x.id===payload.id)
       if(!ref||typeof payload.full!=='boolean')throw Error('找不到此会话中的图片')

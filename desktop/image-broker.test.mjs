@@ -44,3 +44,11 @@ test('GC derives owners from all active and archived profiles, drops only vanish
  expect(await recoverImageScopes(db,{sweep:async(scope,refs)=>calls.push([scope,refs.length])})).toBe(true)
  expect(calls).toContainEqual([absent,0]);expect(calls).toContainEqual([imageScope('C',other),1]);expect(calls).toContainEqual([imageScope('user-1',b),1]);expect(db.imageScopeLedger).not.toContain(absent)
 })
+test('explicit screenshot confirmation cannot outlive its exact scope, even after a switch back',async()=>{
+ const {api,db,s,b,vault,actions}=setup();let finish;let epoch=4
+ vault.import=()=>new Promise(resolve=>{finish=resolve})
+ const pending=api.perform('import','A',raw,()=>db.active==='A'&&epoch===4)
+ db.active='B';epoch++;db.active='A';epoch++;finish(ref)
+ await expect(pending).rejects.toThrow()
+ expect(actions).toEqual([[ref]]);expect(s.imageDraft).toBeUndefined();expect(b.imageDraft).toBeUndefined()
+})

@@ -1,6 +1,13 @@
 const {contextBridge,ipcRenderer}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
+  capture:{
+    list:s=>ipcRenderer.invoke('forge-capture','list',s),
+    take:(s,{ticket,id})=>ipcRenderer.invoke('forge-capture','take',s,{ticket,id}),
+    cancel:(s,{ticket})=>ipcRenderer.invoke('forge-capture','cancel',s,{ticket}),
+    attach:(s,v)=>v?.mime==='image/png'&&v.bytes instanceof Uint8Array&&v.bytes.byteLength>0&&v.bytes.byteLength<=20*1024*1024?
+      ipcRenderer.invoke('forge-capture','attach',s,{mime:'image/png',bytes:v.bytes}):Promise.resolve({error:'截图大小不支持'})
+  },
   // Main owns paths, trusted versions, native dialogs and export bytes.
   artifacts:{
     list:s=>ipcRenderer.invoke('forge-artifacts','list',s,{}),

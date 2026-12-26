@@ -47,6 +47,7 @@ if(packaging){
   finally{unlinkSync(entry)}
   const bundle=readFileSync('build/main.cjs','utf8')
   if(!fixture&&['MANBO_INSTALLER_FIXTURE_REPORT','installer-fixture.mjs'].some(marker=>bundle.includes(marker)))throw Error('Installer fixture leaked into production')
+  if(['verify-p683.cjs','p683-reopen','P683 MEDIA ACCEPTANCE OK','P683 MEDIA REOPEN OK'].some(marker=>bundle.includes(marker)))throw Error('Media acceptance fixture leaked into production')
   if(['verify-artifacts.cjs','p72-artifacts-reopen','P72_ARTIFACTS_OK'].some(marker=>bundle.includes(marker)))throw Error('Artifact acceptance fixture leaked into production')
   if(['verify-p70-notifications.cjs','P70 NOTIFICATIONS ACCEPTANCE OK','P70 NOTIFICATIONS REOPEN ACCEPTANCE OK','p70-notifications-reopen'].some(marker=>bundle.includes(marker)))throw Error('Task-notification acceptance fixture leaked into production')
   if(['verify-p69-delete.cjs','P69 DELETE ACCEPTANCE OK','P69 DELETE REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Deletion acceptance fixture leaked into production')
@@ -60,7 +61,7 @@ if(packaging){
   if(['verify-p681-images.cjs','P681 IMAGE ACCEPTANCE OK','P681 REOPEN ACCEPTANCE OK','p62-browser-fixture.cjs','verify-p62-interaction.cjs','P62_INTERACTION_ELECTRON_OK','P63_BROWSER_ELECTRON_OK','P67 TITLE NATIVE OK','P67 TITLE REOPEN OK','verify-p67-title.cjs','P63_GLOBAL_DENY_REOPEN_OK','verify-p63-browser.cjs','p60-computer-fixture.cjs','P60_INTERACTION_ELECTRON_OK','verify-p60-interaction.cjs','P58 PEER UI OK','P58 PEER REOPEN OK','P58 ROSTER POLICY OK','P58 ROSTER UI OK','P58 ROSTER REOPEN OK','P57 LIBRARY OK','P57 LIBRARY REOPEN OK','P57 TEAM WORKSPACE OK','P56 PARALLEL OK','P56 REOPEN OK','P56 UNDO QUIT OK','P56 UNDO QUIT TIMEOUT','ENGINES RESTORED','RESEARCH UI OK','P55 AUTO OK','P54 LAYOUT OK','P53 TEAM OK','P52 BROKER OK','MANBO P51 OFFLINE UI PASS','P51 SYNTHETIC SCHEMA5 PROJECTS','MANBO V61 OFFLINE UI PASS','MANBO V6 OFFLINE UI PASS','P4 INTENTIONAL MID-COMMIT CRASH','MANBO P4 OFFLINE UI PASS','MANBO P3 OFFLINE RUNTIME UI PASS','MANBO OFFLINE ACCOUNT UI PASS','Fault injection did not terminate'].some(marker=>bundle.includes(marker)))
     throw Error('Development test code still present in packaged main')
 }else bun('build','desktop/main.mjs','--target=node','--external=electron','--external=electron-updater','--format=cjs','--outfile=build/main.cjs')
-for(const f of ['index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css','computer-uia.ps1'])copyFileSync('desktop/'+f,'build/'+f)
+for(const f of ['index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css','snapshot-dialog.css','computer-uia.ps1'])copyFileSync('desktop/'+f,'build/'+f)
 mkdirSync('build/assets',{recursive:true})
 for(const f of ['forge-icon.ico','forge-icon.png','forge-icon-256.png','forge-icon.svg','forge-mark.svg'])copyFileSync('desktop/assets/'+f,'build/assets/'+f)
 const packageName=fixture?(policy.mode==='brand-fixture'?'manbo-agent-brand-fixture-':'manbo-agent-fixture-')+policy.appId.split('.').at(-1):'manbo-agent'

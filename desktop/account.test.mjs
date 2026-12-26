@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test'
-import {session,billing,authorizeURL,pair,money} from './account.mjs'
+import {session,billing,authorizeURL,pair,money,chatCatalog} from './account.mjs'
 
 const valid={access_token:'mba_'+'A'.repeat(52),refresh_token:'B'.repeat(52),user_id:10,username:'demo',expires_in:1800}
 const currency={quota_display_type:'CNY',quota_per_unit:500000,usd_exchange_rate:1}
@@ -76,4 +76,8 @@ test('heatmap uses only returned consumption rows, bounded raw numbers and no lo
   expect(scoped.balance).toBe('¥0.50');expect(scoped.usage.scope).toBe('account')
   expect(scoped.items).toHaveLength(1);expect(scoped.usage.rows[0]).toMatchObject({time:created_at*1000,input:null,output:null,quota:null})
   expect(scoped.items[0].input).toBeNull();expect(scoped.items[0].output).toBeNull()
+})
+
+test('transcription-only models never become selectable chat models',()=>{
+ expect(chatCatalog(['whisper-1','gpt-4o-mini-transcribe','gpt-4o-transcribe','gpt-4o'].map(id=>({id})))).toMatchObject({models:['gpt-4o'],unsupported:3})
 })
