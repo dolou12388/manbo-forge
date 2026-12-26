@@ -137,7 +137,7 @@ function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false}){
   const Icon=running?LoaderCircle:critical?AlertCircle:CheckCircle2
   const approvals=t.approvals||[]
   const interaction=typeof t.name==='string'&&/^(browser|computer)_/.test(t.name)
-  const toolName=labels[t.name]||(interaction?(t.name.startsWith('browser_')?'浏览器操作':'窗口操作'):t.name)
+  const toolName=t.name==='manbo_image'?'图像':labels[t.name]||(interaction?(t.name.startsWith('browser_')?'浏览器操作':'窗口操作'):t.name)
   const auto=!interaction&&approvals.some(x=>x.method==='full'&&x.decision==='allowed')
   const mixed=approvals.some(x=>x.method==='manual')
   const expanded=view[detailKey]??!!t.live
@@ -880,7 +880,7 @@ function Desktop({state,run}){
       }finally{bytes.fill(0)}
     }}/>}
     {showDock&&<BrowserDock review={inlineReview?review:null} key={state.active} state={state} run={run} onHide={hideBrowser} onSettings={()=>navigate('interaction')}/>}
-    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root} overlay={viewportWidth<1000} close={closeArtifacts}/>}
+    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root} overlay={viewportWidth<1000} close={closeArtifacts} onEditImage={ref=>{if(!/^I-[a-f0-9]{16}$/.test(ref))return;draft((drafts[s.id]?drafts[s.id]+'\n':'')+'编辑图片 '+ref+'：');setArtifactOwner(null);requestAnimationFrame(()=>document.querySelector('textarea')?.focus())}}/>}
     {taskTab&&<TaskCenter state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}
     {!inlineReview&&review}
     

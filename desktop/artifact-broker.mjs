@@ -2,7 +2,7 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {artifactCatalog,readArtifactVersion,createPickedArtifact,isArtifactVersionCurrent,artifactLimits} from './artifact-registry.mjs'
 import {buildArtifactPreview} from './artifact-preview.mjs'
-import {inspectExportDestination,writeArtifactExport} from './artifact-export.mjs'
+import {inspectExportDestination,inspectStudioExport,writeArtifactExport} from './artifact-export.mjs'
 import {artifactDocument,checkedPreview,compareArtifactText,visibleArtifactText} from './artifact-presentation.mjs'
 
 const fail=m=>{throw Error(m)}
@@ -93,6 +93,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
     if(isExplicit)busy=true;if(usesPreview)inFlight++
     try{
       if(op==='pick'){
+        if(!scope.s.root||!scope.s.projectId)fail('请先选择项目')
         const out=await dialog('showOpenDialog',host(),{title:'选择项目中的成果',defaultPath:scope.s.root,properties:['openFile','dontAddToRecent']})
         live(ctx)
         if(out.canceled||!out.filePaths?.length)return {cancelled:true}
@@ -120,7 +121,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
       const out=await dialog('showSaveDialog',host(),{title:/\.(?:html?|pdf|docx|pptx|xlsx)$/i.test(a.name)?'导出原文件（不是静态预览）':'导出 '+a.name,defaultPath:a.name,filters:[{name:'原文件格式',extensions:[path.extname(a.name).slice(1)]}],properties:['showOverwriteConfirmation','dontAddToRecent']})
       live(ctx)
       if(out.canceled||!out.filePath)return {cancelled:true}
-      const destination=inspectExportDestination({destination:out.filePath,source:path.resolve(scope.s.root,a.path),name:a.name,protectedRoots:protectedRoots()})
+      const destination=a.source==='studio'?inspectStudioExport({destination:out.filePath,digest:a.sha256,protectedRoots:protectedRoots()}):inspectExportDestination({destination:out.filePath,source:path.resolve(scope.s.root,a.path),name:a.name,protectedRoots:protectedRoots()})
       if(destination.exists){
         const confirm=await dialog('showMessageBox',host(),{type:'warning',buttons:['取消','替换文件'],defaultId:0,cancelId:0,title:'替换已有文件？',message:path.basename(out.filePath),detail:'将以当前选定版本替换目标文件。'})
         live(ctx);if(confirm.response!==1)return {cancelled:true}

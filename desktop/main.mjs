@@ -29,6 +29,8 @@ import {execute,cleanEnv,toolNames,mutatingTools} from './tools.mjs'
 import {undoFileChange} from './file-changes.mjs'
 import {captureRetraction,sealRetraction,invalidateRetraction,retractionView,buildRetractionPreview,confirmRetraction,dismissRetraction,normalizeRetractions} from './message-retraction.mjs'
 import {createArtifactBroker} from './artifact-broker.mjs'
+import {getImageModels,imagePlan,requestImage} from './image-studio.mjs'
+import {studioRefs,studioCapacity,stageStudioResult,readArtifactVersion} from './artifact-registry.mjs'
 import {captureAppliedArtifact} from './artifact-registry.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
@@ -108,7 +110,7 @@ if(offlineTesting)fixtureTitleDefaults=true
 if(v6Testing&&['p71-schedules','p71-schedules-reopen','p71-schedules-clock'].includes(process.env.MANBO_V6_TEST_PHASE)){scheduleFixture=true;debugFixture=true}
 if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
-if(v6Testing&&['p72-artifacts','p72-artifacts-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p72-artifacts','p72-artifacts-reopen','p73-studio','p73-studio-reopen','p73-studio-device'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
@@ -252,6 +254,10 @@ function withScheduleLock(work){
   scheduleLock=next.catch(()=>{})
   return next
 }
+let studioCatalog=null,studioEpoch=0
+const preferredStudio=()=>db.key&&typeof db.studioPreferences?.[db.profile]?.model==='string'?db.studioPreferences[db.profile].model:''
+const studioEnabled=()=>!!db.key&&db.studioPreferences?.[db.profile]?.enabled===true
+const currentStudioCatalog=()=>db.key&&studioCatalog?.key===db.key&&studioCatalog?.owner===db.profile?studioCatalog.rows:[]
 const autoSessionTitles=()=>db.autoSessionTitles!==false
 function cancelSessionTitle(id){
   const work=pendingTitles.get(id)
@@ -299,6 +305,7 @@ function auditMedia(){
   if(id!==mediaOwner||mediaKey!==db.key){
     mediaEpoch++;mediaOwner=id;mediaKey=db.key
     captureBroker.reset()
+    for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()
   }
   return id
 }
@@ -349,7 +356,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {rendererScope,mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {rendererScope,imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(viewSession(s,s.id===db.active),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -360,8 +367,8 @@ function state(){
 let artifactBroker=null
 function artifactScope(validate=true){
   const s=active()
-  if(!s||!db.key||s.archived||!s.root||!s.projectId||quitting||installHandoff||deletionInProgress||retractionInProgress)return null
-  if(validate&&!memoryScopeValid(s))return null
+  if(!s||!db.key||s.archived||!!s.root!==!!s.projectId||quitting||installHandoff||deletionInProgress||retractionInProgress)return null
+  if(validate&&s.root&&!memoryScopeValid(s))return null
   return {key:JSON.stringify([db.profile,s.projectId,s.id,s.root]),db,s,secrets:rosterSecrets()}
 }
 function update(){
@@ -790,6 +797,7 @@ function approvalPolicy(j,info){
   }
   if(info.kind==='browser'||info.kind==='computer')return {auto:false,reason:'网页和电脑交互必须逐项明确批准；完整访问权限不适用。'}
   if(info.kind==='research')return {auto:false,reason:'公开检索会将下列关键词发送到第三方，需逐次确认'}
+  if(info.kind==='image_studio')return {auto:false,reason:'此操作向 ManboAPI 发送提示词或参考图并可能计费，完整访问也须逐次确认'}
   if(info.kind==='mcp')return {auto:false,reason:'MCP 工具必须逐次确认，完整访问权限不适用'}
   if(j.recoveryRun)return {auto:false,reason:'正在恢复中断任务，任何写入或命令都需重新逐项确认'}
   if(j.guidance?.seen)return {auto:false,reason:'当前会话含技能、项目说明、MCP 或助手提供的参考，写入与命令仍需逐项确认'}
@@ -976,7 +984,7 @@ async function processTool(j,msg){
     }
   }
   const interactiveTool=interactionNames.includes(msg.name)
-  if(!Number.isSafeInteger(msg.id)||(!interactiveTool&&!searchNames.includes(msg.name)&&!(['delegate_tasks','delegate_graph'].includes(msg.name)&&j.delegate&&(msg.name==='delegate_graph')===!!j.graphMode)&&!toolNames.includes(msg.name)&&!guidanceTools.includes(msg.name)&&!mcpNames.includes(msg.name))||
+  if(!Number.isSafeInteger(msg.id)||(msg.name!=='manbo_image'&&!interactiveTool&&!searchNames.includes(msg.name)&&!(['delegate_tasks','delegate_graph'].includes(msg.name)&&j.delegate&&(msg.name==='delegate_graph')===!!j.graphMode)&&!toolNames.includes(msg.name)&&!guidanceTools.includes(msg.name)&&!mcpNames.includes(msg.name))||
     !msg.args||typeof msg.args!=='object'||Array.isArray(msg.args)||Buffer.byteLength(JSON.stringify(msg.args))>256*1024){
     send('工具请求格式无效，未执行。');return
   }
@@ -997,9 +1005,9 @@ async function processTool(j,msg){
   if(searchNames.includes(msg.name)){
     try{researchQuery=prepareSearch(msg.name,msg.args.query,j.secrets,db.searchEngine).q}catch{}
   }
-  const targetLabel=searchNames.includes(msg.name)?(researchQuery||'已隐去无效查询'):interactiveTool?interactionLabel(msg.name):msg.name==='read_skill_resource'?String(msg.args.id||'')+' / '+String(msg.args.path||''):msg.args.id||msg.args.command||msg.args.query||msg.args.path||(msg.name==='apply_patch'?'多文件补丁':'.')
+  const targetLabel=msg.name==='manbo_image'?(msg.args.operation==='edit'?'编辑图片':'生成图片'):searchNames.includes(msg.name)?(researchQuery||'已隐去无效查询'):interactiveTool?interactionLabel(msg.name):msg.name==='read_skill_resource'?String(msg.args.id||'')+' / '+String(msg.args.path||''):msg.args.id||msg.args.command||msg.args.query||msg.args.path||(msg.name==='apply_patch'?'多文件补丁':'.')
   const item={callId:msg.id,name:msg.name,label:redactString(targetLabel,j.secrets),
-    args:searchNames.includes(msg.name)?(researchQuery?{query:researchQuery}:{private:true}):(interactiveTool||((j.imageTurn||j.documentTurn||j.memoryRefs?.length)&&msg.name==='delegate_tasks'))?{private:true}:redactValue(msg.args,j.secrets),status:'准备中',phase:'requested'}
+    args:msg.name==='manbo_image'?{private:true}:searchNames.includes(msg.name)?(researchQuery?{query:researchQuery}:{private:true}):(interactiveTool||((j.imageTurn||j.documentTurn||j.memoryRefs?.length)&&msg.name==='delegate_tasks'))?{private:true}:redactValue(msg.args,j.secrets),status:'准备中',phase:'requested'}
   j.calls.set(msg.id,item);j.answer.tools.push(item);update()
   if(!await save()){
     item.phase='not_executed';item.status='未执行 · 保存失败'
@@ -1010,7 +1018,31 @@ async function processTool(j,msg){
   j.currentTool={item,controller}
   let result,guidanceText='',approvedImage=null
   try{
-    if(interactiveTool){
+    if(msg.name==='manbo_image'){
+      const now=()=>studioEnabled()&&j.studioEpoch===studioEpoch&&j.studioBind&&jobs.owns(j)&&!j.stopping&&!j.finalizing&&mediaScope(j.id)===j.studioBind&&!toolSignal.aborted&&j.session.messages.includes(j.answer)
+      if(!now()||j.scheduleRun||j.graphMode||j.recoveryRun||j.studioAttempted)throw Error('此会话或本轮不能再次请求图像，未提交；请发起新一轮')
+      j.studioAttempted=true
+      try{studioCapacity(db,j.session)}catch{throw Error('图像成果空间或项目范围不可用，未发起付费请求')}
+      const models=await getImageModels({key:db.key,device:!!db.account,signal:toolSignal})
+      if(!now())throw Error('图像请求范围已变化，未提交')
+      studioCatalog={key:db.key,owner:db.profile,rows:models}
+      const plan=imagePlan(msg.args,{models,refs:j.studioRefs,secrets:j.secrets,preferred:preferredStudio()})
+      const ref=plan.reference,detail='模型：'+plan.model+' · 1 张 PNG · 1024 × 1024'+(ref?'\n参考图：'+ref.name:'')+'\n\n'+plan.prompt
+      const ok=await askApproval(j,item,{kind:'image_studio',title:plan.op==='edit'?'编辑图片':'生成图片',detail,cwd:'api.manbo.cloud',risk:'提示词'+(ref?'和上列参考图':'')+'将发送至 ManboAPI，按当前模型和账号计费；提交后停止或撤回不能退费。'},toolSignal)
+      if(!ok){item.phase='not_executed';item.status='已拒绝';result='未向图像模型发送内容，未提交付费请求；不要重试。'}
+      else{
+        if(!now())throw Error('审批范围已变化，未提交')
+        let reference=null
+        if(ref?.attachment){const file=await vault.preview(imageScope(db.profile,j.session),ref.attachment,{full:true});reference={bytes:file.bytes,mime:file.mime}}
+        else if(ref){const snap=readArtifactVersion(db,j.session,{id:ref.id,versionId:ref.versionId},{secrets:j.secrets});reference={bytes:snap.bytes,mime:'image/png'}}
+        if(!now())throw Error('参考图归属已过期，未提交')
+        j.guidance.mark();syncGuidance(j)
+        const image=await requestImage(plan,{key:db.key,reference,signal:toolSignal})
+        if(!now())throw Error('返回时会话已变化，未保存；请求可能已计费')
+        const r=stageStudioResult(db,j.session,item,j.answer,image,ref?.versionId?ref:null)
+        item.studioModel=plan.model;item.phase='completed';item.status='已完成';result=plan.model+' · 图像已加入当前会话的成果面板，可预览和导出 PNG。版本 '+r.number+'，编辑引用 '+r.ref+'。未写入项目文件。'
+      }
+    }else if(interactiveTool){
       const scope=runtimeBinding(active())
       if(db.active!==j.id||scope!==j.interaction?.scope)throw Error('仅当前已授权会话可请求交互操作')
       if(JSON.stringify(msg.args)!==JSON.stringify(redactValue(msg.args,j.secrets)))throw Error('交互参数包含账户凭证，不会传递')
@@ -1629,7 +1661,18 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(privateContext&&s.contextUsage?.model===s.model&&s.contextUsage.input===contextPolicy.input&&Number.isSafeInteger(s.contextUsage.used)&&s.contextUsage.used>=(s.contextUsage.trigger||Math.floor(contextPolicy.input*.85))){
     throw Error('当前上下文接近本地预算，附件、引用或截图轮次不会自动压缩；请先手动压缩历史，草稿仍保留')
   }
-  const autoBinding=JSON.stringify([auto?[auto.mode||'legacy',auto.limit,auto.budget||0,!!auto.resume,!!auto.peerCollaboration,...(auto.profiles||[]).map(p=>p.id)]:[],interactionAdmission.browser,interactionAdmission.browserVision,interactionAdmission.computer])
+  let studioAdmission=null
+  if(studioEnabled()&&!scheduledRun&&!advanced&&!team&&!documentTurn&&!referenceTurn&&!replyTurn&&!s.recovery?.length&&!memory.refs?.length&&!!s.root===!!s.projectId&&db.active===s.id){
+    const identity=auditMedia(),bind=identity&&db.active===s.id?identity+'#'+mediaEpoch:null
+    if(bind)try{
+      const refs=[...(imageTurn?.refs||[]).map((attachment,i)=>({label:'A'+(i+1),name:'本轮附件 '+(i+1),attachment})),...studioRefs(db,s)]
+      studioAdmission={refs,bind,epoch:studioEpoch}
+    }catch{}
+  }
+  // The SDK seals the schema when a native host is created. Vary its binding
+  // for opt-out, revocation and reference versions while retaining the checkpoint.
+  const studioBinding=studioAdmission?[studioAdmission.bind,studioAdmission.epoch,studioAdmission.refs.map(x=>x.label)]:null
+  const autoBinding=JSON.stringify([studioBinding,auto?[auto.mode||'legacy',auto.limit,auto.budget||0,!!auto.resume,!!auto.peerCollaboration,...(auto.profiles||[]).map(p=>p.id)]:[],interactionAdmission.browser,interactionAdmission.browserVision,interactionAdmission.computer])
   // Scheduled turns use an isolated host. Only invalidate an idle cached
   // host for this same conversation (its checkpoint will become stale).
   if(scheduledRun){
@@ -1791,7 +1834,10 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
       }
       prepared.contexts.push(teamContext(team))
     }
-    sendRuntime(r,{type:'run',...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+    if(studioAdmission&&studioEnabled()&&studioEpoch===studioAdmission.epoch&&db.active===s.id&&studioAdmission.bind===auditMedia()+'#'+mediaEpoch){
+      j.studioRefs=studioAdmission.refs;j.studioBind=studioAdmission.bind;j.studioEpoch=studioEpoch
+    }
+    sendRuntime(r,{type:'run',...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
       snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
@@ -2093,6 +2139,16 @@ async function action(type,value){
     requestStop(job,'已收回电脑授权，任务停止；请核对已发生的操作')
     update();return
   }
+  if(type==='imageStudioEnabled'){
+    if(!db.key||typeof value!=='boolean'||changing&&value||value&&jobs.size)throw Error('当前不能变更图像调用设置')
+    const owner=db.profile,map=db.studioPreferences??={},old=map[owner]||{}
+    if(value!==studioEnabled()){
+      map[owner]={...old,enabled:value};studioEpoch++
+      if(!value)for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()
+      if(!await save()){map[owner]={...old,enabled:false};throw Error('图像调用设置未保存，已暂停图像调用')}
+    }
+    update();return
+  }
   if(type==='permission'&&value==='default'){await downgradePermission();return}
   if(type==='globalPermission'&&value==='default'){await changeGlobalPermission('default');return}
   if(changing)throw Error('请等待当前操作完成')
@@ -2131,7 +2187,19 @@ async function action(type,value){
       },update,save)
       return
     }
-    else if(type==='autoSessionTitles'){
+    else if(type==='imageStudioRefresh'){
+      if(!db.key||jobs.size)throw Error('请在当前任务结束后刷新图像模型')
+      const key=db.key,owner=db.profile
+      try{
+        const rows=await getImageModels({key,device:!!db.account,signal:AbortSignal.timeout(10000)})
+        if(db.key!==key||db.profile!==owner)throw Error('账号已变化')
+        studioCatalog={key,owner,rows}
+      }catch(e){studioCatalog=null;update();throw e}
+    }else if(type==='imageStudioPreference'){
+      if(!db.key||jobs.size||typeof value!=='string'||value&&!currentStudioCatalog().some(m=>m.id===value))throw Error('当前账号未授权该图像模型，请刷新列表')
+      const map=db.studioPreferences??={},prior=map[db.profile];map[db.profile]={...prior,model:value,enabled:studioEnabled()}
+      if(!await save()){if(prior===undefined)delete map[db.profile];else map[db.profile]=prior;throw Error('保存生图模型失败')}
+    }else if(type==='autoSessionTitles'){
       if(typeof value!=='boolean')throw Error('自动会话标题设置无效')
       const prior=db.autoSessionTitles
       db.autoSessionTitles=value
@@ -2493,7 +2561,8 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
-  if(mediaFixture)await mediaFixture({win,db,store,action,update,state,app})
+  if(v6Testing&&['p73-studio','p73-studio-reopen','p73-studio-device'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-studio.cjs'))({win,db,store,action,update,state,app})
+  else if(mediaFixture)await mediaFixture({win,db,store,action,update,state,app})
   else
   if(v6Testing&&['p72-artifacts','p72-artifacts-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-artifacts.cjs'))({win,db,store,action,update,state,app})
   else if(taskNoticeFixture)await require('../desktop/verify-p70-notifications.cjs')({win,db,store,action,update,state,app,fixtureTaskNative,scheduleFixtureNotices,setForeground:value=>{fixtureTaskForeground=value}})

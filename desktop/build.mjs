@@ -47,6 +47,7 @@ if(packaging){
   finally{unlinkSync(entry)}
   const bundle=readFileSync('build/main.cjs','utf8')
   if(!fixture&&['MANBO_INSTALLER_FIXTURE_REPORT','installer-fixture.mjs'].some(marker=>bundle.includes(marker)))throw Error('Installer fixture leaked into production')
+  if(['verify-studio.cjs','p73-studio-reopen','P73 STUDIO OK'].some(marker=>bundle.includes(marker)))throw Error('Image Studio fixture leaked into production')
   if(['verify-p683.cjs','p683-reopen','P683 MEDIA ACCEPTANCE OK','P683 MEDIA REOPEN OK'].some(marker=>bundle.includes(marker)))throw Error('Media acceptance fixture leaked into production')
   if(['verify-artifacts.cjs','p72-artifacts-reopen','P72_ARTIFACTS_OK'].some(marker=>bundle.includes(marker)))throw Error('Artifact acceptance fixture leaked into production')
   if(['verify-p70-notifications.cjs','P70 NOTIFICATIONS ACCEPTANCE OK','P70 NOTIFICATIONS REOPEN ACCEPTANCE OK','p70-notifications-reopen'].some(marker=>bundle.includes(marker)))throw Error('Task-notification acceptance fixture leaked into production')

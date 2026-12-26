@@ -1,0 +1,97 @@
+// Dedicated offline development fixture. No real keys, users, model calls or OS files.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const {dialog,shell}=require('electron'),{pathToFileURL}=require('node:url')
+module.exports=async({win,db,state,action,update,store,app})=>{
+  const phase=process.env.MANBO_V6_TEST_PHASE,dir=store+'-workspace',evidence=store+'-evidence',model='fixture-p73-studio',key='offline-fixture-key'
+  assert.match(store,/^D:\\.*\\manbo-p3-test-[a-f0-9]{32}$/i)
+  for(const p of [dir,evidence])fs.mkdirSync(p,{recursive:true})
+  const [p1,p2]=(await import(pathToFileURL(path.join(__dirname,'../scripts/p681-fixture-image.mjs')))).syntheticPair()
+  let submitted=0,edit=0,exports=0,deviceGrant=0,attachedBytes=null
+  const deviceKey=n=>'mba_'+String(n).repeat(26)
+  shell.openExternal=async url=>{assert.equal(url,'https://manbo.cloud/api/agent/authorize')}
+  const receipt=path.join(evidence,'checkpoint.json'),exported=path.join(dir,'output.png')
+  const otherModel='fixture-image-draw',rows=[{id:model,input_modalities:['text','image']},{id:'gpt-image-2'},{id:otherModel}],known=new Set(['/v1/models','/api/pricing','/v1/images/generations','/v1/images/edits','/api/agent/device','/api/agent/exchange','/api/agent/revoke'])
+  global.fetch=async(input,o={})=>{
+    const url=new URL(input?.url||input);assert.equal(url.origin,'https://api.manbo.cloud');assert.ok(known.has(url.pathname),url.pathname)
+    const h=new Headers(o.headers)
+    if(url.pathname==='/api/agent/device')return Response.json({device_code:'D'.repeat(52),user_code:'ABCDE23456',expires_in:600,interval:5})
+    if(url.pathname==='/api/agent/exchange'){assert.equal(JSON.parse(o.body).device,'D'.repeat(52));deviceGrant++;return Response.json({access_token:deviceKey(deviceGrant===1?71:72),refresh_token:'F'.repeat(52),expires_in:1800,user_id:128,username:'测试用户'})}
+    if(url.pathname==='/api/agent/revoke'){assert.equal(JSON.parse(o.body).refresh,'F'.repeat(52));return Response.json({revoked:true})}
+    if(url.pathname==='/api/pricing'){assert.equal(h.get('authorization'),null);return Response.json({success:true,data:['gpt-image-2',otherModel].map(model_name=>({model_name,supported_endpoint_types:['image-generation']})),supported_endpoint:{'image-generation':{method:'POST',path:'/v1/images/generations'}}})}
+    assert.ok(['Bearer '+key,'Bearer offline-fixture-key-B','Bearer '+deviceKey(71),'Bearer '+deviceKey(72)].includes(h.get('authorization')))
+    if(url.pathname==='/v1/models')return Response.json({data:rows},{headers:h.get('authorization')==='Bearer '+deviceKey(72)?{'X-Manbo-Forge-Image-Scopes':'images.generate,images.edit','X-Manbo-Forge-Image-Models':'gpt-image-2'}:{}})
+    if(phase.endsWith('device'))assert.equal(h.get('authorization'),'Bearer '+deviceKey(72))
+    assert.equal(o.redirect,'error');assert.equal(o.method,'POST');submitted++
+    if(url.pathname.endsWith('/edits')){
+      const image=o.body.get('image[]');assert.equal(image.name,'reference.png');assert.deepEqual(Buffer.from(await image.arrayBuffer()),attachedBytes||p1);edit++
+    }else {const body=JSON.parse(o.body);assert.equal(body.model,'gpt-image-2');assert.equal(body.n,1)}
+    return Response.json({data:[{b64_json:(edit?p2:p1).toString('base64')}]})
+  }
+  dialog.showMessageBox=async()=>({response:0})
+  dialog.showOpenDialog=async()=>({filePaths:[dir],canceled:false});dialog.showSaveDialog=async()=>{exports++;return {filePath:exported,canceled:false}}
+  const apply=async(t,v)=>{await action(t,v);update()},session=()=>db.sessions.find(s=>s.id===db.active),js=c=>win.webContents.executeJavaScript(c),J=JSON.stringify
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),checks=[]
+  async function until(f,why,ms=40000){const t=Date.now();while(Date.now()-t<ms){if(await f())return;await wait(70)}const a=session()?.messages.at(-1);throw Error(why+' '+J({state:a?.runState,error:a?.error,tools:a?.tools?.map(t=>[t.name,t.status,t.output?.slice(0,180)])}))}
+  const pass=t=>{checks.push(t);console.log('P73 PASS '+t)}
+  const click=sel=>until(()=>js('(()=>{const e=document.querySelector('+J(sel)+');if(!e||e.disabled)return false;e.click();return true})()'),'click '+sel)
+  const list=async()=>{const r=await js('window.manbo.artifacts.list('+J(db.active)+')');assert.ok(!r.error,r.error);return r.items}
+  async function send(txt,grant=true){
+    const s=session(),n=s.messages.length;let approvals=0,seen=new Set()
+    await until(()=>js('(()=>{const t=document.querySelector(".composer textarea");if(!t||document.querySelector(".conversation-stage")?.dataset.dropSession!=='+J(s.id)+')return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,'+J(txt)+');t.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'fill')
+    await click('#send')
+    await until(async()=>{
+      const a=state().approval
+      if(a&&!seen.has(a.id)){assert.equal(a.kind,'image_studio');assert.match(a.detail,/gpt-image-2/);seen.add(a.id);approvals++;if(grant==='revoke')await apply('imageStudioEnabled',false);else await click(grant?'#allow':'#deny')}
+      return s.messages.length===n+2&&!state().tasks.some(t=>t.id===s.id)&&s.messages.at(-1).runState!=='running'
+    },'finish '+txt,80000)
+    assert.equal(s.messages.at(-1).text,'P73_FIXTURE_DONE');assert.equal(approvals,['P73_DISABLED','P73_LEGACY'].includes(txt)?0:1,JSON.stringify(s.messages.at(-1).tools.map(t=>[t.name,t.phase,t.status,t.output])))
+    return s.messages.at(-1)
+  }
+  try{
+    if(phase.endsWith('device')){
+      await apply('logout');await apply('browser');assert.equal(db.profile,'user-128');await apply('model',model);await apply('autoSessionTitles',false)
+      assert.equal(state().imageStudio.enabled,false);await apply('imageStudioEnabled',true)
+      const legacy=await send('P73_LEGACY');assert.equal(submitted,0);assert.equal(legacy.tools.length,1);assert.match(legacy.tools[0].output,/设备授权尚未开放/);pass('legacy device authorization cannot submit image calls and has no automatic API Key fallback')
+      await apply('logout');await apply('browser');assert.equal(deviceGrant,2);await apply('model',model);await apply('imageStudioRefresh');assert.deepEqual(state().imageStudio.models,[{id:'gpt-image-2',generate:true,edit:true}])
+      await apply('imageStudioPreference','gpt-image-2');await send('P73_DEVICE');assert.equal(submitted,1);assert.equal((await list()).length,1);pass('new opted-in device scope and allowed model intersection -> rootless native SDK call, user fee approval and trusted image')
+      const uiImport=await js('window.manbo.images.import('+J(db.active)+',{mime:"image/png",bytes:Uint8Array.from(atob('+J(p1.toString('base64'))+'),c=>c.charCodeAt(0))})')
+      assert.ok(!uiImport?.error,uiImport?.error);await until(()=>state().imageDraft?.length===1,'normalized current-turn reference')
+      const refId=state().imageDraft[0].id,view=await js('window.manbo.images.preview('+J(db.active)+','+J(refId)+',true)');assert.ok(!view.error,view.error)
+      const {inspectImage}=await import(pathToFileURL(path.join(__dirname,'attachments/image-format.mjs')));attachedBytes=inspectImage(Buffer.from(Object.values(view.bytes)),view.mime).clean
+      await send('P73_EDIT_ATTACHMENT');assert.equal(submitted,2);assert.equal(edit,1);assert.equal((await list()).length,2);pass('real normalized user attachment A1 -> distinct reference edit result without arbitrary file reads')
+    }else if(phase.endsWith('reopen')){
+      const data=JSON.parse(fs.readFileSync(receipt,'utf8'));assert.equal(state().imageStudio.enabled,true);assert.equal(state().imageStudio.preferred,'gpt-image-2');assert.equal(db.active,data.owner);assert.equal((await list())[0].versions.length,2)
+      assert.equal(session().native.data.info.id,data.native);assert.equal(submitted,0);pass('restart recovers encrypted versions with no paid replay')
+    }else{
+      await apply('login',key);await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)
+      assert.equal(state().imageStudio.enabled,false);await click('#settings-open');await until(()=>js('!!document.querySelector("dialog.preferences[open] #image-studio-enabled")'),'general settings');assert.equal(await js('document.querySelector("#image-studio-enabled").checked'),false)
+      await click('#image-studio-enabled');await until(()=>js('Array.from(document.querySelector("#image-studio-model")?.options||[]).length===3'),'live authorized model picker')
+      assert.deepEqual(state().imageStudio.models.map(x=>x.id).sort(),[otherModel,'gpt-image-2'].sort())
+      await js('(()=>{const e=document.querySelector("#image-studio-model");e.value="gpt-image-2";e.dispatchEvent(new Event("change",{bubbles:true}))})()');await until(()=>state().imageStudio.preferred==='gpt-image-2','independent preference')
+      fs.writeFileSync(path.join(evidence,'studio-settings.png'),(await win.webContents.capturePage()).toPNG())
+      await click('#settings-back');pass('new account defaults off, user picks a separate image model from two authorized models')
+      await send('P73_REVOKE','revoke');assert.equal(submitted,0);assert.equal(state().imageStudio.enabled,false);await send('P73_DISABLED');assert.equal(submitted,0);await apply('imageStudioEnabled',true);pass('disabling while awaiting approval prevents submission; reused native runtime no longer has the tool')
+      await apply('permission','full');assert.equal(state().permission.mode,'full')
+      const denied=await send('P73_DENY',false);assert.equal(submitted,0);assert.equal(denied.tools[0].decision,'denied');assert.equal((await list()).length,0)
+      const ok=await send('P73_REPEAT');assert.equal(submitted,1);assert.equal(ok.tools[0].decision,'allowed');assert.equal(ok.tools.length,2)
+      const original=(await list())[0];assert.equal(original.source,'studio');assert.equal(original.versions.length,1);pass('normal chat -> real SDK tool -> explicit fee approval, denial and duplicate blocked')
+      await click('#artifact-toggle');await until(()=>js('!!document.querySelector("#artifact-preview img")?.naturalWidth'),'actual rendered image')
+      await click('#artifact-export');await until(()=>fs.existsSync(exported),'export bytes');assert.deepEqual(fs.readFileSync(exported),p1);assert.equal(exports,1)
+      await click('#artifact-edit-image')
+      const prompt=await js('document.querySelector(".composer textarea").value');assert.ok(prompt.includes(original.versions[0].reference))
+      await send(prompt+'蓝色');assert.equal(submitted,2);assert.equal(edit,1)
+      const edited=(await list())[0];assert.equal(edited.id,original.id);assert.equal(edited.versions.length,2);assert.equal(edited.versions[1].id,original.latestVersionId)
+      await click('#artifact-toggle');await until(()=>js('!!document.querySelector("#artifact-preview img")?.naturalWidth'),'edited preview')
+      fs.writeFileSync(path.join(evidence,'studio-preview.png'),(await win.webContents.capturePage()).toPNG())
+      pass('P72 real preview, original-byte export, continue-edit from selected version -> multipart edit -> v2')
+      const owner=db.active,native=session().native.data.info.id;assert.ok(!JSON.stringify(session().native).includes(p1.toString('base64')))
+      assert.ok(!JSON.stringify(state()).includes(p1.toString('base64')))
+      await apply('projectNew',session().projectId);assert.equal((await list()).length,0)
+      const invalid=await js('window.manbo.artifacts.preview('+[owner,edited.id,edited.latestVersionId,1].map(J).join(',')+')');assert.ok(invalid.error)
+      await apply('select',owner);await apply('logout');await apply('login','offline-fixture-key-B');assert.equal(state().imageStudio.enabled,false);assert.equal(state().imageStudio.preferred,'');await apply('logout');await apply('login',key);await apply('select',owner);assert.equal(state().imageStudio.preferred,'gpt-image-2');assert.equal(state().imageStudio.enabled,true)
+      const ciphertext=fs.readFileSync(path.join(store,'sessions.dat'));assert.ok(!ciphertext.includes(Buffer.from(p1.toString('base64'))))
+      fs.writeFileSync(receipt,J({owner,native}));pass('cross-session denial, no raw image in model/renderer state, encrypted local persistence')
+    }
+    fs.writeFileSync(path.join(evidence,phase+'.json'),J({checks,submitted,edit,exports}));console.log('P73 STUDIO OK '+phase);app.quit()
+  }catch(e){console.error(e.stack);throw e}
+}

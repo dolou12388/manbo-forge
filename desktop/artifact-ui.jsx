@@ -86,7 +86,7 @@ function VisualPair({sessionId,item,from,to}){
 // This component is keyed by account/session/workspace at its mounting site.
 // Requests are single-flight per poll. Late results cannot repopulate another
 // selection, another page, a closed dock, or a different conversation.
-export function ArtifactDock({sessionId,canPick,overlay,close}){
+export function ArtifactDock({sessionId,canPick,overlay,close,onEditImage}){
   const broker=window.manbo.artifacts,host=useRef(null),live=useRef(false),generation=useRef(0),action=useRef(false)
   const [catalog,update]=useState(null),[listError,listFailed]=useState(''),[chosen,choose]=useState('')
   const [pin,pinVersion]=useState(''),[basePin,pinBase]=useState(''),[compare,setCompare]=useState(false),[page,setPage]=useState(1)
@@ -108,7 +108,6 @@ export function ArtifactDock({sessionId,canPick,overlay,close}){
   useEffect(()=>{
     let running=true,timer
     live.current=true
-    if(!canPick){accept({items:[]});return()=>{running=false;live.current=false}}
     const poll=async()=>{
       const ticket=++generation.current
       try{const r=await broker.list(sessionId);if(running&&ticket===generation.current)accept(r)}
@@ -176,8 +175,9 @@ export function ArtifactDock({sessionId,canPick,overlay,close}){
       {!diff&&pdfMeta?.versionKey===versionKey&&<PdfPages page={currentPage} pages={pdfMeta.pages} onPage={n=>{choose(item.id);setPageKey(versionKey);setPage(n)}}/>}
       {!selected?<Notice busy>正在读取{diff?'差异':'预览'}…</Notice>:selected.error?<><Notice error>{selected.error}</Notice><button className="af-retry" onClick={()=>setRetry(n=>n+1)}>重试</button></>:diff?<><VersionDiff result={selected.data}/>{/^(png|jpe?g|webp)$/i.test(item.format)&&<VisualPair key={key} sessionId={sessionId} item={item} from={base.id} to={v.id}/>}</>:<PreviewContent value={selected.data} file={item} page={currentPage}/>}</div>
       <footer className="af-footer"><span className="af-info" title={item.path}>{variant==='code'?<Code2/>:<FileText/>}{[variant==='html'?'静态网页':variant==='document'?'文档文字':plain(item.format,12).toUpperCase(),sizes(v.size)].filter(Boolean).join(' · ')}</span>
+        {item.source==='studio'&&v.reference&&onEditImage&&<button id="artifact-edit-image" disabled={!!pending} onClick={()=>onEditImage(v.reference)}>继续编辑</button>}
         <button id="artifact-open" disabled={!!pending} onClick={()=>perform('open')} title="在只读窗口打开所选版本"><ExternalLink/>打开</button><button id="artifact-export" disabled={!!pending} onClick={()=>perform('export')} title="导出所选版本"><Download/>导出</button></footer></>
-      :listError?<Notice error>{listError}</Notice>:catalog?<div id="artifact-empty" className="af-empty"><Layers/><h3>还没有成果</h3><p>{canPick?'此对话写入的文件会出现在这里，也可以从项目添加。':'在项目对话中生成文件，即可在这里预览。'}</p></div>:<Notice busy>正在读取成果…</Notice>}
+      :listError?<Notice error>{listError}</Notice>:catalog?<div id="artifact-empty" className="af-empty"><Layers/><h3>还没有成果</h3><p>{canPick?'此对话写入的文件会出现在这里，也可以从项目添加。':'在会话中生成的图片会出现在这里。'}</p></div>:<Notice busy>正在读取成果…</Notice>}
     {catalog?.truncated&&<Notice>仅列出最近的部分成果。</Notice>}{notice&&<Notice>{notice}</Notice>}
   </Panel>
 }

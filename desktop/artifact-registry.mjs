@@ -211,6 +211,61 @@ function derive(db,s,sc,known){
   }
   return {groups:[...groups.values()].reverse(),truncated}
 }
+// P73 images live in the encrypted session, never at a model-selected path.
+// Only an approved broker result in the original authenticated turn can surface.
+// The ordinary workspace write journal and its size/undo limits remain unchanged.
+function studioScope(db,s){
+  if(s?.root||s?.projectId)return scope(db,s)
+  must(s&&isUUID(s.id)&&s===db.sessions?.find(x=>x.id===db.active)&&db.sessions.filter(x=>x.id===s.id).length===1&&!s.archived&&!s.retractJournal&&!s.recovery?.length&&!!db.key&&!Object.hasOwn(db.profiles||{},db.profile)&&
+    /^(?:user-[1-9]\d{0,15}|key-[a-f0-9]{64})$/.test(db.profile)&&db.profile===(db.account?'user-'+db.account.id:keyProfile(db.key)))
+  return {key:token('studio-rootless-v1',db.profile,s.id)}
+}
+const studioBook=s=>Array.isArray(s.studioImages)&&s.studioImages.length<=64?s.studioImages:[]
+const validImageEntry=(r,sc)=>r?.v===1&&r.scope===sc.key&&isId(r.id)&&isId(r.versionId)&&isId(r.sha256)&&isUUID(r.turnId)&&Number.isSafeInteger(r.number)&&r.number>=1&&r.number<=64&&Number.isSafeInteger(r.callId)&&r.callId>=0&&Number.isSafeInteger(r.size)&&r.size>0&&r.size<=6*1024*1024&&typeof r.data==='string'&&r.data.length===4*Math.ceil(r.size/3)
+function studioGroups(s,sc){
+  if(!Array.isArray(s.messages)||s.messages.length>L.messages)return []
+  const valid=new Set();let scanned=0
+  for(let i=1;i<s.messages.length;i++){const a=s.messages[i],u=s.messages[i-1]
+    if(a?.role!=='assistant'||u?.role!=='user'||u.turnId!==a.turnId||!Array.isArray(a.tools))continue
+    scanned+=a.tools.length;if(scanned>L.tools)return []
+    for(const t of a.tools)if(t?.name==='manbo_image'&&t.decision==='allowed'&&t.phase==='completed'&&isId(t.studioImageVersion))
+      valid.add(a.turnId+':'+t.callId+':'+t.studioImageVersion)
+  }
+  const groups=new Map()
+  for(const r of studioBook(s)){
+    if(!validImageEntry(r,sc)||!valid.has(r.turnId+':'+r.callId+':'+r.versionId))continue
+    const name='图像-'+r.id.slice(0,8)+'.png',g=groups.get(r.id)||{id:r.id,path:name,name,kind:'image',format:'png',source:'studio',versions:[]}
+    g.versions.unshift({id:r.versionId,number:r.number,state:'snapshot',size:r.size,turnId:r.turnId,createdAt:r.createdAt,reference:'I-'+r.versionId.slice(0,16)})
+    g.latestVersionId=r.versionId;groups.delete(r.id);groups.set(r.id,g)
+  }return [...groups.values()].reverse()
+}
+export function studioCapacity(db,s){
+  studioScope(db,s)
+  const n=studioBook(s).reduce((a,x)=>a+(x?.data?.length||0),0)
+  const total=[db,...Object.values(db.profiles||{})].reduce((sum,b)=>sum+(b.sessions||[]).reduce((v,x)=>v+studioBook(x).reduce((a,r)=>a+(r?.data?.length||0),0),0),0)
+  must(n<=24*1024*1024-8*1024*1024&&total<=64*1024*1024-8*1024*1024&&studioBook(s).length<64)
+}
+export function studioRefs(db,s){
+  const groups=studioGroups(s,studioScope(db,s))
+  return groups.flatMap(g=>g.versions.map(v=>({label:v.reference,id:g.id,versionId:v.id,name:g.name+' v'+v.number})))
+}
+export function stageStudioResult(db,s,item,answer,image,parent=null){
+  const sc=studioScope(db,s);studioCapacity(db,s)
+  must(item.name==='manbo_image'&&item.decision==='allowed'&&item.phase==='executing'&&answer===s.messages.at(-1)&&answer.tools.includes(item)&&isUUID(answer.turnId)&&
+    Buffer.isBuffer(image.bytes)&&image.bytes.length>0&&image.bytes.length<=6*1024*1024&&image.sha256===sha(image.bytes))
+  const refs=studioRefs(db,s)
+  must(!parent||refs.some(r=>r.id===parent.id&&r.versionId===parent.versionId))
+  const id=parent?.id||token('studio',sc.key,randomUUID()),versionId=token('studio-version',id,randomUUID())
+  const number=1+studioBook(s).filter(r=>r.id===id).length
+  const entry={v:1,scope:sc.key,id,versionId,number,turnId:answer.turnId,callId:item.callId,createdAt:Date.now(),size:image.bytes.length,sha256:image.sha256,data:image.bytes.toString('base64')}
+  ;(s.studioImages??=[]).push(entry);item.studioImageVersion=versionId
+  return {ref:'I-'+versionId.slice(0,16),number}
+}
+function studioHit(s,sc,request){
+  const g=studioGroups(s,sc).find(v=>v.id===request.id),v=g?.versions.find(v=>v.id===request.versionId)
+  if(!v)return null
+  return {g,v,r:studioBook(s).find(r=>r.versionId===v.id&&r.id===g.id)}
+}
 const pickedVersion=(p,c)=>({id:token(p.id,c.revision),number:1,state:'workspace',createdAt:Math.trunc(c.item.stat.mtimeMs),size:c.item.stat.size})
 export function createPickedArtifact(db,s,absolutePath,{secrets=[]}={}){
   try{
@@ -246,7 +301,8 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
   const items=[]
   let truncated=false
   try{
-    const sc=scope(db,s),known=knownSecrets(db,secrets),deadline=Date.now()+L.deadline
+    const sc=studioScope(db,s),known=knownSecrets(db,secrets),deadline=Date.now()+L.deadline
+    if(!s.root)return {items:studioGroups(s,sc),truncated:false}
     for(const h of pickedList(picked)){
       try{
         const result=checkedPick(sc,h,known,deadline)
@@ -255,6 +311,7 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
         items.push({id:p.id,...p.f,source:'picked',versions:[v],latestVersionId:v.id})
       }catch{}
     }
+    items.unshift(...studioGroups(s,sc).slice(0,Math.max(0,L.items-items.length)))
     const found=derive(db,s,sc,known)
     truncated=found.truncated||picked.length>L.picks
     for(const group of found.groups){
@@ -273,7 +330,10 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
 export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
   try{
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
-    const sc=scope(db,s),known=knownSecrets(db,secrets)
+    const sc=studioScope(db,s),known=knownSecrets(db,secrets)
+    const studio=studioHit(s,sc,request)
+    if(studio){const {g,r}=studio,bytes=Buffer.from(r.data,'base64');must(bytes.length===r.size&&sha(bytes)===r.sha256);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
+    must(s.root)
     for(const h of pickedList(picked)){
       if(h?.id!==request.id)continue
       const hit=checkedPick(sc,h,known)
@@ -315,8 +375,10 @@ export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
 export function isArtifactVersionCurrent(db,s,request,{secrets=[],picked=[]}={}){
   try{
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
-    const sc=scope(db,s),known=knownSecrets(db,secrets)
+    const sc=studioScope(db,s),known=knownSecrets(db,secrets)
     must(verified.get(s)?.get(request.versionId)===token(known))
+    if(studioHit(s,sc,request))return true
+    must(s.root)
     for(const h of pickedList(picked)){
       if(h?.id===request.id)return checkedPick(sc,h,known)?.v.id===request.versionId
     }

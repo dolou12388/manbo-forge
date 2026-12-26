@@ -25,6 +25,20 @@ export function fixtureTransport(){
     }
     count++
 
+    if(model==='fixture-p73-studio'){
+      const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+      const current=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
+      const user=parts(messages[current]?.content).split('Current request:').at(-1)||'',recent=messages.slice(current+1)
+      const calls=recent.flatMap(m=>m.tool_calls||[])
+      if(user.includes('P73_DISABLED')){expect(!body.tools?.some(t=>t.function?.name==='manbo_image'),'disabled tool absent');return say('P73_FIXTURE_DONE')}
+      if(!calls.length){
+        const ref=user.match(/I-[a-f0-9]{16}/)?.[0]
+        return tool('manbo_image',user.includes('P73_EDIT')||ref?{operation:'edit',reference:ref||'A1',prompt:'用蓝色替换测试图形。'}:{operation:'generate',prompt:'绘制一个橙色方形。'})
+      }
+      if(user.includes('P73_REPEAT')&&calls.length===1)return tool('manbo_image',{operation:'generate',prompt:'同轮再次发出测试。'})
+      return say('P73_FIXTURE_DONE')
+    }
+
     // P70 retraction fixture: all edits use the actual SDK broker and UI
     // approvals. The next real native request must not include the reverted
     // prompt, assistant response, or tool results.
