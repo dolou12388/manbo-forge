@@ -23,9 +23,9 @@ type RunInput={studioReferences?:Array<{label:string,name:string}>,type:'run'|'c
   scheduled?:boolean,scheduleClaimAt?:number,scheduleDeadline?:number,interactionBrowser?:boolean,browserVision?:boolean,interactionComputer?:boolean,autoLimit?:number,rosterIds?:string[],assistant?:boolean,peerCollaboration?:boolean,peerPhase?:'initial'|'reply'|'review',peerIds?:string[],replyIds?:string[],snapshot?:Transfer|null,contexts?:ContextItem[],guidanceContexts?:ContextItem[],researchPack?:ResearchPack,skillCount?:number,userImages?:UserImage[],userDocuments?:UserDocument[]}
 type BrokerImage={mimeType:'image/png',base64:string,width:number,height:number}
 type BrokerReply=string|{text:string,image:BrokerImage}
-type Active={input:RunInput,chat:ReturnType<typeof manboChat>,cancelled:boolean,pending:Map<number,{name:string,resolve:(s:BrokerReply)=>void}>,status:number,
+type Active={input:RunInput,chat:ReturnType<typeof manboChat>,cancelled:boolean,wireAbort:AbortController,pending:Map<number,{name:string,resolve:(s:BrokerReply)=>void}>,status:number,
   researchSourceIds:string[],localImageError?:string,interrupt?:Promise<unknown>,policy:ContextPolicy,autoCompact:boolean,nonce:string,
-  wire:ReturnType<typeof contextWireAdmission>,wireKind?:WireKind,modelRequests:number,contextError?:string,memory:string,references:string,reply:string,compactionRequested:boolean,teamQuota?:ReturnType<typeof advancedWireBudget>}
+  wire:ReturnType<typeof contextWireAdmission>,wireKind?:WireKind,modelRequests:number,contextError?:string,wireFailure?:string,memory:string,references:string,reply:string,compactionRequested:boolean,teamQuota?:ReturnType<typeof advancedWireBudget>}
 let active:Active|undefined
 // MANBO_DEV_ONLY_BEGIN mock-flag
 const offlineFixture=process.env.MANBO_RUNTIME_TEST==='1'
@@ -103,6 +103,7 @@ function tool(name:string,args:unknown){
 }
 function interrupt(a:Active){
   a.cancelled=true
+  a.wireAbort.abort()
   for(const entry of a.pending.values())entry.resolve('任务已停止。工具结果以本机恢复记录为准，不要自动重试。')
   a.pending.clear()
   if(host&&nativeID&&!a.interrupt)a.interrupt=host.sessions.interrupt({sessionID:nativeID,resume:false}).catch(()=>{})
@@ -118,7 +119,7 @@ async function dispose(){
 function effectiveAuto(input:RunInput,p:ContextPolicy){
   return p.autoCompact&&input.type==='run'&&!input.scheduled&&!input.assistant&&!input.browserVision&&!input.userImages?.length&&!input.userDocuments?.length&&!input.referenceContext&&!input.replyContext&&!input.teamBudget
 }
-function chatFor(input:RunInput,autoCompact:boolean){
+function chatFor(input:RunInput,autoCompact:boolean,stopSignal:AbortSignal){
   let transport=(request:Request):Promise<Response>=>fetch(request)
   // MANBO_DEV_ONLY_BEGIN mock-transport
   if(offlineFixture){const fixture=fixtureTransport();transport=async request=>{try{return await fixture(request)}catch(e){console.error('OFFLINE FIXTURE ERROR: '+(e instanceof Error?e.message:String(e)));return new Response(JSON.stringify({error:{message:'offline fixture assertion failure'}}),{status:400,headers:{'Content-Type':'application/json'}})}}}
@@ -156,8 +157,11 @@ function chatFor(input:RunInput,autoCompact:boolean){
       return new Response(JSON.stringify({error:{message:'Local collaboration token budget exhausted; no model request sent.'}}),{status:400,headers:{'content-type':'application/json'}})
     }
     a.modelRequests++
-    const response=await send(ticket?.request||request)
-    return ticket&&a.teamQuota?a.teamQuota.observe(response,ticket):response
+    try{
+      const response=await send(ticket?.request||request)
+      if(!response.ok)a.wireFailure='ManboAPI HTTP '+response.status
+      return ticket&&a.teamQuota?a.teamQuota.observe(response,ticket):response
+    }catch(e){a.wireFailure=e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'对话模型请求超时或中断':'对话模型网络请求失败';throw e}
   },reason=>{
     const a=active
     if(!a||a.input.runId!==input.runId||a.localImageError||a.contextError)return
@@ -172,8 +176,8 @@ function chatFor(input:RunInput,autoCompact:boolean){
     }
     if(input.userImages?.length||input.userDocuments?.length){
       a.localImageError=reason==='budget'?'所选附件及历史工具往返总计超过 12 MiB 安全上限；请减少附件或新建会话。':reason==='invalid'?'附件请求格式无效，未发送。':a.status>=400?'ManboAPI HTTP '+a.status+'；已阻止附件请求自动重试。':reason==='duplicate'?'已阻止重复附件请求，请核对结果后手动重试。':'附件请求失败，未自动重发。'
-    }else a.contextError=reason==='budget'?'会话请求超过安全上限，请先压缩上下文或新建会话。':'会话请求失败或重复提交，未自动重试。'
-  })
+    }else a.contextError=reason==='budget'?'会话请求超过安全上限，请先压缩上下文或新建会话。':reason==='invalid'?'对话请求格式无效，未发送。':reason==='duplicate'?'已阻止重复对话模型请求，未自动重试。':(a.wireFailure||'对话模型响应或连接中断')+'；未自动重试。'
+  },stopSignal)
   const chat=manboChat(input.key,input.model,async request=>{
     const a=active
     if(!a||a.cancelled||a.input.runId!==input.runId)throw Error('任务已停止')
@@ -361,8 +365,8 @@ async function run(input:RunInput){
     emit({type:'complete',runId:input.runId,outcome:'failed',error:'上下文、记忆或引用范围无效；未发送模型请求。',admitted:false,modelRequests:0})
     return
   }
-  const autoCompact=effectiveAuto(input,policy),nonce=randomUUID()
-  const a:Active={input,chat:chatFor(input,autoCompact),cancelled:false,pending:new Map(),status:0,researchSourceIds:[],policy,autoCompact,nonce,
+  const autoCompact=effectiveAuto(input,policy),nonce=randomUUID(),wireAbort=new AbortController()
+  const a:Active={input,chat:chatFor(input,autoCompact,wireAbort.signal),wireAbort,cancelled:false,pending:new Map(),status:0,researchSourceIds:[],policy,autoCompact,nonce,
     wire:contextWireAdmission(nonce,manual,autoCompact),modelRequests:0,memory,references,reply,compactionRequested:false,teamQuota:quota}
   active=a
   let snapshot:Transfer|undefined
@@ -465,11 +469,11 @@ async function run(input:RunInput){
       if(!text)error='没有收到文本回复'
     }else{
       outcome='failed'
-      error=a.localImageError||(a.status>=400?'ManboAPI HTTP '+a.status+(input.userImages?.length?'；该模型或接口拒绝/未完成本轮图片请求，草稿保留。请检查额度、模型能力或接口权限。':'，请检查额度、密钥或模型权限。'):'模型未完成任务，请检查网络或切换支持工具的模型。')
+      error=a.localImageError||(a.wireFailure?a.wireFailure+'；未自动重试。':null)||(a.status>=400?'ManboAPI HTTP '+a.status+(input.userImages?.length?'；该模型或接口拒绝/未完成本轮图片请求，草稿保留。请检查额度、模型能力或接口权限。':'，请检查额度、密钥或模型权限。'):'模型未完成任务，请检查网络或切换支持工具的模型。')
     }
   }catch{
     if(a.cancelled){outcome='interrupted';error='任务已停止；再次继续前请核对已执行操作'}
-    else{outcome='failed';error=a.contextError||a.localImageError||(a.status>=400?'ManboAPI HTTP '+a.status+(input.userImages?.length?'；该模型或接口拒绝/未完成本轮图片请求，草稿保留。请检查额度、模型能力或接口权限。':'，请检查额度、密钥或模型权限。'):'原生会话恢复或执行失败；旧记录仍保留，不会自动重试。')}
+    else{outcome='failed';error=a.contextError||a.localImageError||(a.wireFailure?a.wireFailure+'；未自动重试。':null)||(a.status>=400?'ManboAPI HTTP '+a.status+(input.userImages?.length?'；该模型或接口拒绝/未完成本轮图片请求，草稿保留。请检查额度、模型能力或接口权限。':'，请检查额度、密钥或模型权限。'):'原生会话恢复或执行失败；旧记录仍保留，不会自动重试。')}
     // Never label a failed or unadmitted execution as a completed turn.
     if(host&&nativeID&&admitted){
       try{
@@ -511,6 +515,7 @@ async function run(input:RunInput){
     if(compaction&&outcome!=='succeeded'&&compaction.outcome==='succeeded'){compaction.outcome='interrupted';snapshot=undefined;finalUsage=undefined}
     const contextUsage=snapshot&&outcome==='succeeded'?finalUsage:undefined
     emit({type:'complete',runId:input.runId,outcome,error,text,snapshot,admitted,contextsAdded,modelRequests:a.modelRequests,contextUsage,compaction,...(a.teamQuota?{teamBudget:a.teamQuota.view()}: {})})
+    wireAbort.abort()
     active=undefined
     if(closing){try{await host?.close()}catch{};lines.close();process.exit(0)}
   }

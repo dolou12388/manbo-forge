@@ -1278,3 +1278,19 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .af-docked .bottom{container:artifact-chat / inline-size}
 @container artifact-chat (max-width:600px){.af-docked .composer-controls .team-picker #team-mode span{display:none}.af-docked #folder span{max-width:65px}.af-docked .composer-controls button{gap:3px;padding-inline:5px}}
 @container artifact-chat (max-width:430px){.af-docked .composer-controls{flex-wrap:wrap}.af-docked .composer-tools{flex:1 1 auto}.af-docked #folder span{display:none}.af-docked .permission-button{max-width:85px;overflow:hidden}}
+
+/* Trusted generated image results, directly in the originating assistant turn. */
+.studio-chat-images{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;margin:12px 0 16px}
+.studio-chat-image{margin:0;width:min(100%,400px);min-width:0}
+.studio-chat-visual{display:grid;place-items:center;width:100%;aspect-ratio:1;border:1px solid var(--line);background:var(--sidebar);color:var(--muted);border-radius:12px;padding:0;overflow:hidden;position:relative;cursor:pointer}
+.studio-chat-visual img{display:block;width:100%;height:100%;object-fit:contain}
+.studio-chat-visual>span{display:grid;place-items:center;font-size:13px;padding:12px}
+.studio-chat-visual svg{width:20px;height:20px}
+.studio-chat-image figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;font-size:12px;color:var(--muted)}
+.studio-chat-image figcaption>div{display:flex;gap:3px;align-items:center}
+.studio-chat-image figcaption button{display:grid;place-items:center;min-width:30px;height:30px;padding:0 5px;border:0;border-radius:6px;color:var(--muted);background:transparent;cursor:pointer}
+.studio-chat-image figcaption button:not(:disabled):hover{background:var(--sidebar);color:var(--text)}
+.studio-chat-image figcaption button:disabled{cursor:default;opacity:.45}
+.studio-chat-image figcaption svg{width:16px;height:16px}
+.resume-marker{display:flex;align-items:center;justify-content:center;gap:9px;color:var(--muted);font-size:12px;margin:10px 0 18px}
+.resume-marker .message-actions{margin:0;min-height:24px}

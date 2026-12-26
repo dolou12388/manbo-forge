@@ -1,9 +1,15 @@
 import {test,expect} from 'bun:test'
-import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,markInterrupted,redactValue} from './runtime-state.mjs'
+import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,markInterrupted,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
 const k1='test-secret-key-01',k2='test-secret-key-02'
 const session=(id='s',root='D:\\workspace')=>({id,root,title:'test',model:'demo',messages:[],recovery:[]})
 const record=(profile='key',key=k1,s=session())=>({key,profile,sessions:[s],active:s.id,profiles:{}})
 const transfer=(id='s')=>({info:{id:'native-1',metadata:{manboSession:id}},messages:[{type:'user',text:'prior'}, {type:'assistant',content:[{type:'tool',name:'read_file',args:{path:'read.txt'},result:'actual tool result'}]},{type:'idle',outcome:'succeeded'}]})
+test('trusted local resume is a separate safe transcript marker; matching ordinary user text is untouched',()=>{
+ const s=session();s.messages=[{role:'user',text:resumeInstruction},{role:'assistant',text:'answer'},{role:'user',...resumeMessage()}]
+ const rows=viewSession(s).messages
+ expect(rows[0].text).toBe(resumeInstruction);expect(rows[0].localResume).toBeUndefined()
+ expect(rows[2].localResume).toBe(1);expect(rows[2].text).toBe('继续上次任务');expect(JSON.stringify(rows[2])).not.toContain('根据本机操作记录')
+})
 test('active legacy shared Key history is quarantined pending explicit import',()=>{
  const db=record();expect(normalizeStore(db)).toBe(true);expect(db.profile).toBe(keyProfile(k1))
  expect(db.schemaVersion).toBe(5);expect(normalizeStore(db)).toBe(false)

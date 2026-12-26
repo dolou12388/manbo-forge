@@ -78,7 +78,7 @@ export function markInterrupted(session,answer,reason){
     if(t.status==='待审批'||t.phase==='awaiting_approval'){
       t.status='未执行 · 审批中断';t.phase='not_executed';t.decision=t.decision||'not_granted'
     }else if(t.phase==='requested'){
-      const mutating=['write_file','edit_file','apply_patch','run_terminal','call_mcp_tool'].includes(t.name)
+      const mutating=['write_file','edit_file','apply_patch','run_terminal','call_mcp_tool','manbo_image'].includes(t.name)
       t.phase=mutating?'not_executed':'unknown';t.status=mutating?'未执行 · 未获审批':'结果未记录 · 只读'
     }else if(t.phase==='executing'||t.status==='进行中'){
       t.status='结果未知 · 请核对';t.phase='unknown'
@@ -174,6 +174,9 @@ export function makeNative(db,s,data,secrets){
   if(Buffer.byteLength(raw)>maxSnapshot)throw Error('原生会话快照超过本地安全大小上限，请新建会话；旧记录未覆盖')
   return {version:nativeVersion,scope:scopeFor(db,s),data:redactValue(data,secrets)}
 }
+// A trusted local continuation action is a transcript boundary, not user text.
+export const resumeInstruction='继续上次中断任务。根据本机操作记录先核对已执行和结果未知事项，勿重复执行，必要时重新审批。'
+export const resumeMessage=()=>({text:'继续上次任务',localResume:1})
 export function viewSession(s,details=true){
   // Native payload and inactive-session transcripts stay in the encrypted main process.
   return {id:s.id,pinned:!!s.pinned,root:s.root,model:s.model,title:s.title,projectId:s.projectId||null,archived:!!s.archived,

@@ -15,6 +15,7 @@ describe('exact message replies',()=>{
     expect(views[0].role).toBe('user')
     expect(views[1].role).toBe('assistant')
     expect(views[2]).toBeNull()
+    expect(broker.views(scope,[{role:'user',text:'继续上次任务',localResume:1}])[0]).toBeNull()
     expect(views[3].preview).toBe('')
     const answer=broker.resolve(scope,rows,views[1].token)
     expect(quote(answer)).toEqual({role:'assistant',ordinal:2,text:'answer',truncated:false,redacted:false})

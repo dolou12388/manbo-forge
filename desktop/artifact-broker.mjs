@@ -2,6 +2,8 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {artifactCatalog,readArtifactVersion,createPickedArtifact,isArtifactVersionCurrent,artifactLimits} from './artifact-registry.mjs'
 import {buildArtifactPreview} from './artifact-preview.mjs'
+import {inspectImage} from './attachments/image-format.mjs'
+import {validatePngStream} from './attachments/png-stream.mjs'
 import {inspectExportDestination,inspectStudioExport,writeArtifactExport} from './artifact-export.mjs'
 import {artifactDocument,checkedPreview,compareArtifactText,visibleArtifactText} from './artifact-presentation.mjs'
 
@@ -37,6 +39,19 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
   }
   async function render(ctx,snapshot,page){
     if(!Number.isSafeInteger(page)||page<1||page>10000)fail('页码无效')
+    // Studio outputs are bounded, authenticated PNG bytes, not arbitrary
+    // project files. Revalidate the exact pixel stream before direct display.
+    // This does not contend with the single isolated Chromium decoder used
+    // for user attachments. Large outputs use the existing preview adapter.
+    if(snapshot.source==='studio'){
+      if(page!==1)fail('页码无效')
+      const png=inspectImage(snapshot.bytes,'image/png')
+      await validatePngStream(png)
+      if(png.width<=2048&&png.height<=2048){
+        const now=live(ctx)
+        return checkedPreview({name:snapshot.name,kind:'image',format:'png',width:png.width,height:png.height,dataUrl:'data:image/png;base64,'+Buffer.from(png.clean).toString('base64')},now.secrets)
+      }
+    }
     const result=await buildArtifactPreview({name:snapshot.name,bytes:snapshot.bytes,page,workerPath,signal:ctx.signal})
     return checkedPreview(result,live(ctx).secrets)
   }
@@ -93,7 +108,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
     if(isExplicit)busy=true;if(usesPreview)inFlight++
     try{
       if(op==='pick'){
-        if(!scope.s.root||!scope.s.projectId)fail('请先选择项目')
+        if(!scope.s.root||!scope.s.projectId||scope.s.recovery?.length)fail('请先选择项目并处理未完成的恢复事项')
         const out=await dialog('showOpenDialog',host(),{title:'选择项目中的成果',defaultPath:scope.s.root,properties:['openFile','dontAddToRecent']})
         live(ctx)
         if(out.canceled||!out.filePaths?.length)return {cancelled:true}

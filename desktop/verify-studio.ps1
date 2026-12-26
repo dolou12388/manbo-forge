@@ -1,4 +1,4 @@
-param([switch]$SkipBuild)
+param([switch]$SkipBuild,[string[]]$Phases=@('p73-studio','p73-studio-reopen','p73-studio-device','p73-studio-failure','p73-studio-failure-reopen'))
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=Split-Path -Parent $PSScriptRoot
@@ -17,7 +17,7 @@ try{
  if(!$SkipBuild){$bun=(Get-Command bun.exe -ErrorAction Stop).Source;& $bun desktop/build.mjs;if($LASTEXITCODE -ne 0){throw 'Build failed'}}
  $dir=Join-Path $env:TEMP ('manbo-p3-test-'+[Guid]::NewGuid().ToString('N'))
  [void][IO.Directory]::CreateDirectory($dir);$env:MANBO_P3_TEST_STORE=$dir
- foreach($phase in @('p73-studio','p73-studio-reopen','p73-studio-device')){
+ foreach($phase in $Phases){
    $env:MANBO_V6_TEST_PHASE=$phase;$stdout=Join-Path $dir ($phase+'.out');$stderr=Join-Path $dir ($phase+'.err')
    $p=Start-Process -FilePath $electron -ArgumentList @('--force-device-scale-factor=1.5','--disable-background-networking','build') -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
    $null=$p.Handle

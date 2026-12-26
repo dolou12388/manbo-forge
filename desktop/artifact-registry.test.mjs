@@ -2,8 +2,9 @@ import {test,expect,afterEach} from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {randomUUID} from 'node:crypto'
-import {artifactCatalog,artifactLimits,captureAppliedArtifact,createPickedArtifact,readArtifactVersion,isArtifactVersionCurrent} from './artifact-registry.mjs'
+import {randomUUID,createHash} from 'node:crypto'
+import {syntheticPair} from '../scripts/p681-fixture-image.mjs'
+import {artifactCatalog,artifactLimits,captureAppliedArtifact,createPickedArtifact,readArtifactVersion,isArtifactVersionCurrent,stageStudioResult,studioMessageArtifacts,studioCapacity} from './artifact-registry.mjs'
 import {applyFileChanges,undoFileChange} from './file-changes.mjs'
 import {storeChange} from './change-state.mjs'
 import {keyProfile,viewSession} from './runtime-state.mjs'
@@ -50,6 +51,21 @@ test('real scoped receipts: per-write order, UTF-8/BOM/CRLF snapshot bytes, rest
   expect(list(reopened,session)).toEqual(items);expect(read(reopened,session,a,a.versions[1])).toEqual(Buffer.from(first))
   expect(JSON.stringify(viewSession(session))).not.toContain('artifactCapture')
   for(const hidden of ['artifactCapture','identity','sha256','fixture-owner-key',s.root])expect(JSON.stringify(items)).not.toContain(hidden)
+})
+test('recovery admits only completed immutable studio image, never ordinary project files or new generation',async()=>{
+  const {db,s}=fixture()
+  await write(db,s,'stable.txt','data')
+  const physical=list(db,s)[0]
+  const id=randomUUID(),item={name:'manbo_image',callId:1,decision:'allowed',phase:'executing'},a={role:'assistant',turnId:id,tools:[item]}
+  s.messages.push({role:'user',turnId:id},a)
+  const [bytes]=syntheticPair()
+  stageStudioResult(db,s,item,a,{bytes,sha256:createHash('sha256').update(bytes).digest('hex')});item.phase='completed'
+  s.recovery=[id];const images=studioMessageArtifacts(db,s);expect(images).toHaveLength(1)
+  expect(list(db,s).map(v=>v.source)).toEqual(['studio'])
+  const i=images[0];expect(readArtifactVersion(db,s,{id:i.id,versionId:i.versionId}).bytes).toEqual(bytes)
+  expect(isArtifactVersionCurrent(db,s,{id:i.id,versionId:i.versionId})).toBe(true)
+  expect(()=>read(db,s,physical)).toThrow();expect(()=>createPickedArtifact(db,s,path.join(s.root,'stable.txt'))).toThrow()
+  expect(()=>studioCapacity(db,s)).toThrow()
 })
 test('rejected/no-op and read-only tools, fabricated prose, arguments, receipts from another session never become artifacts',async()=>{
   const {db,s}=fixture()

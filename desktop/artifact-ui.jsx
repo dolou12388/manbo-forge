@@ -1,7 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 // The non-minified classic-script build publishes icon module variables at top
 // level. Do not load Lucide's File or Image modules: they shadow DOM constructors.
-import {AlertCircle,ChevronDown,ChevronLeft,ChevronRight,Code2,Download,ExternalLink,FileCode2,FileImage,FilePlus2,FileText,GitCompareArrows,Layers,LoaderCircle,PanelRightClose} from 'lucide-react'
+import {AlertCircle,ChevronDown,ChevronLeft,ChevronRight,Code2,Download,ExternalLink,FileCode2,FileImage,FilePlus2,FileText,GitCompareArrows,Layers,LoaderCircle,PanelRightClose,Pencil} from 'lucide-react'
 
 // Only fixed React elements and text nodes. No URL from a file is navigable;
 // only image bytes already decoded by the main-process adapter are displayable.
@@ -25,6 +25,53 @@ function staticTree(nodes){
     return rows
   }
   return render(nodes,0)
+}
+let inlineQueue=Promise.resolve()
+function inlineRead(fn){
+  const p=inlineQueue.then(fn,fn)
+  inlineQueue=p.then(()=>{},()=>{})
+  return p
+}
+// Generated images appear inline using only the same main-process validated
+// immutable artifact handles as P72. Never interpret model Markdown/URLs.
+export function StudioImageCard({sessionId,item,onEdit,locked}){
+  const host=useRef(null),active=useRef(true),busyRef=useRef(false)
+  const [near,setNear]=useState(false),[value,setValue]=useState(null),[retry,again]=useState(0),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
+  useEffect(()=>{
+    active.current=true
+    const el=host.current
+    const observer=new IntersectionObserver(entries=>setNear(entries.some(x=>x.isIntersecting)),{rootMargin:'320px 0px'})
+    observer.observe(el)
+    return()=>{active.current=false;observer.disconnect()}
+  },[])
+  useEffect(()=>{
+    let live=true
+    setValue(null)
+    if(near)inlineRead(()=>live?window.manbo.artifacts.preview(sessionId,item.id,item.versionId,1):null).then(r=>{
+      if(!live)return
+      const src=r?.preview?.kind==='image'?imageUrl(r.preview.dataUrl):null
+      setValue(src?{src}:{error:true})
+    }).catch(()=>{if(live)setValue({error:true})})
+    return()=>{live=false}
+  },[near,sessionId,item.id,item.versionId,retry])
+  async function useArtifact(op){
+    if(busyRef.current)return
+    busyRef.current=true;setBusy(true);setNotice('')
+    try{const r=await window.manbo.artifacts[op](sessionId,item.id,item.versionId);if(r?.error&&active.current)setNotice(plain(r.error,200))}
+    catch{if(active.current)setNotice('当前成果不可用，请从成果面板查看。')}
+    finally{busyRef.current=false;if(active.current)setBusy(false)}
+  }
+  return <figure className="studio-chat-image" ref={host} data-studio-version={item.versionId}>
+    <button type="button" className="studio-chat-visual" aria-label={'查看生成的图片 · v'+item.number} title="查看原图" disabled={busy} onClick={()=>useArtifact('open')}>
+      {value?.src?<img src={value.src} alt={'生成的图片 · v'+item.number}/>:<span>{value?.error?'预览不可用':near?<LoaderCircle className="spin" aria-label="加载生成图片"/>:null}</span>}
+    </button>
+    <figcaption><span>v{item.number}</span><div>
+      {value?.error&&<button type="button" title="重新加载预览" onClick={()=>again(n=>n+1)}>重新加载</button>}
+      <button type="button" data-studio-export aria-label="导出 PNG" title="导出 PNG" disabled={busy} onClick={()=>useArtifact('export')}><Download/></button>
+      <button type="button" data-studio-edit aria-label="继续编辑图片" title="继续编辑图片" disabled={busy||locked} onClick={()=>onEdit?.(item.reference)}><Pencil/></button>
+    </div></figcaption>
+    {notice&&<Notice error>{notice}</Notice>}
+  </figure>
 }
 const sizes=n=>!Number.isSafeInteger(n)||n<0?'':n<1024?n+' B':n<1024*1024?+(n/1024).toFixed(1)+' KB':+(n/(1024*1024)).toFixed(1)+' MB'
 const versionName=v=>'v'+v.number
@@ -86,7 +133,7 @@ function VisualPair({sessionId,item,from,to}){
 // This component is keyed by account/session/workspace at its mounting site.
 // Requests are single-flight per poll. Late results cannot repopulate another
 // selection, another page, a closed dock, or a different conversation.
-export function ArtifactDock({sessionId,canPick,overlay,close,onEditImage}){
+export function ArtifactDock({sessionId,canPick,canEditStudio=true,overlay,close,onEditImage}){
   const broker=window.manbo.artifacts,host=useRef(null),live=useRef(false),generation=useRef(0),action=useRef(false)
   const [catalog,update]=useState(null),[listError,listFailed]=useState(''),[chosen,choose]=useState('')
   const [pin,pinVersion]=useState(''),[basePin,pinBase]=useState(''),[compare,setCompare]=useState(false),[page,setPage]=useState(1)
@@ -175,7 +222,7 @@ export function ArtifactDock({sessionId,canPick,overlay,close,onEditImage}){
       {!diff&&pdfMeta?.versionKey===versionKey&&<PdfPages page={currentPage} pages={pdfMeta.pages} onPage={n=>{choose(item.id);setPageKey(versionKey);setPage(n)}}/>}
       {!selected?<Notice busy>正在读取{diff?'差异':'预览'}…</Notice>:selected.error?<><Notice error>{selected.error}</Notice><button className="af-retry" onClick={()=>setRetry(n=>n+1)}>重试</button></>:diff?<><VersionDiff result={selected.data}/>{/^(png|jpe?g|webp)$/i.test(item.format)&&<VisualPair key={key} sessionId={sessionId} item={item} from={base.id} to={v.id}/>}</>:<PreviewContent value={selected.data} file={item} page={currentPage}/>}</div>
       <footer className="af-footer"><span className="af-info" title={item.path}>{variant==='code'?<Code2/>:<FileText/>}{[variant==='html'?'静态网页':variant==='document'?'文档文字':plain(item.format,12).toUpperCase(),sizes(v.size)].filter(Boolean).join(' · ')}</span>
-        {item.source==='studio'&&v.reference&&onEditImage&&<button id="artifact-edit-image" disabled={!!pending} onClick={()=>onEditImage(v.reference)}>继续编辑</button>}
+        {item.source==='studio'&&v.reference&&onEditImage&&<button id="artifact-edit-image" disabled={!!pending||!canEditStudio} onClick={()=>onEditImage(v.reference)}>继续编辑</button>}
         <button id="artifact-open" disabled={!!pending} onClick={()=>perform('open')} title="在只读窗口打开所选版本"><ExternalLink/>打开</button><button id="artifact-export" disabled={!!pending} onClick={()=>perform('export')} title="导出所选版本"><Download/>导出</button></footer></>
       :listError?<Notice error>{listError}</Notice>:catalog?<div id="artifact-empty" className="af-empty"><Layers/><h3>还没有成果</h3><p>{canPick?'此对话写入的文件会出现在这里，也可以从项目添加。':'在会话中生成的图片会出现在这里。'}</p></div>:<Notice busy>正在读取成果…</Notice>}
     {catalog?.truncated&&<Notice>仅列出最近的部分成果。</Notice>}{notice&&<Notice>{notice}</Notice>}

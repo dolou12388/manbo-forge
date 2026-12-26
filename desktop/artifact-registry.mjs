@@ -56,8 +56,8 @@ function classified(relative,secrets){
   else return null
   return {path:relative,name,format,kind}
 }
-function checkedOwnerScope(db,s,checkpointOnly=false){
-  must(s&&typeof db?.key==='string'&&db.key&&(checkpointOnly||db.active===s.id)&&db.sessions?.includes(s)&&!s.retractJournal&&!s.recovery?.length&&
+function checkedOwnerScope(db,s,checkpointOnly=false,completedStudioRead=false){
+  must(s&&typeof db?.key==='string'&&db.key&&(checkpointOnly||db.active===s.id)&&db.sessions?.includes(s)&&!s.retractJournal&&(completedStudioRead||!s.recovery?.length)&&
     !Object.hasOwn(db.profiles||{},db.profile)&&/^(?:user-[1-9]\d{0,15}|key-[a-f0-9]{64})$/.test(db.profile)&&
     db.profile===(db.account?'user-'+db.account.id:keyProfile(db.key)))
   // Background jobs can finish an already-approved write after the user
@@ -214,9 +214,9 @@ function derive(db,s,sc,known){
 // P73 images live in the encrypted session, never at a model-selected path.
 // Only an approved broker result in the original authenticated turn can surface.
 // The ordinary workspace write journal and its size/undo limits remain unchanged.
-function studioScope(db,s){
-  if(s?.root||s?.projectId)return scope(db,s)
-  must(s&&isUUID(s.id)&&s===db.sessions?.find(x=>x.id===db.active)&&db.sessions.filter(x=>x.id===s.id).length===1&&!s.archived&&!s.retractJournal&&!s.recovery?.length&&!!db.key&&!Object.hasOwn(db.profiles||{},db.profile)&&
+function studioScope(db,s,completedRead=false){
+  if(s?.root||s?.projectId)return checkedOwnerScope(db,s,false,completedRead)
+  must(s&&isUUID(s.id)&&s===db.sessions?.find(x=>x.id===db.active)&&db.sessions.filter(x=>x.id===s.id).length===1&&!s.archived&&!s.retractJournal&&(completedRead||!s.recovery?.length)&&!!db.key&&!Object.hasOwn(db.profiles||{},db.profile)&&
     /^(?:user-[1-9]\d{0,15}|key-[a-f0-9]{64})$/.test(db.profile)&&db.profile===(db.account?'user-'+db.account.id:keyProfile(db.key)))
   return {key:token('studio-rootless-v1',db.profile,s.id)}
 }
@@ -244,6 +244,13 @@ export function studioCapacity(db,s){
   const n=studioBook(s).reduce((a,x)=>a+(x?.data?.length||0),0)
   const total=[db,...Object.values(db.profiles||{})].reduce((sum,b)=>sum+(b.sessions||[]).reduce((v,x)=>v+studioBook(x).reduce((a,r)=>a+(r?.data?.length||0),0),0),0)
   must(n<=24*1024*1024-8*1024*1024&&total<=64*1024*1024-8*1024*1024&&studioBook(s).length<64)
+}
+// Renderer receives only trusted, immutable version selectors bound to the
+// originating completed tool turn. Pixels remain in the artifact broker.
+export function studioMessageArtifacts(db,s){
+  if(!s||!studioBook(s).length)return []
+  try{return studioGroups(s,studioScope(db,s,true)).flatMap(g=>g.versions.map(v=>({id:g.id,versionId:v.id,name:g.name,turnId:v.turnId,number:v.number,reference:v.reference})))}
+  catch{return []}
 }
 export function studioRefs(db,s){
   const groups=studioGroups(s,studioScope(db,s))
@@ -301,8 +308,8 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
   const items=[]
   let truncated=false
   try{
-    const sc=studioScope(db,s),known=knownSecrets(db,secrets),deadline=Date.now()+L.deadline
-    if(!s.root)return {items:studioGroups(s,sc),truncated:false}
+    const sc=studioScope(db,s,true),known=knownSecrets(db,secrets),deadline=Date.now()+L.deadline
+    if(!s.root||s.recovery?.length)return {items:studioGroups(s,sc),truncated:false}
     for(const h of pickedList(picked)){
       try{
         const result=checkedPick(sc,h,known,deadline)
@@ -330,10 +337,10 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
 export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
   try{
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
-    const sc=studioScope(db,s),known=knownSecrets(db,secrets)
+    const sc=studioScope(db,s,true),known=knownSecrets(db,secrets)
     const studio=studioHit(s,sc,request)
-    if(studio){const {g,r}=studio,bytes=Buffer.from(r.data,'base64');must(bytes.length===r.size&&sha(bytes)===r.sha256);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
-    must(s.root)
+    if(studio){const {g,r}=studio,bytes=Buffer.from(r.data,'base64');must(bytes.length===r.size&&bytes.toString('base64')===r.data&&sha(bytes)===r.sha256);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
+    must(s.root&&!s.recovery?.length)
     for(const h of pickedList(picked)){
       if(h?.id!==request.id)continue
       const hit=checkedPick(sc,h,known)
@@ -375,10 +382,10 @@ export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
 export function isArtifactVersionCurrent(db,s,request,{secrets=[],picked=[]}={}){
   try{
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
-    const sc=studioScope(db,s),known=knownSecrets(db,secrets)
+    const sc=studioScope(db,s,true),known=knownSecrets(db,secrets)
     must(verified.get(s)?.get(request.versionId)===token(known))
     if(studioHit(s,sc,request))return true
-    must(s.root)
+    must(s.root&&!s.recovery?.length)
     for(const h of pickedList(picked)){
       if(h?.id===request.id)return checkedPick(sc,h,known)?.v.id===request.versionId
     }

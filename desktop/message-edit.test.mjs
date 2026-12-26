@@ -4,6 +4,7 @@ const u={role:'user',turnId:'x',text:'original'},a={role:'assistant',turnId:'x'}
 test('replace only current trusted plain-text turn; never replace other historical or private inputs',()=>{
   expect(editMode([u,a],0,view)).toBe('replace')
   expect(editMode([u,a],1,view)).toBeNull()
+  expect(editMode([{...u,localResume:1},a],0,view)).toBeNull()
   expect(editMode([u,a,u,a],0,view)).toBe('append')
   expect(editMode([u,a],0,{...view,recovery:'finalize'})).toBe('append')
   expect(editMode([u,a],0,{...view,available:false})).toBe('append')

@@ -13,7 +13,7 @@ import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,Retr
 import {sourceCitations} from './research-citations.mjs'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
-import {ArtifactDock} from './artifact-ui.jsx'
+import {ArtifactDock,StudioImageCard} from './artifact-ui.jsx'
 import {teamIssue,eligibleAgents} from './agent-roster.jsx'
 import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library,PermanentDeleteDialog} from './library.jsx'
@@ -196,7 +196,7 @@ function ChangeSummary({items,changes,run,turnKey,setView}){
     {row.c.files.map(f=><div key={f.path}><span>{f.path}</span>{f.stats&&<small><b>+{f.stats.added}</b> −{f.stats.removed}</small>}</div>)}
   </div>)}</div>
 }
-function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked}){
+function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -207,6 +207,9 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     card.focus({preventScroll:true})
     card.scrollIntoView({block:'nearest'})
   }
+  if(m.role==='user'&&m.localResume===1)return <div className="resume-marker" data-message-index={messageIndex} tabIndex={-1}>
+    <span>继续上次任务</span><MessageActions message={m} index={messageIndex} retraction={retraction} onRetract={onRetract} locked={locked}/>
+  </div>
   if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}>{editor?<MessageEditor {...editor}/>:<div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/>{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
     {!!m.documents?.length&&<HistoryDocuments refs={m.documents} sessionId={sessionId} turnId={m.turnId} reuse={reuseDocument} preview={previewDocument} blocked={attachmentBlocked}/>}
     <HistoryReferences refs={m.references}/>
@@ -216,13 +219,14 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
   return <section className="answer" data-run={m.turnId} data-message-index={messageIndex} tabIndex={-1}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
     <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
     {!!items.length&&<OperationGroup m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
+    {!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
     {m.plain&&<div className="search-output">{m.text}</div>}
     {!m.plain&&m.text&&<div className="message-text"><Markdown remarkPlugins={[gfm]} rehypePlugins={[[sourceCitations,sources]]} components={{img:()=>null,span:({node,children})=>{const id=node?.properties?.['data-source-citation'],source=sources.find(s=>s.id===id);return source?<button type="button" className="source-citation" aria-label={'查看来源 '+id+'：'+source.title} title={'查看本轮来源 '+id+'：'+source.title} onClick={()=>showCitation(id)}>{children}</button>:<span>{children}</span>},a:({href,children})=>{let url=null;try{const parsed=new URL(href);if(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href}catch{}return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:<span>{children}</span>}}}>{m.text}</Markdown></div>}
     <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} onCandidate={onCandidate} draftLength={draftLength}/>
     <MemoryRefs refs={m.memoryRefs}/>
     {!locked&&<ChangeSummary items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
     {working&&<div className="working"><LoaderCircle className="spin"/><span>正在处理</span></div>}
-    {m.error&&<p className="message-error"><AlertCircle/>{m.error}</p>}
+    {m.error&&<p className="message-error"><AlertCircle/>{studioImages?.length?'图片已保存；后续对话未完成。'+m.error:m.error}</p>}
     <MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked}/>
   </section>
 }
@@ -655,6 +659,10 @@ function Desktop({state,run}){
   const showArtifacts=!snapshotOpen&&!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
   useEffect(()=>{setArtifactOwner(null)},[artifactScope])
   function closeArtifacts(){setArtifactOwner(null);requestAnimationFrame(()=>artifactButton.current?.focus({preventScroll:true}))}
+  function editStudioImage(ref){
+    if(locked||s.recoveryAvailable||!state.imageStudio?.enabled||!/^I-[a-f0-9]{16}$/.test(ref))return
+    draft((drafts[s.id]?drafts[s.id]+'\n':'')+'编辑图片 '+ref+'：');setArtifactOwner(null);requestAnimationFrame(()=>document.querySelector('textarea')?.focus())
+  }
   async function toggleArtifacts(){
     if(showArtifacts){closeArtifacts();return}
     const id=s?.id
@@ -826,7 +834,7 @@ function Desktop({state,run}){
             <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
         </div>:<div className="thread">{messages.map((m,i)=>{
           const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
-          return <Message key={s.id+':'+(m.id||i)} m={m} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} onEdit={selectEdit} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+          return <Message key={s.id+':'+(m.id||i)} m={m} studioImages={m.role==='assistant'?(state.studioArtifacts||[]).filter(x=>x.turnId===m.turnId):[]} onEditStudio={editStudioImage} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} onEdit={selectEdit} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
         })}</div>}
       </section>
       <div className="bottom">
@@ -880,7 +888,7 @@ function Desktop({state,run}){
       }finally{bytes.fill(0)}
     }}/>}
     {showDock&&<BrowserDock review={inlineReview?review:null} key={state.active} state={state} run={run} onHide={hideBrowser} onSettings={()=>navigate('interaction')}/>}
-    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root} overlay={viewportWidth<1000} close={closeArtifacts} onEditImage={ref=>{if(!/^I-[a-f0-9]{16}$/.test(ref))return;draft((drafts[s.id]?drafts[s.id]+'\n':'')+'编辑图片 '+ref+'：');setArtifactOwner(null);requestAnimationFrame(()=>document.querySelector('textarea')?.focus())}}/>}
+    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root&&!s.recoveryAvailable} canEditStudio={!locked&&!s.recoveryAvailable&&!!state.imageStudio?.enabled} overlay={viewportWidth<1000} close={closeArtifacts} onEditImage={editStudioImage}/>}
     {taskTab&&<TaskCenter state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}
     {!inlineReview&&review}
     

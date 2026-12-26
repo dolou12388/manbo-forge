@@ -16,6 +16,17 @@ export function fixtureTransport(){
     const emit=(chunks:object[])=>{
       const id='chatcmpl-p3-fixture-'+(++sequence)
       const out=chunks.map(choice=>'data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[{index:0,...choice}]})+'\n\n').join('')
+      if(model==='fixture-p73-studio'&&chunks.some(c=>(c as {finish_reason?:string}).finish_reason==='tool_calls')){
+        const enc=new TextEncoder();let t:ReturnType<typeof setTimeout>|undefined
+        const stream=new ReadableStream<Uint8Array>({
+          start(c){
+            c.enqueue(enc.encode(out+'data: [DO'))
+            t=setTimeout(()=>{c.enqueue(enc.encode('NE]\r\n\r\n'));t=setTimeout(()=>c.close(),800)},20)
+          },
+          cancel(reason){clearTimeout(t);console.error('P73_FIXTURE_NORMAL_TERMINAL_CANCEL '+JSON.stringify({type:typeof reason,aborted:request.signal.aborted}))}
+        })
+        return new Response(stream,{status:200,headers:{'content-type':'text/event-stream'}})
+      }
       return new Response(out+'data: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
     }
     const say=(content:string)=>emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
@@ -30,10 +41,19 @@ export function fixtureTransport(){
       const current=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))
       const user=parts(messages[current]?.content).split('Current request:').at(-1)||'',recent=messages.slice(current+1)
       const calls=recent.flatMap(m=>m.tool_calls||[])
+      if(user.includes('继续上次中断任务')){
+        expect(!body.tools?.some(t=>t.function?.name==='manbo_image'),'recovery cannot repeat paid image calls')
+        expect(all.includes('P73_POSTCHAT_FAIL')&&all.includes('已生成并保存 PNG'),'resume retains prior successful image receipt')
+        return say('P73_RESUME_OK')
+      }
       if(user.includes('P73_DISABLED')){expect(!body.tools?.some(t=>t.function?.name==='manbo_image'),'disabled tool absent');return say('P73_FIXTURE_DONE')}
       if(!calls.length){
         const ref=user.match(/I-[a-f0-9]{16}/)?.[0]
         return tool('manbo_image',user.includes('P73_EDIT')||ref?{operation:'edit',reference:ref||'A1',prompt:'用蓝色替换测试图形。'}:{operation:'generate',prompt:'绘制一个橙色方形。'})
+      }
+      if(user.includes('P73_POSTCHAT_FAIL')){
+        expect(recent.some(m=>m.role==='tool'&&parts(m.content).includes('已生成并保存 PNG')),'completed image delivered to subsequent chat')
+        return Response.json({error:{message:'fixture next chat unavailable'}},{status:503})
       }
       if(user.includes('P73_REPEAT')&&calls.length===1)return tool('manbo_image',{operation:'generate',prompt:'同轮再次发出测试。'})
       return say('P73_FIXTURE_DONE')

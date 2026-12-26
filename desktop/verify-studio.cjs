@@ -26,6 +26,7 @@ module.exports=async({win,db,state,action,update,store,app})=>{
     assert.ok(['Bearer '+key,'Bearer offline-fixture-key-B','Bearer '+deviceKey(71),'Bearer '+deviceKey(72)].includes(h.get('authorization')))
     if(url.pathname==='/v1/models')return Response.json({data:restricted?rows.filter(row=>row.id===model):rows},{headers:h.get('authorization')==='Bearer '+deviceKey(72)?{'X-Manbo-Forge-Image-Scopes':'images.generate,images.edit','X-Manbo-Forge-Image-Models':'gpt-image-2'}:{}})
     if(phase.endsWith('device'))assert.equal(h.get('authorization'),'Bearer '+deviceKey(72))
+    if(phase==='p73-studio-failure')await new Promise(r=>setTimeout(r,55000))
     assert.equal(o.redirect,'error');assert.equal(o.method,'POST');submitted++
     if(url.pathname.endsWith('/edits')){
       const image=o.body.get('image[]');assert.equal(image.name,'reference.png');assert.deepEqual(Buffer.from(await image.arrayBuffer()),attachedBytes||p1);edit++
@@ -48,7 +49,7 @@ module.exports=async({win,db,state,action,update,store,app})=>{
   const studioStatus=()=>js('document.querySelector("#image-studio-status")?.textContent||""')
   const pickerUsable=()=>js('(()=>{const e=document.querySelector("#image-studio-model");if(!e||e.disabled)return false;e.focus();return document.activeElement===e})()')
   const list=async()=>{const r=await js('window.manbo.artifacts.list('+J(db.active)+')');assert.ok(!r.error,r.error);return r.items}
-  async function send(txt,grant=true){
+  async function send(txt,grant=true,failAfter=false){
     const s=session(),n=s.messages.length;let approvals=0,seen=new Set()
     await until(()=>js('(()=>{const t=document.querySelector(".composer textarea");if(!t||document.querySelector(".conversation-stage")?.dataset.dropSession!=='+J(s.id)+')return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,'+J(txt)+');t.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'fill')
     await click('#send')
@@ -56,12 +57,36 @@ module.exports=async({win,db,state,action,update,store,app})=>{
       const a=state().approval
       if(a&&!seen.has(a.id)){assert.equal(a.kind,'image_studio');assert.match(a.detail,/gpt-image-2/);seen.add(a.id);approvals++;if(grant==='revoke')await apply('imageStudioEnabled',false);else await click(grant?'#allow':'#deny')}
       return s.messages.length===n+2&&!state().tasks.some(t=>t.id===s.id)&&s.messages.at(-1).runState!=='running'
-    },'finish '+txt,80000)
-    assert.equal(s.messages.at(-1).text,'P73_FIXTURE_DONE');assert.equal(approvals,['P73_DISABLED','P73_LEGACY'].includes(txt)?0:1,JSON.stringify(s.messages.at(-1).tools.map(t=>[t.name,t.phase,t.status,t.output])))
+    },'finish '+txt,failAfter?180000:80000)
+    if(failAfter){assert.equal(s.messages.at(-1).runState,'failed');assert.match(s.messages.at(-1).error,/HTTP 503/)}
+    else assert.equal(s.messages.at(-1).text,'P73_FIXTURE_DONE',J({txt,error:s.messages.at(-1).error,tools:s.messages.at(-1).tools.map(t=>({name:t.name,phase:t.phase,status:t.status,output:t.output}))}));assert.equal(approvals,['P73_DISABLED','P73_LEGACY'].includes(txt)?0:1,JSON.stringify(s.messages.at(-1).tools.map(t=>[t.name,t.phase,t.status,t.output])))
     return s.messages.at(-1)
   }
   try{
-    if(phase.endsWith('device')){
+    if(phase==='p73-studio-failure'){
+      if(db.key)await apply('logout');await apply('login',key);await apply('newChat');await apply('model',model);await apply('autoSessionTitles',false)
+      if(!state().imageStudio.enabled)await apply('imageStudioEnabled',true)
+      await apply('imageStudioRefresh');await apply('imageStudioPreference','gpt-image-2')
+      const failed=await send('P73_POSTCHAT_FAIL',true,true);assert.equal(submitted,1);assert.equal(failed.tools[0].phase,'completed')
+      assert.equal(state().studioArtifacts.length,1,'completed studio result is visible even while recovery is pending')
+      await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'image actually renders inline despite following chat failure')
+      assert.ok(await js('document.querySelector(".message-error")?.textContent.includes("图片已保存")'))
+      const [g]=await list();assert.equal(g.versions.length,1)
+      assert.ok(session().recovery.length>0);fs.writeFileSync(path.join(evidence,'failure.json'),J({owner:db.active,native:session().native.data.info.id,version:g.versions[0].id}))
+      await wait(350);fs.writeFileSync(path.join(evidence,'studio-inline-failed-chat.png'),(await win.webContents.capturePage()).toPNG())
+      pass('55s image success and committed result, simulated subsequent ManboAPI HTTP 503: inline result and accurate error, one paid submission')
+    }else if(phase==='p73-studio-failure-reopen'){
+      const rec=JSON.parse(fs.readFileSync(path.join(evidence,'failure.json'),'utf8'))
+      assert.equal(db.active,rec.owner);assert.equal(session().native.data.info.id,rec.native);assert.equal((await list())[0].versions[0].id,rec.version);assert.equal(submitted,0)
+      await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'old stored image rendered inline immediately on recovery')
+      await click('#resume');await until(()=>session().messages.at(-1).text==='P73_RESUME_OK'&&!state().tasks.length,'real SDK resume without new image')
+      const u=session().messages.at(-2),a=session().messages.at(-1);assert.equal(u.localResume,1);assert.equal(u.text,'继续上次任务');assert.equal(a.runState,'succeeded')
+      await until(()=>js('!!document.querySelector(".resume-marker")'),'resume marker rendered')
+      assert.ok(await js('!document.body.innerText.includes("根据本机操作记录先核对已执行和结果未知事项")'))
+      assert.equal(await js('document.querySelectorAll(".studio-chat-image img").length'),1);assert.equal(submitted,0);assert.equal((await list())[0].versions.length,1)
+      await until(()=>js('document.body.innerText.includes("P73_RESUME_OK")&&!document.querySelector(".resume-notice #resume")'),'completed resume is displayed');await wait(350)
+      fs.writeFileSync(path.join(evidence,'studio-resume.png'),(await win.webContents.capturePage()).toPNG());pass('cold recovery shows previously stored image and native safe resume without prompt bubble, duplicate paid calls or artifact replacement')
+    }else if(phase.endsWith('device')){
       await apply('logout');await apply('browser');assert.equal(db.profile,'user-128');await apply('model',model);await apply('autoSessionTitles',false)
       assert.equal(state().imageStudio.enabled,false);await apply('imageStudioEnabled',true)
       await openStudioSettings();await until(async()=>(await studioStatus()).includes('当前设备尚未授权生图'),'clear legacy device reason without fake options')
@@ -78,7 +103,7 @@ module.exports=async({win,db,state,action,update,store,app})=>{
       await send('P73_EDIT_ATTACHMENT');assert.equal(submitted,2);assert.equal(edit,1);assert.equal((await list()).length,2);pass('real normalized user attachment A1 -> distinct reference edit result without arbitrary file reads')
     }else if(phase.endsWith('reopen')){
       const data=JSON.parse(fs.readFileSync(receipt,'utf8'));assert.equal(state().imageStudio.enabled,true);assert.equal(state().imageStudio.preferred,'gpt-image-2');assert.equal(db.active,data.owner);assert.equal((await list())[0].versions.length,2)
-      assert.equal(session().native.data.info.id,data.native);assert.equal(submitted,0);pass('restart recovers encrypted versions with no paid replay')
+      assert.equal(session().native.data.info.id,data.native);assert.equal(submitted,0);assert.equal(state().studioArtifacts.length,2);await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'historical image rendered inline');pass('restart recovers encrypted versions with no paid replay')
       assert.equal(state().imageStudio.models.length,0);await openStudioSettings()
       await until(async()=>await pickerCount()===3,'reopening settings automatically discovers authorized models')
       assert.equal(priceReads,1);assert.equal(await js('document.querySelector("#image-studio-model").value'),'gpt-image-2')
@@ -100,13 +125,16 @@ module.exports=async({win,db,state,action,update,store,app})=>{
       await apply('permission','full');assert.equal(state().permission.mode,'full')
       const denied=await send('P73_DENY',false);assert.equal(submitted,0);assert.equal(denied.tools[0].decision,'denied');assert.equal((await list()).length,0)
       const ok=await send('P73_REPEAT');assert.equal(submitted,1);assert.equal(ok.tools[0].decision,'allowed');assert.equal(ok.tools.length,2)
-      const original=(await list())[0];assert.equal(original.source,'studio');assert.equal(original.versions.length,1);pass('normal chat -> real SDK tool -> explicit fee approval, denial and duplicate blocked')
+      const original=(await list())[0];assert.equal(original.source,'studio');assert.equal(original.versions.length,1)
+      assert.match(ok.tools[1].status,/未重复提交/);assert.match(ok.tools[1].output,/本轮已有已保存图像/)
+      await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'generated inline image')
+      pass('normal chat -> real SDK tool -> approval, denial, duplicate returns existing receipt and actual inline preview')
       await click('#artifact-toggle');await until(()=>js('!!document.querySelector("#artifact-preview img")?.naturalWidth'),'actual rendered image')
       await click('#artifact-export');await until(()=>fs.existsSync(exported),'export bytes');assert.deepEqual(fs.readFileSync(exported),p1);assert.equal(exports,1)
       await click('#artifact-edit-image')
       const prompt=await js('document.querySelector(".composer textarea").value');assert.ok(prompt.includes(original.versions[0].reference))
       await send(prompt+'蓝色');assert.equal(submitted,2);assert.equal(edit,1)
-      const edited=(await list())[0];assert.equal(edited.id,original.id);assert.equal(edited.versions.length,2);assert.equal(edited.versions[1].id,original.latestVersionId)
+      const edited=(await list())[0];assert.equal(edited.id,original.id);assert.equal(edited.versions.length,2);assert.equal(state().studioArtifacts.length,2);assert.equal(edited.versions[1].id,original.latestVersionId)
       await click('#artifact-toggle');await until(()=>js('!!document.querySelector("#artifact-preview img")?.naturalWidth'),'edited preview')
       fs.writeFileSync(path.join(evidence,'studio-preview.png'),(await win.webContents.capturePage()).toPNG())
       pass('P72 real preview, original-byte export, continue-edit from selected version -> multipart edit -> v2')

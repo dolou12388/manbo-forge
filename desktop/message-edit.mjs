@@ -1,7 +1,7 @@
 // Refuse to silently strip private inputs or rewrite historical SDK messages.
 export function editMode(messages,index,retraction){
   const m=messages?.[index]
-  if(m?.role!=='user')return null
+  if(m?.role!=='user'||m.localResume===1)return null
   const complex=!!(m.attachments?.length||m.documents?.length||m.references?.length||m.replyRef||m.reply||m.scheduledTaskId||messages[index+1]?.team?.length)
   return !complex&&index===messages.length-2&&m.turnId&&retraction?.turnId===m.turnId&&retraction.available&&!retraction.recovery?'replace':'append'
 }

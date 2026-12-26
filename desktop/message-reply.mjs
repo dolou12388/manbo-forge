@@ -7,7 +7,7 @@ const MAX_SCAN=256*1024
 const hidden='[已隐去敏感内容]'
 const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x)
 const roles=new Set(['user','assistant'])
-const eligible=m=>record(m)&&roles.has(m.role)&&m.runState!=='running'
+const eligible=m=>record(m)&&roles.has(m.role)&&m.runState!=='running'&&m.localResume!==1
 const messageText=m=>typeof m.text==='string'?m.text:''
 const fail=()=>{throw Error('回复来源已变化，请重新选择消息')}
 const hashes=new WeakMap(),excerpts=new WeakMap()

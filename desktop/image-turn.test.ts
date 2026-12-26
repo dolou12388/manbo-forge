@@ -90,3 +90,91 @@ test('P68.1 final wire body budget includes history and tool schema',async()=>{
   expect((await send(request('small after rejection'))).status).toBe(400)
   expect(sent).toBe(0)
 })
+
+describe('P73 protocol-aware SSE completion',()=>{
+ const req=(text:string)=>new Request('https://api.manbo.cloud/v1/chat/completions',{method:'POST',body:JSON.stringify({model:'fixture',messages:[{role:'user',content:text}]})})
+ async function fromFragments(parts:string[],eof=false){
+   let sent=0,cancelled=0
+   const guard=guardUserImageTransport(async()=>{
+     sent++
+     if(sent>1)return new Response('next request')
+     return new Response(new ReadableStream<Uint8Array>({
+       start(c){for(const part of parts)c.enqueue(new TextEncoder().encode(part));if(eof)c.close()},
+       cancel(){cancelled++}
+     }),{headers:{'content-type':'text/event-stream'}})
+   })
+   const first=await guard(req('first')),reader=first.body!.getReader()
+   for(const ignored of parts)expect((await reader.read()).done).toBe(false)
+   if(eof)expect((await reader.read()).done).toBe(true)
+   else await reader.cancel()
+   return {guard,counts:()=>[sent,cancelled]}
+ }
+ test('fragmented CRLF [DONE] event and duplicate terminal allow only next distinct request',async()=>{
+   const r=await fromFragments(['data: {"choices":[{"delta":{"content":"[DONE]"}}]}\n\n','data: [DO','NE]\r','\n','\r\n','data:[DONE]\n\n'])
+   expect((await r.guard(req('next tool result'))).status).toBe(200)
+   expect((await r.guard(req('next tool result'))).status).toBe(400)
+   expect(r.counts()).toEqual([2,1])
+ })
+ test('a valid terminal does not permit repeating the same original request',async()=>{
+   const r=await fromFragments(['data: [DONE]\n\n'])
+   expect((await r.guard(req('first'))).status).toBe(400)
+   expect(r.counts()).toEqual([1,1])
+ })
+ test('content, overflow, incomplete event, trailing data and EOF without terminator stay blocked',async()=>{
+   for(const parts of [
+     ['data: {"content":"data: [DONE]"}\n\n'],
+     ['data: [DONE] suffix\n\n'],
+     ['data: '+'x'.repeat(200)+'data: [DONE]\n\n'],
+     ['data: [DONE]\r\n'],
+     ['data: [DONE]\ndata: unrelated\n\n'],
+     ['data: [DONE]\n\ndata: {"content":"not complete"}\n\n'],
+     ['data: [DO']
+   ]){
+     const r=await fromFragments(parts)
+     expect((await r.guard(req('new request'))).status).toBe(400)
+     expect(r.counts()).toEqual([1,1])
+   }
+   const eof=await fromFragments(['data: {"choices":[]}\n\n'],true)
+   expect((await eof.guard(req('new request'))).status).toBe(400)
+   expect(eof.counts()).toEqual([1,0])
+ },30000)
+ test('SDK cancellation before delayed terminal drains same response before allowing a distinct request',async()=>{
+   const enc=new TextEncoder();let sent=0
+   const guard=guardUserImageTransport(async()=>{
+     sent++
+     if(sent>1)return new Response('next')
+     return new Response(new ReadableStream<Uint8Array>({
+       start(c){c.enqueue(enc.encode('data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n'));setTimeout(()=>c.enqueue(enc.encode('data:[DONE]\n\n')),30)}
+     }),{headers:{'content-type':'text/event-stream'}})
+   })
+   const response=await guard(req('first')),r=response.body!.getReader();expect((await r.read()).done).toBe(false)
+   const close=r.cancel(),next=guard(req('tool result'));await close
+   expect((await next).status).toBe(200);expect(sent).toBe(2)
+   expect((await guard(req('tool result'))).status).toBe(400)
+ })
+ test('SDK step abort does not cancel same-response tail, but explicit user stop does',async()=>{
+   const enc=new TextEncoder(),sdk=new AbortController(),user=new AbortController()
+   let sent=0,upstreamAborted=false
+   const guard=guardUserImageTransport(async(request)=>{
+     sent++
+     if(sent>1)return new Response('next')
+     request.signal.addEventListener('abort',()=>{upstreamAborted=true},{once:true})
+     return new Response(new ReadableStream<Uint8Array>({start(c){c.enqueue(enc.encode('data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n'));setTimeout(()=>c.enqueue(enc.encode('data: [DONE]\n\n')),30)}}),{headers:{'content-type':'text/event-stream'}})
+   },undefined,user.signal)
+   const r=(await guard(new Request(req('first'),{signal:sdk.signal}))).body!.getReader();await r.read()
+   sdk.abort();const pending=r.cancel()
+   expect((await guard(req('tool result'))).status).toBe(200);await pending
+   expect(upstreamAborted).toBe(false);expect(sent).toBe(2)
+   user.abort();expect((await guard(req('after user stop'))).status).toBe(400);expect(sent).toBe(2)
+   const user2=new AbortController(),sdk2=new AbortController()
+   let attempts=0
+   const interrupted=guardUserImageTransport(async()=>{
+     attempts++
+     return new Response(new ReadableStream<Uint8Array>({start(c){c.enqueue(enc.encode('data: partial\n\n'))}}),{headers:{'content-type':'text/event-stream'}})
+   },undefined,user2.signal)
+   const rr=(await interrupted(new Request(req('first'),{signal:sdk2.signal}))).body!.getReader();await rr.read()
+   sdk2.abort();const at=Date.now(),close=rr.cancel()
+   user2.abort();await close;expect(Date.now()-at).toBeLessThan(1000)
+   expect((await interrupted(req('after stop'))).status).toBe(400);expect(attempts).toBe(1)
+ })
+})
