@@ -87,13 +87,19 @@ test('ordinary exact project-relative existing/create source and text approvals 
   isManual(f,file('notes.txt',{create:undefined}))
   isManual(f,file('notes.txt',{detail:''}))
 })
-test('config/CI/dependency/high-risk executable and protected paths always manual',()=>{
+test('full access includes project root code, dependency metadata and regular config',()=>{
+  const f=fixture()
+  for(const name of ['package.json','test.cjs','config/intent.txt','scripts/run.js','src/config.json','fixture.yaml','unclassified.js','package-lock.json','bun.lock','requirements.txt','CMakeLists.txt','src/setup.ts','src/manifest.md','.gitignore']){
+    const op=file(name,{create:true})
+    expect(decide(f,op).auto).toBe(true)
+    isManual(f,op,{grant:null})
+  }
+})
+test('credential, CI, policy, executable and protected paths still require confirmation',()=>{
   const f=fixture()
   for(const name of [
-    '.env','.gitignore','package.json','package-lock.json','bun.lock','requirements.txt','CMakeLists.txt',
-    'config/intent.txt','.github/workflows/test.yml','scripts/run.js','src/admin.ps1','src/setup.ts',
-    'src/main.kts','src/security-policy.ts','src/manifest.md','src/config.json','src/secret.txt',
-    'unclassified.js','fixture.exe','fixture.yaml','fixture.json','credentials.json','certificate.pem',
+    '.env','.github/workflows/test.yml','src/admin.ps1','src/main.kts','src/security-policy.ts','src/secret.txt',
+    'fixture.exe','credentials.json','certificate.pem','AGENTS.md','.npmrc','deploy.js','auth.json',
     '../outside.txt','C:\\outside.txt','notes.txt:stream','\\\\server\\share\\escape.txt','CON.txt','notes.txt.',
   ])isManual(f,file(name,{create:true}))
   isManual(f,file('src/example.ts',{detail:'--- previous\n+++ next\n+#!/usr/bin/env node\n+console.log("x")'}))
@@ -140,4 +146,24 @@ test('grant cannot survive deleted project root',()=>{
   dirs.splice(dirs.indexOf(f.root),1)
   isManual(f,file('notes.txt'))
   expect(permissionScope(f.db,f.session)).toBeNull()
+})
+
+test('foreground and managed development commands use identical grants, timeouts and safety checks',()=>{
+  const f=fixture()
+  const manifest=path.join(f.root,'package.json')
+  fs.writeFileSync(manifest,JSON.stringify({scripts:{test:'node test.cjs',build:'vite build'}}))
+  fs.writeFileSync(path.join(f.root,'test.cjs'),'console.log(42)')
+  for(const cmd of ['npm.cmd test','npm run build','mkdir docs','New-Item -ItemType Directory -Path docs','npm install --ignore-scripts lodash','Start-Sleep -Seconds 1; Write-Output \'done\'','cargo test','go test ./...']){
+    for(const managedTerminal of [true,false]){
+      const op=shell(f.root,cmd,{managedTerminal,timeoutSeconds:managedTerminal?130:60})
+      expect(decide(f,op).auto).toBe(true)
+      isManual(f,op,{grant:null})
+    }
+  }
+  for(const cmd of ['npm publish','npm install -g lodash','npm install --ignore-scripts ../bad','npm install --ignore-scripts https://example.invalid','npm run deploy','npm test; rm x','npm test | echo hello','npm test > out','npm test\nwhoami','mkdir ../oops','mkdir .ssh','mkdir -Force','git push','Write-Output $env:KEY'])isManual(f,shell(f.root,cmd,{managedTerminal:true}))
+  isManual(f,shell(f.root,'npm test',{managedTerminal:true,timeoutSeconds:1801}))
+  for(const scripts of [{test:'npm publish'},{pretest:'rm x',test:'node test.cjs'},{test:'node test.cjs && echo secret'},{test:'node ../test.cjs'},{test:'node deploy.js'},{test:'node missing.js'},{test:'node test.cjs',posttest:'git push'}]){
+    fs.writeFileSync(manifest,JSON.stringify({scripts}))
+    isManual(f,shell(f.root,'npm test'))
+  }
 })

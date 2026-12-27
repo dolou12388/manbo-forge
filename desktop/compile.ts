@@ -29,6 +29,7 @@ try{
   if(!result.success)throw new AggregateError(result.logs)
   if(production){
     const binary=readFileSync('build/agent.exe')
+    if(['P743_START_','P743_SUMMARY_OK','P74.3 fixture','UNTRUSTED_FIXTURE_DIRECTIVE','p743Transport'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('P74.3 terminal fixture leaked into production worker')
     if(['fixture-notices-p70','P70_NOTICE_EDIT','P70_NOTICE_PRIVATE_ANSWER'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Task-notification fixture leaked into production worker')
     if(['fixture-refs-p693','P693_REFERENCE_TASK','P693_FILE_BODY'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Quick-reference fixture leaked into production worker')
     if(['fixture-graph-p70-','P70_GRAPH_T1_REPORT','P70_GRAPH_BUDGET_MUST_NOT_RUN'].some(marker=>binary.includes(Buffer.from(marker))))throw Error('Advanced collaboration fixture leaked into production worker')

@@ -18,16 +18,16 @@ export function committedBackgroundView(s,view){
 const rows=s=>Array.isArray(s.backgroundRuns)?s.backgroundRuns:[]
 const groups=db=>[db,...Object.values(db.profiles||{})].flatMap(x=>x.sessions||[])
 const fail=m=>{throw Error(m)}
-export function reserveBackground(db,s,{originTurnId,toolCallId,scope,model,label,source=null,referenceDigest='',promptDigest='',referenceVersion='',at=Date.now()}){
-  if(!db.sessions.includes(s)||!scope||!db.profile||!s.id||!originTurnId||!Number.isSafeInteger(toolCallId)||!model||!['model',null].includes(source))fail('任务范围不可用')
+export function reserveBackground(db,s,{originTurnId,toolCallId,scope,model,label,source=null,kind='image',referenceDigest='',promptDigest='',referenceVersion='',at=Date.now()}){
+  if(!db.sessions.includes(s)||!scope||!db.profile||!s.id||!['image','terminal'].includes(kind)||!originTurnId||!Number.isSafeInteger(toolCallId)||!model||!['model',null].includes(source))fail('任务范围不可用')
   const all=groups(db),live=(q)=>rows(q).filter(r=>r.phase==='running')
-  if(rows(s).some(r=>r.originTurnId===originTurnId)||live(s).length>=3||all.reduce((a,q)=>a+live(q).length,0)>=6)fail('本轮已提交或后台任务已满，未再次提交')
+  if(rows(s).some(r=>r.originTurnId===originTurnId&&(r.toolCallId===toolCallId||(kind==='image'&&r.kind!=='terminal')))||live(s).length>=3||all.reduce((a,q)=>a+live(q).length,0)>=6)fail('本轮已提交或后台任务已满，未再次提交')
   if(rows(s).length>=cap){
     const drop=rows(s).findIndex(r=>terminal.has(r.phase)&&(!r.eventState||['delivered','failed','unknown','cancelled'].includes(r.eventState))&&!r.unread&&!r.artifactVersion)
     if(drop<0)fail('后台记录已达上限，请先整理历史会话')
     s.backgroundRuns.splice(drop,1)
   }
-  const row={id:id(),runId:id(),originTurnId,toolCallId,sessionId:s.id,scope,profile:db.profile,projectId:s.projectId||'',root:s.root||'',model,label,source,startedAt:at,phase:'running',submitted:false,referenceDigest,referenceVersion,promptDigest}
+  const row={kind,id:id(),runId:id(),originTurnId,toolCallId,sessionId:s.id,scope,profile:db.profile,projectId:s.projectId||'',root:s.root||'',model,label,source,startedAt:at,phase:'running',submitted:false,referenceDigest,referenceVersion,promptDigest}
   ;(s.backgroundRuns??=[]).push(row);return row
 }
 export function transferBackground(row,at=Date.now()){
@@ -38,17 +38,17 @@ export function finishBackground(row,phase,detail,{version='',unread=false,at=Da
   if(!terminal.has(phase)||row.phase!=='running')return false
   row.phase=phase;row.detail=detail;row.finishedAt=at;row.unread=!!(row.source&&unread);row.suggestionClosed=true
   if(version)row.artifactVersion=version
-  if(row.source&&phase==='completed'){row.eventId=id();row.eventState='pending'}
+  if(row.source&&(phase==='completed'||row.kind==='terminal'&&phase==='failed'&&Number.isInteger(row.exitCode))){row.eventId=id();row.eventState='pending'}
   return true
 }
 export function summaryReady(db,s,ownsWriter){
   if(!db.key||!db.sessions.includes(s)||s.archived||s.retractJournal||s.recovery?.length||db.projects?.some(p=>p.id===s.projectId&&p.archived)||ownsWriter)return null
-  return rows(s).filter(r=>r.eventState==='pending'&&r.phase==='completed'&&['model','system_suggestion'].includes(r.source)&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&s.messages.some(m=>m.role==='assistant'&&m.turnId===r.originTurnId&&(m.runState==='succeeded'||(r.manualSummary===true&&m.runState!=='running')))).sort((a,b)=>a.finishedAt-b.finishedAt||a.eventId.localeCompare(b.eventId))[0]||null
+  return rows(s).filter(r=>r.eventState==='pending'&&(r.phase==='completed'||r.kind==='terminal'&&r.phase==='failed'&&Number.isInteger(r.exitCode))&&['model','system_suggestion'].includes(r.source)&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&s.messages.some(m=>m.role==='assistant'&&m.turnId===r.originTurnId&&(m.runState==='succeeded'||(r.manualSummary===true&&m.runState!=='running')))).sort((a,b)=>a.finishedAt-b.finishedAt||a.eventId.localeCompare(b.eventId))[0]||null
 }
 export function recoverBackground(db){
   let changed=false
   for(const s of groups(db))for(const r of rows(s)){
-    if(r.phase==='running'){finishBackground(r,r.submitted?'unknown':'cancelled',r.submitted?'请求已提交，结果待确认；可能已计费，不会重试。':'未提交，已取消。');changed=true}
+    if(r.phase==='running'){finishBackground(r,r.submitted?'unknown':'cancelled',r.kind==='terminal'?(r.submitted?'客户端在终端结算前退出；请核对命令副作用，不会再次执行。':'命令未启动，已取消。'):r.submitted?'请求已提交，结果待确认；可能已计费，不会重试。':'未提交，已取消。');changed=true}
     if(r.eventState==='dispatching'){
       const proof=s.messages.some(m=>m.role==='assistant'&&m.backgroundEventId===r.eventId&&m.turnId===r.summaryTurnId&&m.runState==='succeeded')
       r.eventState=proof?'delivered':'unknown'
@@ -62,29 +62,32 @@ export function recoverBackground(db){
   return changed
 }
 export function publicBackground(db){
-  const backgroundTasks=[],backgroundSuggestions=[],studioTaskReceipts=[]
+  const backgroundTasks=[],backgroundSuggestions=[],studioTaskReceipts=[],terminalTaskReceipts=[]
   if(db.key)for(const s of db.sessions)for(const r of rows(s)){
     if(!r||r.profile!==db.profile||r.sessionId!==s.id||s.archived||db.projects?.some(p=>p.id===s.projectId&&p.archived))continue
-    const {id,sessionId,originTurnId,toolCallId,label,startedAt}=r,base={id,sessionId,originTurnId,toolCallId,label,startedAt}
+    const {id,sessionId,originTurnId,toolCallId,label,startedAt}=r,base={kind:r.kind==='terminal'?'terminal':'image',id,sessionId,originTurnId,toolCallId,label,startedAt}
     const {phase,source,finishedAt,eventState,unread,detail,submitted}=r
     const safeSource=movingTasks.has(r)?null:source
     const current=publishingImages.has(r)?{...base,source:safeSource,phase:'running',submitted:!!submitted,unread:false}:{...base,phase,source:safeSource,finishedAt,eventState:publishingSummaries.has(r)?'dispatching':eventState,unread,submitted:!!submitted,detail:db.active===s.id?detail:undefined}
-    if(s.id===db.active&&originExists(s,r))studioTaskReceipts.push(current)
+    if(s.id===db.active&&originExists(s,r)){
+      if(r.kind==='terminal')terminalTaskReceipts.push({...current,taskId:id,runId:r.runId,exitCode:publishingImages.has(r)?null:r.exitCode??null,truncated:!!r.truncated,output:typeof r.output==='string'?r.output.slice(-16000):''})
+      else studioTaskReceipts.push(current)
+    }
     if(safeSource)backgroundTasks.push(current)
     else if(r.suggestedAt&&!r.suggestionClosed&&r.phase==='running'&&s.id===db.active)backgroundSuggestions.push(base)
   }
-  return {backgroundTasks,backgroundSuggestions,studioTaskReceipts}
+  return {backgroundTasks,backgroundSuggestions,studioTaskReceipts,terminalTaskReceipts}
 }
 // This is a bounded, read-only projection of main's own journal. The payload
 // deliberately omits prompts, models, credentials, project paths, pixel data,
 // provider bodies and free-form errors. Native history still contains the
 // original receipt, so current status must take precedence over it.
 function originExists(s,r){
-  return s.messages?.some(a=>a.role==='assistant'&&a.turnId===r.originTurnId&&a.tools?.some(t=>t.callId===r.toolCallId&&t.name==='manbo_image'&&t.decision==='allowed'))
+  return s.messages?.some(a=>a.role==='assistant'&&a.turnId===r.originTurnId&&a.tools?.some(t=>t.callId===r.toolCallId&&t.name===(r.kind==='terminal'?'run_terminal':'manbo_image')&&t.decision==='allowed'))
 }
 export function studioContext(db,s,at=Date.now()){
   if(!db.key||!db.sessions.includes(s)||s.archived||s.retractJournal||db.projects?.some(p=>p.id===s.projectId&&p.archived))return []
-  const recent=rows(s).filter(r=>r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&originExists(s,r)).slice(-16)
+  const recent=rows(s).filter(r=>r.kind!=='terminal'&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&originExists(s,r)).slice(-16)
   return recent.map(r=>{
     const committing=publishingImages.has(r),phase=committing?'running':r.phase
     const artifactSaved=phase==='completed'&&!!s.studioImages?.some(v=>v.versionId===r.artifactVersion&&v.turnId===r.originTurnId&&v.callId===r.toolCallId)
@@ -105,9 +108,9 @@ export function planStudioCredentialRotation(db,prior,next,scopeOf,liveAllowed){
     const before=scopeOf(s)
     if(!before)continue
     for(const r of rows(s)){
-      if(!r.source||r.profile!==db.profile||r.sessionId!==s.id||r.projectId!==(s.projectId||'')||r.root!==(s.root||'')||r.scope!==before||!originExists(s,r))continue
+      if((!r.source&&r.kind!=='terminal')||r.profile!==db.profile||r.sessionId!==s.id||r.projectId!==(s.projectId||'')||r.root!==(s.root||'')||r.scope!==before||!originExists(s,r))continue
       const active=r.phase==='running'&&r.submitted&&liveAllowed(r)
-      const stored=r.phase==='completed'&&['pending','failed','dispatching'].includes(r.eventState)&&!!s.studioImages?.some(v=>v.turnId===r.originTurnId&&v.callId===r.toolCallId&&v.versionId===r.artifactVersion)
+      const stored=(r.kind==='terminal'?['completed','failed'].includes(r.phase)&&Number.isInteger(r.exitCode):r.phase==='completed')&&['pending','failed','dispatching'].includes(r.eventState)&&(r.kind==='terminal'||!!s.studioImages?.some(v=>v.turnId===r.originTurnId&&v.callId===r.toolCallId&&v.versionId===r.artifactVersion))
       if(active||stored)candidates.push({s,r,before})
     }
   }
@@ -133,6 +136,13 @@ export function planStudioCredentialRotation(db,prior,next,scopeOf,liveAllowed){
 }
 
 export function studioReservations(db,s,exclude){
-  const all=groups(db),reserved=(q)=>rows(q).filter(r=>r!==exclude&&r.phase==='running').length
+  const all=groups(db),reserved=(q)=>rows(q).filter(r=>r.kind!=='terminal'&&r!==exclude&&r.phase==='running').length
   return {session:reserved(s),global:all.reduce((sum,q)=>sum+reserved(q),0)}
+}
+
+// A closed set of host facts. Never project commands, stdout, error text,
+// model-supplied fields or workspace paths into automatic SDK continuations.
+export function terminalContext(db,s){
+  if(!db.key||!db.sessions.includes(s)||s.archived||s.retractJournal||db.projects?.some(p=>p.id===s.projectId&&p.archived))return []
+  return rows(s).filter(r=>r.kind==='terminal'&&r.source&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&originExists(s,r)).slice(-12).map(r=>({taskId:r.id,originTurnId:r.originTurnId,phase:publishingImages.has(r)?'running':r.phase,exitCode:publishingImages.has(r)?null:r.exitCode??null,truncated:!!r.truncated}))
 }

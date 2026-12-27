@@ -1,6 +1,7 @@
 // Isolated native SDK + actual Electron renderer/main broker; all remote model and image transport synthetic.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{dialog}=require('electron'),{pathToFileURL}=require('node:url')
 module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})=>{
+ if(process.env.MANBO_V6_TEST_PHASE.startsWith('p74-e2e-shell-'))return require('./verify-p743-e2e.cjs')({win,db,store,action,update,state,app})
  if(process.env.MANBO_V6_TEST_PHASE.startsWith('p74-e2e-envelope-'))return require('./verify-p74-envelope.cjs')({win,db,store,action,update,state,app,studioNoticeRecords})
  if(process.env.MANBO_V6_TEST_PHASE.startsWith('p74-e2e-rotate-'))return require('./verify-p74-rotation.cjs')({win,db,store,action,update,state,app,studioNoticeRecords})
  const phase=process.env.MANBO_V6_TEST_PHASE.slice('p74-e2e-'.length),model='fixture-p74-background',key='offline-fixture-key',evidence=store+'-evidence',dir=store+'-workspace',when=Date.now(),marks=[],calls=[],J=JSON.stringify

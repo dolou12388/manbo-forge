@@ -8,7 +8,7 @@ import {engines} from './search-engines.mjs'
 import {Avatar} from './account-menu.jsx'
 import {UserRound,Search,ArrowLeft,SlidersHorizontal,RefreshCw,Users,Plug,Puzzle,Wallet,Monitor,Info,Bookmark,Archive} from 'lucide-react'
 
-const pages=[['profile','个人资料',UserRound,'账户'],['account','使用情况和计费',Wallet,'账户','余额 用量'],['archive','归档',Archive,'账户','归档 恢复 清空 删除 archive'],['general','常规',SlidersHorizontal,'应用','权限 模型 工作区 网页搜索 必应 百度 Bing Baidu DuckDuckGo 自动 会话 标题 摘要 任务 进度 弹窗 通知 提醒 图片 生图 图像 生成 编辑 image'],['context','上下文与记忆',Bookmark,'应用','上下文 压缩 token 预算 项目记忆 context memory'],['team','协同',Users,'应用','多 Agent 多agent 协作 子任务 成员 角色 能力 分工 助手 调度 模型'],['interaction','浏览器与电脑',Monitor,'应用','浏览器 页面 导航 电脑操控 窗口 授权 browser computer use'],['updates','版本与更新',Info,'应用','关于 版本 更新 安装 下载 自动升级 update version installer'], ['skills','技能与项目指令',Puzzle,'集成','skills agents.md'],['mcp','MCP 服务',Plug,'集成']]
+const pages=[['profile','个人资料',UserRound,'账户'],['account','使用情况和计费',Wallet,'账户','余额 用量'],['archive','归档',Archive,'账户','归档 恢复 清空 删除 archive'],['general','常规',SlidersHorizontal,'应用','权限 模型 工作区 无项目会话 默认目录 文件夹 网页搜索 必应 百度 Bing Baidu DuckDuckGo 自动 会话 标题 摘要 任务 进度 弹窗 通知 提醒 图片 生图 图像 生成 编辑 image'],['context','上下文与记忆',Bookmark,'应用','上下文 压缩 token 预算 项目记忆 context memory'],['team','协同',Users,'应用','多 Agent 多agent 协作 子任务 成员 角色 能力 分工 助手 调度 模型'],['interaction','浏览器与电脑',Monitor,'应用','浏览器 页面 导航 电脑操控 窗口 授权 browser computer use'],['updates','版本与更新',Info,'应用','关于 版本 更新 安装 下载 自动升级 update version installer'], ['skills','技能与项目指令',Puzzle,'集成','skills agents.md'],['mcp','MCP 服务',Plug,'集成']]
 export function SettingsPage({page,navigate,close,session,state,run,team,setTeam,onOpenBrowser,children}){
   const [query,filter]=React.useState(''),[titleSaving,setTitleSaving]=React.useState(false),[noticeSaving,setNoticeSaving]=React.useState(false)
   async function toggleTitleGeneration(enabled){
@@ -77,6 +77,16 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
             {studio.models.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select>
             <button type="button" id="image-studio-refresh" aria-label="刷新生图模型" title="刷新生图模型" disabled={studioLoading||studioBusy} onClick={reloadStudio}><RefreshCw size={15}/></button></div>
           </div>}</>}
+          {state.chatDirectory&&<div className="pref-row pref-setting-row chat-directory-row">
+            <div className="pref-setting-info"><strong>无项目会话默认目录</strong>
+              <small title={state.chatDirectory}>{state.chatDirectory}</small>
+              <small>每个独立会话使用单独的子目录。更改后，已有文件保留在原处。</small>
+            </div>
+            <div className="chat-directory-actions">
+              {state.customChatDirectory&&<button type="button" onClick={()=>run('chatDirectory','reset')}>恢复默认</button>}
+              <button type="button" id="choose-chat-directory" onClick={()=>run('chatDirectory','choose')}>选择目录</button>
+            </div>
+          </div>}
           {typeof state.autoSessionTitles==='boolean'&&<div className="pref-row pref-setting-row">
             <div className="pref-setting-info"><label htmlFor="auto-session-titles">自动总结会话标题</label><small id="auto-session-titles-note">首次成功回复后，用会话模型和首条请求的有限文本生成标题，可能产生额外模型费用。手动改名优先，直接检索不生成标题。</small></div>
             <input className="pref-toggle" type="checkbox" id="auto-session-titles" aria-describedby="auto-session-titles-note" checked={state.autoSessionTitles} disabled={titleSaving} onChange={e=>toggleTitleGeneration(e.target.checked)}/>
@@ -92,7 +102,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
             </select>
           </div>
           <div className="pref-row pref-setting-row">
-            <div className="pref-setting-info"><label htmlFor="global-permission">默认权限</label><small id="global-permission-note">适用未设置独立权限的会话；高风险操作、MCP、浏览器和电脑操控仍需批准。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前会话使用独立权限。':''}</small></div>
+            <div className="pref-setting-info"><label htmlFor="global-permission">默认权限</label><small id="global-permission-note">适用于未单独设置的会话。完整访问可自动编辑文件、运行构建和测试，请仅用于可信项目。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前会话使用独立权限。':''}</small></div>
             <select id="global-permission" aria-describedby="global-permission-note" title="适用于未设置独立权限的会话" value={state.permission?.globalMode||'default'} onChange={e=>run('globalPermission',e.target.value)}>
               <option value="default">默认权限</option><option value="full">完整访问权限</option>
             </select>

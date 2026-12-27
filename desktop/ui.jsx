@@ -18,7 +18,7 @@ import {teamIssue,eligibleAgents} from './agent-roster.jsx'
 import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library,PermanentDeleteDialog} from './library.jsx'
 import {sessionDeletionPlan,pruneSessionMap} from './session-delete-ui.mjs'
-import {BackgroundSuggestion,BackgroundCard,BackgroundShelf,BackgroundManagerRow,backgroundRows,activeBackground,studioReceiptRows} from './background-view.jsx'
+import {BackgroundSuggestion,BackgroundCard,BackgroundShelf,BackgroundManagerRow,backgroundRows,activeBackground,studioReceiptRows,receiptForTool} from './background-view.jsx'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
 import {TaskProgressNotices} from './task-notices.jsx'
@@ -33,7 +33,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Plus,MessageSquare,FolderOpen,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
+import {Plus,MessageSquare,FolderOpen,ExternalLink,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
   X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
 
 const api=window.manbo
@@ -77,7 +77,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
   const image=a.kind==='image_studio',file=a.kind==='file',interactive=a.kind==='browser'||a.kind==='computer'
   return <div className={inline?"browser-review":"shade"}><article role={inline?"region":"dialog"} aria-label={inline?"浏览器审批":undefined} aria-modal={inline?undefined:true}>
     <h2>{image?<Paperclip/>:file?<FilePenLine/>:a.kind==='browser'?<Globe2/>:a.kind==='computer'?<Monitor/>:<Terminal/>}{image?(a.title==='编辑图片'?'批准编辑图片？':'批准生成图片？'):file?(a.transaction?.undo?'批准撤销文件变更？':a.delete?'批准删除文件？':a.create?'批准创建文件？':'批准修改文件？'):a.kind==='research'?'允许联网查询？':a.kind==='mcp'?'批准 MCP 调用？':a.kind==='browser'?'允许本次浏览器操作？':a.kind==='computer'?'允许本次窗口操作？':'批准执行命令？'}</h2>
-    {image&&origin&&<p className="bg-approval-origin">{origin}</p>}
+    {(image||a.kind==='shell')&&origin&&<p className="bg-approval-origin">{origin}</p>}
     {a.policyReason&&<p className="approval-policy"><ShieldAlert/>{a.policyReason}</p>}
     {!a.scheduled&&a.permissionMode!==permission?.mode&&<p className="transaction-note">权限已切换；本次待审批操作仍需明确确认。</p>}
 {a.transaction&&<p className="transaction-note">第 {a.transaction.index} / {a.transaction.total} 个文件 · 全部批准且内容未变化后才执行；任一拒绝则不写入。</p>}
@@ -158,10 +158,10 @@ function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false}){
 function OperationGroup({m,items,working,changes,locked,run,turnKey,view,setView,receipts=[]}){
   const groupKey=turnKey+':group',expanded=view[groupKey]??false
   const rows=items.map((t,i)=>{
-    const receipt=t.name==='manbo_image'&&receipts.find(r=>r.toolCallId===t.callId)
-    // The folded audit remains accessible, but a matching persisted receipt is
-    // the single visible current image status. Do not repeat its tool preview.
-    const row=receipt?{...t,live:false,phase:receipt.phase,status:({running:'执行中',completed:'已完成',failed:'失败',unknown:'结果未知',cancelled:'已停止'})[receipt.phase]||'结果未知'}:t
+    const receipt=receiptForTool(receipts,t,m.turnId)
+    // The exact approval remains in the audit. A matching host receipt owns
+    // the live status and bounded terminal log, not the stale SDK tool result.
+    const row=receipt?{...t,...(receipt.kind==='terminal'?{output:undefined}:{}),live:false,phase:receipt.phase,status:({running:'执行中',completed:'已完成',failed:'失败',unknown:'结果未知',cancelled:'已停止'})[receipt.phase]||'结果未知'}:t
     const status=toolStatus(row,changes.find(c=>c.id===t.changeId))
     return {t:row,i,status,receipt,critical:criticalKind(row,status),running:receipt?receipt.phase==='running':toolRunning(row,status),detailKey:turnKey+':tool:'+i+':'+(t.callId||'')}
   })
@@ -316,7 +316,7 @@ function SkillsManager({state,run,close}){
         {instructionIssues.map((i,n)=><div key={'instruction'+n}><strong>{i.relative||'项目指令'}{i.scope?' · '+i.scope:''}</strong><p>{i.message}</p></div>)}
       </div></details>}
     </div>
-    <div className="skills-footer"><ShieldCheck/><p>技能和指令内容可能发送给模型，不自动执行脚本。读取后，本会话的写入和命令仍需逐项批准（包括完整访问和后续任务）。</p></div>
+    <div className="skills-footer"><ShieldCheck/><p>技能和指令内容可能发送给模型，不自动执行脚本。读取本地说明不会改变当前权限。</p></div>
   </article></div>
 }
 function SkillSelection({skills,locked,onOpen}){
@@ -368,7 +368,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
   const projectMatches=(p)=>!q||String(p.name||'').toLocaleLowerCase().includes(q)||String(p.root||'').toLocaleLowerCase().includes(q)
   const projectMap=new Map(projects.map(p=>[p.id,p]))
   const activeProjects=projects.filter(p=>!p.archived)
-  const general=sessions.filter(x=>!x.projectId&&!x.pinned&&!x.archived&&matches(x))
+  const general=sessions.filter(x=>(!x.projectId||x.automatic)&&!x.pinned&&!x.archived&&matches(x))
   function showMenu(kind,item,name,e){
     const rect=e.currentTarget.getBoundingClientRect()
     setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(kind==='session'?(item.archived?92:172):(item.archived?54:102))))})
@@ -416,7 +416,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
           {expanded&&<div className="project-chats">{filtered.length?filtered.filter(chat=>!chat.pinned||!matches(chat)).map(chat=><ChatRow key={chat.id} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
         </div>
       })}
-      <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="新建不关联工作区的聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
+      <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="在默认目录中新建独立聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
       {general.map(chat=><ChatRow key={chat.id} chat={chat}/>)}
       {q&&!general.length&&!activeProjects.some(p=>projectMatches(p)||sessions.some(c=>c.projectId===p.id&&!c.archived&&matches(c)))&&<p className="search-empty">没有匹配的项目或会话</p>}
     </nav>
@@ -430,12 +430,12 @@ function Permissions({state,s,project,run,open,onToggle,onClose}){
   const override=state.permission?.overrideMode||'inherit'
   const configuredFull=(state.permission?.configuredMode||state.permission?.mode)==='full'
   const pendingFull=configuredFull&&!full
-  const rootless=!s.root&&!s.projectId
+  const rootless=s.pendingDirectory||!s.root&&!s.projectId
   // A rootless conversation displays its saved preference so users can
   // configure it before choosing a project. A bound project displays its
   // actual scoped grant, including when recovery has revoked that grant.
   const displayFull=rootless?configuredFull:full
-  const pendingReason=s.recoveryAvailable?'恢复期间实际使用默认权限':!s.root||!s.projectId?'未连接项目，实际使用默认权限':'工作区授权暂不可用，实际使用默认权限'
+  const pendingReason=s.pendingDirectory?'首次使用时创建独立目录':s.recoveryAvailable?'恢复期间实际使用默认权限':!s.root||!s.projectId?'未连接项目，实际使用默认权限':'工作区授权暂不可用，实际使用默认权限'
   const scope=state.permission?.projectName||project?.name||''
   // The conversation surface is keyed by session; this control remounts on
   // navigation. Avoid a post-mount effect that could dismiss a user's first
@@ -448,7 +448,7 @@ function Permissions({state,s,project,run,open,onToggle,onClose}){
     </button>
     {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">本对话权限</div>
       <button id="permission-default" role="menuitemradio" aria-checked={!displayFull} className={!displayFull?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>写入和终端命令需确认</small></span>{!displayFull&&<Check/>}</button>
-      <button id="permission-full" role="menuitemradio" aria-checked={displayFull} className={displayFull?'chosen':''} disabled={state.permission?.configAvailable===false||!!s.recoveryAvailable||!!state.stopping} title={s.recoveryAvailable?'请先以默认权限核对中断任务':state.permission?.configAvailable===false?'当前工作区授权不可验证':undefined} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>{!s.root||!s.projectId?'连接有效项目后减少常规审批':'减少常规项目操作审批'}</small></span>{displayFull&&<Check/>}</button>
+      <button id="permission-full" role="menuitemradio" aria-checked={displayFull} className={displayFull?'chosen':''} disabled={state.permission?.configAvailable===false||!!s.recoveryAvailable||!!state.stopping} title={s.recoveryAvailable?'请先以默认权限核对中断任务':state.permission?.configAvailable===false?'当前工作区授权不可验证':undefined} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>{!s.root||!s.projectId?'连接有效项目后减少常规审批':'自动批准常规文件变更和开发命令'}</small></span>{displayFull&&<Check/>}</button>
       <p>{scope?'范围：'+scope+(pendingFull?' · '+pendingReason:''):pendingFull?pendingReason:'未连接项目，无工作区授权'}<br/>待审批请求不会自动授权；删除、撤销、MCP、浏览器、电脑及高风险操作仍需批准。</p>
     </div>}
   </div>
@@ -890,14 +890,15 @@ function Desktop({state,run}){
             <ImagePicker images={images} blocked={attachmentWorking} intake={ingestMixed}/>
             <DocumentPicker documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
             {api.capture&&<button className="icon-btn media-shot-trigger" data-testid="snapshot-open" type="button" title="截图" aria-label="截图" aria-haspopup="dialog" disabled={locked||attachmentWorking} onClick={()=>setSnapshotOwner(mediaScope)}><ScanLine/></button>}
-            <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
-            {s.root&&<button aria-label="切换到无工作空间的会话" className="icon-btn detach" title="切换到无工作空间的会话" disabled={locked} onClick={()=>run('detach')}><X/></button>}
+            <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
+            {s.automatic&&<button aria-label="打开会话目录" title="打开会话目录" className="icon-btn detach" disabled={locked} onClick={()=>run('openChatDirectory')}><ExternalLink/></button>}
+            {s.root&&!s.automatic&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
             <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
             {queueReady&&<button type="button" className="primary bg-queue-send" data-bg-queue-send="" title="发送消息（当前回复结束后处理）" aria-label="发送消息" onClick={send}><ArrowUp aria-hidden="true"/></button>}
             <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止当前回复'):'发送'} aria-label={running?((state.backgroundQueueEligible||state.backgroundUserWaiting||sessionBackground.some(t=>t.phase==='running'))?'停止当前回复':'停止任务'):'发送消息'} disabled={state.stopping||(!locked&&(!!state.backgroundUserWaiting||!!state.pendingMessageEdit||!!editDraft?.pending||!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
           </footer>
         </div>
-        {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'高风险操作及读取本地指令后的写入、终端仍需批准。':s.recoveryAvailable?'恢复期间按默认权限执行。':'已设置完整访问，连接项目后生效。'}</div>}
+        {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'常规文件变更和开发命令自动批准，高风险操作仍需确认。':s.recoveryAvailable?'恢复期间按默认权限执行。':'请使用新会话启用默认目录。'}</div>}
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
     </main>

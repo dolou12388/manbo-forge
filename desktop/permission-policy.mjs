@@ -1,4 +1,6 @@
 import path from 'node:path'
+import fs from 'node:fs'
+import {managedTerminalMaximum} from './terminal-turn-deadline.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 
 const validId=v=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=256&&!/[\x00-\x1f\x7f]/.test(v)
@@ -21,7 +23,7 @@ function specificRoot(root){
  * This is not a grant; a separate explicit in-memory user action is required.
  */
 export function permissionScope(db,session){
-  if(!db||!session||session.archived===true||!validProfile(db.profile)||!validId(session.id)||!validId(session.projectId)||!Array.isArray(db.projects))return null
+  if(!db||!session||session.pendingDirectory||session.archived===true||!validProfile(db.profile)||!validId(session.id)||!validId(session.projectId)||!Array.isArray(db.projects))return null
   if(db.active!==undefined&&db.active!==session.id)return null
   if(Array.isArray(db.sessions)){
     const matches=db.sessions.filter(s=>s?.id===session.id)
@@ -39,14 +41,12 @@ export function samePermissionScope(a,b){
   return validScope(a)&&validScope(b)&&a.profile===b.profile&&a.projectId===b.projectId&&a.sessionId===b.sessionId&&equalPath(a.root,b.root)
 }
 
-const docExt=new Set(['.txt','.md','.markdown','.rst','.adoc','.csv','.tsv','.css','.scss','.sass','.less'])
-const sourceExt=new Set(['.ts','.tsx','.jsx','.js','.mjs','.cjs','.vue','.svelte','.html','.htm','.java','.kt','.go','.rs','.c','.h','.cc','.cpp','.hpp','.cs','.py','.rb','.php','.swift','.scala'])
-const sourceDirs=new Set(['src','source','sources','app','lib','components','pages','views','test','tests','__tests__','include','public','server','client','frontend','backend','packages','modules','domain','features'])
-// Deliberately conservative. Full mode saves routine approvals, not execution,
-// configuration, release, security-policy, or dependency-management decisions.
-const riskyDirs=new Set(['scripts','script','bin','sbin','tools','ci','cd','deploy','deployment','install','installer','packaging','infra','terraform','k8s','helm','system','system32','config','configs','configuration','migrations','hooks','node_modules','vendor','build','dist','target','out','release','releases','certs','secrets','credentials','docker','compose','workflows','pipelines'])
-const specialFiles=/^(?:package(?:-lock)?|pnpm-lock|yarn|bun|cargo|go|makefile|dockerfile|containerfile|cmakelists|requirements(?:[._-].*)?|pipfile|pyproject|gemfile|rakefile|procfile|gradlew|mvnw|composer|podfile|vagrantfile)(?:$|[._-])/i
-const riskyName=/(?:^|[._-])(?:config|configuration|settings|setup|bootstrap|entrypoint|startup|autostart|launcher|launch|build|deploy|deployment|publish|install|installer|update|upgrade|release|manifest|lock|ci|cd|pipeline|workflow|permission|permissions|policy|security|auth|credential|credentials|secret|secrets|token|registry|daemon|hook|hooks|script|scripts|runner)(?:$|[._-])/i
+// Only the file broker can reach this classifier. It verifies the actual
+// target again at commit, including each member of a multi-file patch.
+const sensitive=/(?:^|[._-])(?:secrets?|credentials?|passwords?|tokens?|auth|security|permissions?|policy|keyring|private[-_]?key|deploy|publish|release|autostart|startup|hooks?)(?:$|[._-])/i
+const protectedDirs=/^(?:node_modules|vendor|system32|certs|pipelines|workflows|ci|cd|infra|terraform|k8s|helm|installer)$/i
+const ordinary=/\.(?:txt|md|markdown|rst|adoc|csv|tsv|css|scss|sass|less|ts|tsx|jsx|js|mjs|cjs|vue|svelte|html?|java|kt|go|rs|c|h|cc|cpp|hpp|cs|py|rb|php|swift|scala|jsonc?|json5|ya?ml|toml|ini|xml|sql|graphql|svg|lock|properties|gradle|mod|sum|gitattributes|gitignore|editorconfig)$/i
+const protectedPart=part=>part.startsWith('.')||protectedDirs.test(part)||sensitive.test(part)
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 function classifyFile(info,scope){
@@ -63,20 +63,60 @@ function classifyFile(info,scope){
   if(target.relative!==info.title||(info.create&&target.stat!==null)||(!info.create&&!target.stat?.isFile()))
     return manual('文件路径或创建/修改状态已变化')
   const parts=target.relative.split('/'),name=parts.at(-1),dirs=parts.slice(0,-1)
-  if(parts.some(p=>p.startsWith('.'))||dirs.some(p=>riskyDirs.has(p.toLowerCase())||riskyName.test(p))||specialFiles.test(name)||riskyName.test(name))
-    return manual('隐藏、配置、构建、依赖、部署或安全敏感路径需要确认')
-  // A shebang marks even a normal source extension as an execution-sensitive
-  // script. Diff contains exact planned data supplied by the broker.
-  if(/^[-+][ \t]*(?:\uFEFF)?#!/m.test(info.detail))return manual('可执行脚本需要确认')
-  const ext=path.extname(name).toLowerCase()
-  if(docExt.has(ext))return automatic('当前项目的普通文本或样式文件')
-  if(sourceExt.has(ext)&&dirs.some(p=>sourceDirs.has(p.toLowerCase())))
-    return automatic('当前项目的普通源代码文件（不自动执行）')
-  return manual('该文件类型或位置不在自动批准的普通文本/源代码范围')
+  if(dirs.some(protectedPart)||sensitive.test(name)||/^(?:AGENTS|CLAUDE)\.md$/i.test(name)||
+    (name.startsWith('.')&&!/^\.(?:gitignore|editorconfig|prettierrc|eslintrc)$/.test(name)))
+    return manual('隐藏目录、授权、部署或敏感路径需要确认')
+  if(/^[-+][ \t]*(?:\uFEFF)?#!/m.test(info.detail))return manual('含直接执行入口的脚本需要确认')
+  if(ordinary.test(name)||/^(?:README|LICENSE|Makefile|Dockerfile|Gemfile|\.prettierrc|\.eslintrc)$/i.test(name))
+    return automatic('项目内的常规文件或配置变更')
+  return manual('此文件类型需要确认')
+}
+
+// Match entire commands, never a prefix. Running project code is an explicit
+// capability of full mode, not a guarantee that a test or dependency is safe.
+function projectTask(cwd,task){
+  try{
+    const manifest=safePath(cwd,'package.json',{kind:'file'})
+    if(manifest.stat.size>512*1024)return false
+    const scripts=JSON.parse(fs.readFileSync(manifest.path,'utf8')).scripts
+    if(!scripts||typeof scripts[task]!=='string')return false
+    return ['pre'+task,task,'post'+task].every(key=>{
+      const cmd=scripts[key]
+      if(cmd===undefined)return true
+      if(typeof cmd!=='string'||cmd.length>2048||!/^[a-zA-Z0-9_./= -]+$/.test(cmd)||cmd.includes('..')||
+        /(?:^|[ /._-])(?:publish|deploy|release|delete|remove|clean|upload|push|secret|token|password|credential|auth|env)(?:$|[ /._-])/i.test(cmd))return false
+      if(/^node (?:\.\/)?[a-z0-9_-][a-z0-9_./-]*\.[cm]?js$/i.test(cmd)){
+        const file=cmd.slice(5).replace(/^\.\//,'')
+        if(file.split('/').some(protectedPart))return false
+        return !!safePath(cwd,file,{kind:'file'}).stat
+      }
+      return /^(?:node --test|vitest(?: run)?|jest|mocha|tsc|eslint|vite build|next build|vue-tsc|prettier --check|webpack|rollup|tsup)(?: (?:--?(?:run|noEmit|build|coverage|silent|runInBand|watch=false)|\.|src|tests?))*$/.test(cmd)
+    })
+  }catch{return false}
+}
+
+function routineCommand(command,cwd){
+  if(command.length>2048||/[\r\n]/.test(command))return false
+  const task=/^(?:npm|pnpm|yarn|bun)(?:\.cmd)? (?:run )?(test|build|lint|check|typecheck)$/.exec(command)
+  if(task)return projectTask(cwd,task[1])
+  // Local registry installs only. No paths, URLs, arbitrary options or hooks.
+  if(/^(?:npm(?:\.cmd)? (?:install|i)|pnpm(?:\.cmd)? (?:add|install)|bun (?:add|install)) --ignore-scripts(?: (?:-D|--save-dev))?(?: (?:[a-z0-9][a-z0-9._-]*)(?:@[0-9]+(?:\.[0-9]+){0,2})?)*$/.test(command)){
+    return !command.includes('..')&&!!safePath(cwd,'package.json',{kind:'file'}).stat
+  }
+  if(/^(?:node --test|python(?:3)? -m (?:pytest|unittest)|pytest|cargo (?:build|test|check)|go (?:test|build) \.\/\.\.\.|dotnet (?:build|test)|bun test|tsc --noEmit)$/.test(command))return true
+  const folder=/^(?:mkdir|New-Item -ItemType Directory -Path) (?:'([a-z0-9_ \u3400-\u9fff-]+)'|([a-z0-9_\u3400-\u9fff-]+))$/i.exec(command)
+  if(folder){
+    const name=folder[1]||folder[2]
+    return !name.startsWith('-')&&!protectedPart(name)&&!safePath(cwd,name,{kind:'directory',allowMissing:true}).stat
+  }
+  // Finite progress commands, including simple foreground/background timers.
+  const literal=/^(?:Start-Sleep -Seconds [1-9]\d{0,3}|Write-Output '[A-Za-z0-9\u3400-\u9fff _.,!?+-]{0,256}')$/i
+  if(command.split(/; */).every(x=>literal.test(x)))return true
+  return /^1\.\.[1-9]\d{0,2} \| ForEach-Object \{ Start-Sleep -Seconds [1-9]\d{0,2}; Write-Output \$_ \}$/i.test(command)
 }
 
 function classifyShell(info,scope){
-  if(typeof info.detail!=='string'||typeof info.cwd!=='string'||!Number.isInteger(info.timeoutSeconds)||info.timeoutSeconds<1||info.timeoutSeconds>120)
+  if(typeof info.detail!=='string'||typeof info.cwd!=='string'||!Number.isInteger(info.timeoutSeconds)||info.timeoutSeconds<1||info.timeoutSeconds>(info.managedTerminal===true?managedTerminalMaximum:120))
     return manual('命令缺少完整内容、工作目录或有效超时')
   try{
     if(!path.isAbsolute(info.cwd)||path.resolve(info.cwd)!==info.cwd)return manual('命令工作目录不是规范项目内路径')
@@ -84,13 +124,10 @@ function classifyShell(info,scope){
     const current=safePath(scope.root,relative,{kind:'directory',allowRoot:true})
     if(current.path!==info.cwd)return manual('命令工作目录已变化')
   }catch{return manual('命令工作目录越界、受保护或经过链接')}
-  // Exact grammar only. No aliases, switches, interpolation, quotes escapes,
-  // metacharacters, command lists, executable paths, file reads, or pipelines.
-  // File inspection is already available via scoped read/search tools.
   if(info.detail!==info.detail.trim())return manual('命令包含额外空白或换行，必须确认')
-  if(/^Get-Location$/i.test(info.detail))return automatic('当前项目内查询命令工作目录')
-  if(/^Write-Output '[A-Za-z0-9\u3400-\u4DBF\u4E00-\u9FFF _.,!?+-]{0,256}'$/i.test(info.detail))return automatic('仅输出无扩展或求值的简单字面文本')
-  return manual('命令不在无副作用的严格字面白名单；其他终端操作逐项确认')
+  if(/^Get-Location$/i.test(info.detail))return automatic('查询当前工作目录')
+  try{if(routineCommand(info.detail,info.cwd))return automatic('已授权的常规项目命令')}catch{}
+  return manual('命令、项目脚本或参数超出常规开发范围，需要确认')
 }
 
 /** Decide whether an approval prepared and revalidated by the main broker

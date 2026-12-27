@@ -2,7 +2,9 @@ import path from 'node:path'
 import {lstatSync} from 'node:fs'
 import {spawn} from 'node:child_process'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
+import {runContainedTerminal} from './terminal-job.mjs'
 
+import {managedTerminalMaximum} from './terminal-turn-deadline.mjs'
 const maxCommand=8000
 export const terminalOutputLimit=16000
 const defaultTimeout=60
@@ -29,10 +31,10 @@ function riskDescription(command){
   return risks.length?'风险提示：'+risks.join('；')+'。'+caution:caution
 }
 
-function validate(args){
+function validate(args,limit=maxTimeout){
   if(!args||typeof args.command!=='string'||!args.command.trim()||args.command.length>maxCommand||/[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]/.test(args.command))throw Error('命令为空、过长或包含不允许的控制字符')
   const timeoutSeconds=args.timeoutSeconds??defaultTimeout
-  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<1||timeoutSeconds>maxTimeout)throw Error('超时时间必须为 1–120 秒的整数')
+  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<1||timeoutSeconds>limit)throw Error('超时时间必须为 1–'+limit+' 秒的整数')
   const cwd=args.cwd??'.'
   if(typeof cwd!=='string'||!cwd)throw Error('工作目录必须是工作区内的相对路径')
   return {command:args.command,cwd,timeoutSeconds}
@@ -129,4 +131,32 @@ export async function runTerminal(workspace,args,ask,signal,options={}){
   const after=lstatSync(current.path,{bigint:true})
   if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)throw Error('审批期间工作目录已变更，未执行命令')
   return executeApproved(current.path,command,timeoutSeconds,signal,options.onOutput)
+}
+
+/** Prepare exactly one approved command, without executing until the host
+ * commits its launch intent. The returned capability is one-shot, even after
+ * a failed launch, and retains the original command/timeout/path identity.
+ */
+export async function prepareTerminal(workspace,args,ask,signal){
+  signal?.throwIfAborted()
+  const {command,cwd,timeoutSeconds}=validate(args,managedTerminalMaximum)
+  const root=workspaceRoot(workspace)
+  const selected=safePath(root,cwd,{kind:'directory',allowRoot:true})
+  const before=lstatSync(selected.path,{bigint:true})
+  if(!before.ino||!before.isDirectory())throw Error('无法核对工作目录标识，未执行命令')
+  const risk=riskDescription(command)+' 仅管理本命令受控进程树，不支持交互式输入；外部服务或任务计划程序产生的副作用无法撤销。'
+  if(!await ask({kind:'shell',title:'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk}))return null
+  let used=false
+  return {async run(signal,options={}){
+    if(used)throw Error('已消费的命令审批，不会重新提交')
+    used=true
+    if(signal?.aborted)return {phase:'cancelled',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,detail:'已终止；命令未启动'}
+    try{
+    const currentRoot=workspaceRoot(workspace)
+    const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
+    const after=lstatSync(current.path,{bigint:true})
+    if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)throw Error('审批期间工作目录已变更，未执行命令')
+    return runContainedTerminal(current.path,command,timeoutSeconds,signal,{onOutput:options.onOutput,onLaunched:options.onLaunched,env:terminalEnvironment()})
+    }catch{return {phase:'failed',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,detail:'审批期间工作目录已变更，未执行命令'}}
+  }}
 }

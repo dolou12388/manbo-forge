@@ -19,11 +19,12 @@ ipcMain.handle('action',async(_,type,value,owner)=>{
   assert.equal(owner,state.active);actions.push({type,value,owner})
   if(type==='backgroundSuggestion'){
     const index=state.backgroundSuggestions.findIndex(x=>x.id===value.id&&x.sessionId===owner);assert.notEqual(index,-1)
-    state.backgroundSuggestions.splice(index,1)
-    if(value.accept)state.backgroundTasks.push({...task,source:'system_suggestion'})
+    const [picked]=state.backgroundSuggestions.splice(index,1)
+    if(value.accept)state.backgroundTasks.push(picked.kind==='terminal'?{...picked,id:'bg-shell',phase:'running',source:'system_suggestion'}:{...task,source:'system_suggestion'})
   }else if(type==='stopBackgroundTask'){
     const row=state.backgroundTasks.find(x=>x.id===value.id&&x.sessionId===owner);assert.ok(row)
     row.phase='cancelled';row.finishedAt=Date.now()
+    for(const r of state.terminalTaskReceipts||[])if(r.sessionId===owner&&(r.taskId??r.id)===row.id)Object.assign(r,{phase:row.phase,finishedAt:row.finishedAt})
   }else if(type==='retryBackgroundSummary'){
     const row=state.backgroundTasks.find(x=>x.id===value.id&&x.sessionId===owner);assert.ok(row&&row.phase==='completed'&&row.eventState==='failed');row.eventState='pending'
     // Simulate delay to assert rapid repeated click cannot reschedule.
@@ -168,6 +169,7 @@ async function shot(name,width,target='[data-bg-stop]'){
   await click('[data-studio-notice="unknown"] button');await until(async()=>!await has('[data-studio-notice="unknown"]'),'dismiss only chosen terminal notice')
   assert.deepEqual(actions.at(-1).value,{id:'unknown'});assert.ok(await has('[data-studio-notice="done"]'))
   state.studioNotices=[];push();await until(async()=>!await has('[data-studio-notice]'),'host expiry')
+  await require('./verify-p743-renderer-suite.cjs')({state,actions,push,has,click,js,el,until,wait,turn,shot,started})
   assert.equal(network,0);assert.deepEqual(errors,[])
   console.log('P74 UI OK: real renderer/preload, ignore/keep/accept, independent stop, shelf/manager, unread isolation, original reply, scoped approval, explicit failed-only summary retry, host-gated single queued plain message, draft preservation, deduplicated authoritative foreground/background receipts and forced terminal details, opt-in terminal notices without focus stealing, 760/1240 at 150%')
   app.exit(0)

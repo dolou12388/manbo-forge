@@ -22,7 +22,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     for(const name of ['Alpha','Beta','Gamma'])fs.mkdirSync(root(name))
     for(const name of ['Alpha','Beta','Gamma']){
       fs.writeFileSync(path.join(root(name),'safe.txt'),'ORIGINAL')
-      fs.writeFileSync(path.join(root(name),'package.json'),'{"name":"fixture"}')
+      fs.writeFileSync(path.join(root(name),'security-policy.json'),'{"name":"fixture"}')
       fs.writeFileSync(path.join(root(name),'delete-me.txt'),'KEEP_ME')
     }
     fs.writeFileSync(path.join(base,'outside.txt'),'OUTSIDE')
@@ -231,7 +231,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.ok(answer().tools[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
     await click('#approval-default');await until(()=>state().permission.mode==='default','downgrade without stopping chat')
     const next=await approval();assert.equal(next.permissionMode,'default');assert.notEqual(next.id,mixed.id)
-    assert.equal(read('Alpha','safe.txt'),'FULL_EDITED');assert.equal(read('Alpha','package.json'),'{"name":"fixture"}')
+    assert.equal(read('Alpha','safe.txt'),'FULL_EDITED');assert.equal(read('Alpha','security-policy.json'),'{"name":"fixture"}')
     await click('#deny');await settled('V6_LIVE_DOWNGRADE_OK');assert.ok(!exists('Alpha','live-downgrade.txt'))
     await send('V6_DEFAULT_AFTER');await approve(true);await settled('V6_DEFAULT_AFTER_OK');assert.equal(read('Alpha','safe.txt'),'DEFAULT_AFTER')
     assert.ok(answer().tools[0].approvals.some(a=>a.method==='manual'&&a.decision==='allowed'))

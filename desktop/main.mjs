@@ -34,6 +34,7 @@ import {closeImageCodec} from './attachments/codec.mjs'
 import {studioOwner,studioRefs,studioCapacity,stageStudioResult,readArtifactVersion,studioMessageArtifacts} from './artifact-registry.mjs'
 import {captureAppliedArtifact} from './artifact-registry.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
+import {defaultBase,planChat,materializeChat,discardPlan} from './chat-directory.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
 import {permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
@@ -97,8 +98,15 @@ if(!app.requestSingleInstanceLock()){ app.quit(); process.exit(0) }
 let win,runtime,inspection,changeNotice
 let scheduleFixture=false
 let taskNoticeFixture=false,fixtureTaskNative=[],fixtureTaskForeground=true,fixtureTaskPresenter=null
+import {terminalTurnDeadline} from './terminal-turn-deadline.mjs'
+import {prepareTerminal} from './terminal-runtime.mjs'
+import {safeTerminalLog,ordinaryLongBuild} from './terminal-log.mjs'
 import {controlBackground} from './background-control.mjs'
-import {publishingImages,publishingSummaries,committedBackgroundView,studioContext,planStudioCredentialRotation,reserveBackground,transferBackground,finishBackground,summaryReady,recoverBackground,publicBackground} from './background-jobs.mjs'
+import {publishingImages,publishingSummaries,committedBackgroundView,studioContext,terminalContext,planStudioCredentialRotation,reserveBackground,transferBackground,finishBackground,summaryReady,recoverBackground,publicBackground} from './background-jobs.mjs'
+let terminalSuggestionMs=30000
+// MANBO_DEV_ONLY_BEGIN p743-terminal-timer
+if(offlineTesting&&process.env.MANBO_V6_TEST_PHASE!=='p74-e2e-shell-buildclock')terminalSuggestionMs=8000
+// MANBO_DEV_ONLY_END p743-terminal-timer
 const backgroundLive=new Map(),backgroundBarriers=new Set(),backgroundUsers=new Map(),studioNotices=new Map(),studioNotified=new WeakSet();let userWake=null,studioRotationPending=null
 // MANBO_DEV_ONLY_BEGIN p741-notice-records
 const studioNoticeRecords=[]
@@ -347,7 +355,7 @@ function browserSource(sid){
 }
 const captureBroker=createCaptureBroker({BrowserWindow,desktopCapturer,screen,session:electronSession,nativeImage,parent:()=>win,
   context:mediaScope,browser:browserSource,...(mediaFixture?{platform:mediaFixture.capturePlatform}:{})})
-const updateIdle=()=>!backgroundLive.size&&!images.mutating&&!documents.mutating&&!quitting&&!installHandoff&&!jobs.size&&!pairing&&!nativeDialogs&&!browserManaging&&!browserPolicyChanging&&!pendingWrites
+const updateIdle=()=>!jobs.terminalBusy&&!backgroundLive.size&&!images.mutating&&!documents.mutating&&!quitting&&!installHandoff&&!jobs.size&&!pairing&&!nativeDialogs&&!browserManaging&&!browserPolicyChanging&&!pendingWrites
 const softwareUpdates=createUpdates({app,policy:distribution,notify:()=>{if(softwareUpdates.view().status==='error')installHandoff=false;update()},canInstall:updateIdle,
   fixtureCache:installerFixture?path.join(distribution.fixtureRoot,'cache'):undefined,
   beforeInstall:async()=>{
@@ -379,6 +387,7 @@ function state(){
   auditMedia()
   const observed=db.key?db.profile:null
   if(observed!==rendererOwner){rendererOwner=observed;rendererScope=randomUUID()}
+  const autoIds=new Set(db.projects?.filter(p=>p.automatic).map(p=>p.id))
   const sessionDeletion=sessionDeletionView(db,deletionAdmission())
   const messageRetraction=currentRetractionView(),retractPreview=retractionPreview&&retractionPreview.internal.scope.profile===db.profile&&retractionPreview.internal.scope.session===db.active&&retractionPreview.view.turnId===messageRetraction.turnId&&retractionPreview.view.revision===messageRetraction.revision&&Date.now()-retractionPreview.internal.createdAt<=120000?retractionPreview.view:null
   const job=jobs.get(db.active),approval=job?.approval,scope=runtimeBinding(active()),view=interaction.view(scope)
@@ -386,7 +395,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(committedBackgroundView(s,viewSession(s,s.id===db.active)),replySecrets)):[],projects:db.key?projectViews(db):[],active:db.active,
+  return {studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),chatDirectory:db.key?defaultBase(db,chatDocuments()):'',customChatDirectory:!!db.chatDirectories?.[db.profile],autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>visibleReplySession(committedBackgroundView(s,{...viewSession(s,s.id===db.active),automatic:autoIds.has(s.projectId),pendingDirectory:!!s.pendingDirectory}),replySecrets)):[],projects:db.key?projectViews(db).filter(p=>!p.automatic):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -397,7 +406,7 @@ function state(){
 let artifactBroker=null
 function artifactScope(validate=true){
   const s=active()
-  if(!s||!db.key||s.archived||!!s.root!==!!s.projectId||quitting||installHandoff||deletionInProgress||retractionInProgress)return null
+  if(!s||!db.key||s.pendingDirectory||s.archived||!!s.root!==!!s.projectId||quitting||installHandoff||deletionInProgress||retractionInProgress)return null
   if(validate&&s.root&&!memoryScopeValid(s,true))return null
   return {key:JSON.stringify([db.profile,s.projectId,s.id,s.root]),db,s,secrets:rosterSecrets()}
 }
@@ -419,7 +428,7 @@ function guidanceFrame(s,force=false){
   const key=JSON.stringify([db.profile,s.id,s.root||''])
   if(!force&&guidanceCache?.key===key)return guidanceCache.frame
   let frame
-  try{frame=discoverGuidance(globalSkillRoot,s.root||'')}
+  try{frame=discoverGuidance(globalSkillRoot,s.pendingDirectory?'':s.root||'')}
   catch{frame={catalog:{skills:[],issues:[{source:'global',message:'技能目录无法安全读取，请检查目录或刷新'}]},rootReview:{entries:[],issues:[],scopes:[],invalidTarget:false,truncated:false}}}
   guidanceCache={key,frame}
   return frame
@@ -461,7 +470,7 @@ function permissionView(){
   const scoped=p&&!p.archived?validatedPermissionScope(s):null
   const preferences=permissionPreferences(db,s)
   const full=!jobs.get(s?.id)?.scheduleRun&&preferences.configuredMode==='full'&&!!permissionGrant&&!s?.recovery?.length&&samePermissionScope(permissionGrant,scoped)
-  return {...preferences,mode:full?'full':'default',available:!!scoped&&!s?.recovery?.length,configAvailable:!!db.key&&!!s&&!s.archived&&!s.recovery?.length&&(!!scoped||(!s.root&&!s.projectId)),projectId:p?.id||null,projectName:p?.name||'',root:p?s.root:''}
+  return {...preferences,mode:full?'full':'default',available:!!scoped&&!s?.recovery?.length,configAvailable:!!db.key&&!!s&&!s.archived&&!s.recovery?.length&&(!!scoped||s.pendingDirectory===true||(!s.root&&!s.projectId)),projectId:p?.id||null,projectName:p?.name||'',root:p?s.root:''}
 }
 // Revoking a full grant affects later calls without cancelling the chat.
 // An unfinished tool that depended on a silent grant cannot commit under
@@ -490,7 +499,7 @@ async function downgradePermission(){
   clearPermission();update()
   if(!await save())throw Error('权限已在本次运行撤回，但保存会话配置失败，请检查存储')
 }
-const fullPermissionLimits='仅当前有效项目内普通文本/源代码创建修改、严格限定的无副作用终端查询可减少逐项审批。删除、撤销、配置、依赖、部署、危险命令、联网查询、浏览器操作、电脑操控和 MCP 仍需明确批准。附件、本地技能、项目说明和协同等不可信上下文不能授予权限。工作区边界、冲突检查、中断恢复始终有效；不是操作系统沙箱。'
+const fullPermissionLimits='当前工作区内的常规文件和配置变更、创建目录、前后台构建与测试、禁用安装脚本的常用依赖安装可自动执行。项目代码以当前 Windows 用户权限运行，可能访问工作区外文件或网络，请只在可信项目中启用。删除、撤销、敏感路径、发布、未知命令、联网查询、浏览器、电脑和 MCP 仍需确认。'
 async function enableFullPermission(s){
   const scope=validatedPermissionScope(s)
   const rootless=!!db.key&&!!s&&s===active()&&!s?.archived&&!s?.root&&!s?.projectId
@@ -557,6 +566,44 @@ async function chooseDirectory(title){
   return root
 }
 
+const chatDocuments=()=>offlineTesting?path.dirname(store):app.getPath('documents')
+function planActiveChat(){
+  const s=active()
+  if(!s||!db.key||jobs.has(s.id))return false
+  return planChat(db,s,chatDocuments())
+}
+async function prepareChat(){
+  const s=active()
+  if(!db.key||(!s?.pendingDirectory&&!s?.directorySaveFailed))return
+  materializeChat(db,s,chatDocuments())
+  delete s.directorySaveFailed
+  bindPendingPermissionPreference(db,s)
+  if(!await save(true)){s.directorySaveFailed=true;throw Error('保存独立会话目录失败，请重试')}
+  activateConfiguredPermission()
+  guidanceCache=null
+  update()
+}
+async function changeChatDirectory(value){
+  if(!db.key||!['choose','reset'].includes(value))throw Error('默认目录设置无效')
+  const next=value==='choose'?await chooseDirectory('选择无项目会话默认目录'):''
+  if(!next&&value==='choose'||next===(db.chatDirectories?.[db.profile]||''))return
+  const dirs={...db.chatDirectories}
+  if(next)dirs[db.profile]=next
+  else delete dirs[db.profile]
+  const candidate={...db,chatDirectories:dirs,projects:[...db.projects],sessions:db.sessions.map(s=>{
+    if(!s.pendingDirectory||s.messages.length||s.imageDraft?.length||s.documentDraft?.length||s.native||s.archived||s.localEvents?.length||s.changes?.length||s.pendingMessageEdit||s.retractJournal||s.recovery?.length||s.backgroundRuns?.length)return s
+    return {...s}
+  })}
+  for(const [i,s] of candidate.sessions.entries())if(s!==db.sessions[i]){
+    discardPlan(candidate,s)
+    if(!planChat(candidate,s,chatDocuments()))throw Error('当前会话目录无法更改')
+  }
+  if(!await save(true,candidate))throw Error('默认目录未保存')
+  db.chatDirectories=dirs
+  db.projects=candidate.projects
+  for(const [i,s] of candidate.sessions.entries())if(s!==db.sessions[i])Object.assign(db.sessions[i],s)
+  guidanceCache=null
+}
 function create(root='',model=active()?.model){
   const id=randomUUID()
   clearPermission()
@@ -597,6 +644,7 @@ async function login(value,account=null,signal){
   refreshContextCapabilities(db,data,models,publicImages)
   for(const s of db.sessions)if(!models.includes(s.model)){cancelSessionTitle(s.id);s.model=first}
   if(!active())create('',first)
+  planActiveChat()
 }
 async function renew(force=false){
   if(!db.account||(!force&&db.account.expires>Date.now()+11*60000))return
@@ -847,7 +895,10 @@ function approvalPolicy(j,info){
   if(info.kind==='image_studio')return {auto:false,reason:'此操作向 ManboAPI 发送提示词或参考图并可能计费，完整访问也须逐次确认'}
   if(info.kind==='mcp')return {auto:false,reason:'MCP 工具必须逐次确认，完整访问权限不适用'}
   if(j.recoveryRun)return {auto:false,reason:'正在恢复中断任务，任何写入或命令都需重新逐项确认'}
-  if(j.guidance?.seen)return {auto:false,reason:'当前会话含技能、项目说明、MCP 或助手提供的参考，写入与命令仍需逐项确认'}
+  // Provenance survives future turns, but an earlier terminal or a local
+  // instruction is not a persistent revocation of the user's project grant.
+  if(j.externalInput||j.imageTurn||j.documentTurn||j.replyTurn||j.referenceTurn||j.answer?.team||j.graphMode||j.answer?.autoLimit)
+    return {auto:false,reason:'本轮含外部内容、附件、引用或协同结果，本次操作需要确认'}
   const current=validatedPermissionScope(j.session)
   const grant=jobs.owns(j)&&j.session.id===db.active&&samePermissionScope(j.permissionScope,current)&&samePermissionScope(permissionGrant,current)&&samePermissionScope(configuredPermissionScope(db,j.session),current)?permissionGrant:null
   try{return permissionDecision({grant,scope:current,info,localOnly:!!j.localOnly})}
@@ -857,6 +908,7 @@ function approvalPolicy(j,info){
 async function askApproval(j,item,info,approvalSignal){
   if(approvalSignal?.aborted)return false
   if(!jobs.owns(j)||j.stopping||j.finalizing||j.controller.signal.aborted||j.currentTool?.controller.signal.aborted)return false
+  if(jobs.terminalBusy&&info.kind!=='research')throw Error('已有终端进程占用全局写入权限，未执行。请等待结束，不要重试。')
   const policy=approvalPolicy(j,info)
   if(policy.auto){
     if(!jobs.acquire(j,info))throw Error('其他任务正在修改同一工作区，未执行。请等待完成，不要自动重试。')
@@ -1017,6 +1069,7 @@ async function processTool(j,msg){
       try{sendRuntime(j.runtime,{type:'toolResult',runId:j.runId,id:msg.id,result,...(image?{image}:{}),...(searchNames.includes(msg.name)?{sourceIds:(checkedSourceFields(j.answer,j.id,j.secrets).sources||[]).map(s=>s.id)}:{})})}catch{requestStop(j,'运行时连接已中断')}
     }
   }
+  if(j.detachedTerminal){send('本轮命令已移交后台，不再运行其他工具。请结束本轮，以后台任务状态为准。');return}
   if(j.stopping){send('任务已停止，未执行新的工具。');return}
   if(j.graphMode&&!graphRootMatches(j.session.root,j.answer.graph.rootIdentity)){send('协同工作区物理身份已变化，未执行工具');requestStop(j,'协同工作区归属已变化');return}
   if(j.graphResume&&!['list_files','read_file','search_files','git_diff'].includes(msg.name)){send('本次续做仅限未完成的只读协同分工和汇总，不执行写入或外部操作。');return}
@@ -1112,6 +1165,7 @@ async function processTool(j,msg){
           item.phase='not_executed';item.status='未执行 · 交互授权已失效';result='交互授权已失效，未执行，不要重试。'
         }else{
           j.guidance.mark();syncGuidance(j)
+          j.externalInput=true
           const evidence=await interaction.execute(plan,{approved:true,scope,signal:toolSignal,approveNetwork:(detail,opts)=>approveBrowserNetwork(j,item,scope,detail,opts?.signal)})
           if(msg.name==='browser_screenshot'){
             if(!j.interaction.browserVision||j.screenshotCount>=3)throw Error('本轮截图未启用或已达到上限')
@@ -1138,6 +1192,7 @@ async function processTool(j,msg){
       }else if(await askApproval(j,item,{kind:'research',title:plan.web?plan.label:'GitHub',detail:plan.q,cwd:plan.url,timeoutSeconds:15,risk:plan.exact?'读取仓库元数据和 README，不发送账户凭证。':'仅发送公开查询词，不发送账户凭证。'})){
         if(!ownsLookup(j)||toolSignal.aborted)throw Error('检索归属已失效，未发出请求')
         j.guidance.mark()
+        j.externalInput=true
         const evidence=await lookup(plan,toolSignal,fetch,j.secrets)
         if(!ownsLookup(j)||toolSignal.aborted)throw Error('检索回包已过期，未登记来源')
         const registered=registerLookup(j.answer,j.id,plan,evidence,j.secrets)
@@ -1160,6 +1215,7 @@ async function processTool(j,msg){
       result=await j.delegate(msg.args)
       item.phase='completed';item.status='已收集报告'
     }else if(mcpNames.includes(msg.name)){
+      j.externalInput=true
       result=await j.mcp.execute(j,msg,item,info=>askApproval(j,item,info),runtimeBinding(j.session))
     }else if(guidanceTools.includes(msg.name)){
       const r=j.guidance.tool(msg.name,msg.args)
@@ -1179,11 +1235,23 @@ async function processTool(j,msg){
         const graphPaths=j.graphMode?graphWritePaths(msg.name,msg.args):[]
         const checkGraph=()=>{if(j.graphMode&&!graphRootMatches(j.session.root,j.answer.graph.rootIdentity)){item.phase='not_executed';item.status='未执行 · 工作区变化';throw Error('协同工作区物理身份已变化，未执行操作')}const stale=graphPaths.length?graphChanged(j.session.root,j.graphWriteBaseline,graphPaths):[];if(stale.length){item.phase='not_executed';item.status='未执行 · 文件冲突';throw Error('协同拟改文件已经变化：'+stale.join('、')+'。请核对，不会覆盖。')}}
         checkGraph()
-        result=await execute(j.session.root,msg.name,msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
+        const terminalMode=msg.name==='run_terminal'&&(msg.args.background!==undefined||msg.args.dependsOnResult!==undefined)
+        if(terminalMode&&(!j.terminalCapable||['background','dependsOnResult'].some(k=>msg.args[k]!==undefined&&typeof msg.args[k]!=='boolean')))throw Error('当前任务不支持此终端方式，未执行')
+        const independent=terminalMode?(msg.args.background===true||msg.args.dependsOnResult===false)&&msg.args.dependsOnResult!==true:ordinaryLongBuild(msg.args)
+        const managed=msg.name==='run_terminal'&&j.terminalCapable&&(independent||msg.args.timeoutSeconds>120)
+        if(managed){
+          const {background,dependsOnResult,...args}=msg.args
+          const answer=await runManagedTerminal(j,item,args,independent&&background===true?'model':null,toolSignal,!independent)
+          result=answer.text
+          if(answer.detached){j.detachedTerminal=true;item.phase='completed';item.status='已移交后台'}
+          else if(answer.phase==='completed'){item.phase='completed';item.status='已完成'}
+          else {item.phase=answer.phase==='cancelled'?'unknown':answer.phase;item.status=answer.status}
+        }else result=await execute(j.session.root,msg.name,msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
           checkpoint:receipt=>checkpointChange(j,item,receipt),
           onOutput:text=>terminalProgress(j,item,text)
         })
-        if(result.startsWith('用户拒绝')){
+        if(managed){/* Dedicated runner set phase from host events, never from command output. */}
+        else if(result.startsWith('用户拒绝')){
           item.phase='not_executed';item.status=j.stopping?'未执行 · 已停止':'已拒绝';item.decision=item.decision||'denied'
         }else if(msg.name==='run_terminal'&&(result.startsWith('已终止')||result.startsWith('已超时'))){
           item.phase='unknown';item.status='已终止/超时 · 请核对实际结果'
@@ -1288,7 +1356,7 @@ function safeBackgroundScope(s){
 function backgroundScopeFailure(entry){
   const {row,s,answer,item,epoch}=entry
   if(quitting||installHandoff)return 'client-exit'
-  if(!studioEnabled()||epoch!==studioEpoch)return 'studio-disabled'
+  if(row.kind!=='terminal'&&(!studioEnabled()||epoch!==studioEpoch))return 'studio-disabled'
   if(!db.key||row.profile!==db.profile)return 'account-revoked'
   if(!db.sessions.includes(s)||s.archived||projectFor(db,s)?.archived)return 'session-unavailable'
   if(row.scope!==safeBackgroundScope(s))return 'scope-invalid'
@@ -1306,11 +1374,11 @@ function settleBackgroundBarriers(){
   for(const done of backgroundBarriers)done()
   backgroundBarriers.clear()
 }
-function suppressBackground(s,reason){
-  for(const r of s?.backgroundRuns||[])if(r.eventState==='pending'){
-    r.eventState='cancelled';r.detail='图像已保存；'+reason+'，未自动总结。'
+function suppressBackground(s,reason,filter=()=>true){
+  for(const r of s?.backgroundRuns||[])if(filter(r)&&r.eventState==='pending'){
+    r.eventState='cancelled';r.detail=(r.kind==='terminal'?'终端结果已保存；':'图像已保存；')+reason+'，未自动总结。'
   }
-  const j=s&&jobs.get(s.id);if(j?.summaryRow)requestStop(j,reason)
+  const j=s&&jobs.get(s.id);if(j?.summaryRow&&filter(j.summaryRow))requestStop(j,reason)
 }
 function cancelBackground(filter,reason,code='cancelled'){
   for(const entry of backgroundLive.values())if(filter(entry)){
@@ -1333,7 +1401,7 @@ function backgroundNotice(row){
   // account or image bytes in the popup; it cannot grant a new operation.
   if(studioNotified.has(row)||row.phase==='running'||!taskNotificationsEnabled(db)||quitting||installHandoff||row.profile!==db.profile||!db.sessions.some(s=>s.id===row.sessionId&&!s.archived&&!projectFor(db,s)?.archived&&s.backgroundRuns?.includes(row)))return
   studioNotified.add(row)
-  const text=({completed:'图片已生成并保存',failed:'图片生成未完成，请查看原消息',unknown:'图片任务已结束，结果待确认',cancelled:'图片任务已停止'})[row.phase]
+  const text=row.kind==='terminal'?({completed:'终端命令已完成',failed:'终端命令未成功，请查看原消息',unknown:'终端结果待核对',cancelled:'终端任务已停止'})[row.phase]:({completed:'图片已生成并保存',failed:'图片生成未完成，请查看原消息',unknown:'图片任务已结束，结果待确认',cancelled:'图片任务已停止'})[row.phase]
   if(!text)return
   // MANBO_DEV_ONLY_BEGIN p741-notice-fixture
   if(offlineTesting)studioNoticeRecords.push({phase:row.phase,taskId:row.id,sessionId:row.sessionId})
@@ -1346,6 +1414,95 @@ function backgroundNotice(row){
   while(studioNotices.size>3)studioNotices.delete(studioNotices.keys().next().value)
   const timer=setTimeout(()=>{if(studioNotices.get(n.id)===n){studioNotices.delete(n.id);update()}},8_000);timer.unref?.()
 }
+// Both eligible routes share this one exact approved execution. The lease
+// lives outside conversation writers and is released only by OS-tree proof.
+async function runManagedTerminal(j,item,args,source,signal,depends=false){
+  const s=j.session,answer=j.answer,scope=safeBackgroundScope(s)
+  const now=()=>!!scope&&!signal.aborted&&jobs.owns(j)&&!j.finalizing&&!j.stopping&&db.active===s.id&&s.messages.includes(answer)&&scope===safeBackgroundScope(s)&&!deletionInProgress&&!retractionInProgress&&!quitting&&!installHandoff
+  if(!now()||!s.root||!j.terminalCapable)throw Error('命令范围已变化，未执行')
+  if(Object.keys(args).some(k=>!['command','cwd','timeoutSeconds'].includes(k))||JSON.stringify(args)!==JSON.stringify(redactValue(args,j.secrets)))throw Error('命令参数或凭证不适合后台执行，未启动')
+  const plan=await prepareTerminal(s.root,args,info=>askApproval(j,item,{...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'执行方式：前台；当前步骤等待实际结果。':'执行方式：前台；耗时较长时可建议移交后台。')+info.risk},signal),signal)
+  if(!plan)return {text:'用户拒绝，未执行命令。不要重试。',phase:'not_executed',status:'已拒绝'}
+  if(!now()||item.decision!=='allowed')throw Error('审批范围已变化，未执行')
+  const release=jobs.holdTerminal(j)
+  let row
+  try{row=reserveBackground(db,s,{kind:'terminal',originTurnId:j.runId,toolCallId:item.callId,scope,model:j.answer.model,label:'运行终端',source})}catch(e){release();throw e}
+  const ctrl=controlBackground({row,signal,depends,deferSuggestion:true,suggestAfter:terminalSuggestionMs,durable:()=>save(true),changed:update,allowed:()=>entry.launched&&backgroundPass(entry)&&db.active===s.id})
+  const entry={s,row,item,answer,ctrl,reason:'',launched:false}
+  const stopBeforeLaunch=()=>{if(!entry.launched)ctrl.controller.abort()}
+  signal.addEventListener('abort',stopBeforeLaunch,{once:true})
+  if(signal.aborted)stopBeforeLaunch()
+  backgroundLive.set(row.id,entry)
+  let launched
+  const started=new Promise(resolve=>{launched=resolve})
+  const run=async()=>{
+    let outcome,entered=false,treeSettled=true
+    try{
+      if(!await save(true)||!now()||ctrl.controller.signal.aborted)throw Error('命令未启动：操作未经持久化或归属发生变化')
+      // Durable intent comes BEFORE starting a process; deliberate pessimism
+      // after an app crash prevents reruns, never claims command completion.
+      row.submitted=true
+      if(!await save(true)||!now()||ctrl.controller.signal.aborted||!backgroundPass(entry)){row.submitted=false;throw Error('命令未启动：提交未保存或原审批已失效')}
+      j.guidance.mark();syncGuidance(j)
+      if(args.timeoutSeconds>120){
+        if(!j.commandClock?.hold(item.callId,args.timeoutSeconds)){row.submitted=false;throw Error('会话已达到受控终端等待预算，未执行')}
+        try{sendRuntime(j.runtime,{type:'terminalWait',runId:j.runId,id:item.callId,seconds:args.timeoutSeconds})}catch{row.submitted=false;throw Error('原会话不可用，未执行')}
+      }
+      entered=true;treeSettled=false
+      outcome=await plan.run(ctrl.controller.signal,{
+        onLaunched:()=>{entry.launched=true;ctrl.startSuggestion();if(source)launched({detached:true});update()},
+        onOutput:(text,cut=false)=>{
+          if(ctrl.controller.signal.aborted||!backgroundPass(entry))return
+          row.output=safeTerminalLog(text,j.secrets,cut);row.truncated=!!cut
+          // A detached command never overwrites the original native receipt.
+          if(!row.source)terminalProgress(j,item,row.output)
+          else update()
+        }
+      })
+      treeSettled=outcome.treeSettled===true
+      await ctrl.beginFinish();await backgroundBarrier()
+      if(treeSettled&&!outcome.launched&&outcome.phase!=='unknown')row.submitted=false
+      let phase=outcome.phase
+      if(!treeSettled||!['completed','failed','unknown','cancelled'].includes(phase))phase='unknown'
+      const scoped=backgroundPass(entry)
+      if(!scoped||ctrl.controller.signal.aborted){phase=treeSettled?'cancelled':'unknown';row.output='';row.truncated=false}
+      else {row.output=safeTerminalLog(outcome.output,j.secrets,outcome.truncated,true);row.truncated=!!outcome.truncated}
+      row.exitCode=(phase==='completed'||phase==='failed')&&Number.isInteger(outcome.exitCode)?outcome.exitCode:null
+      if(phase==='completed'&&row.exitCode!==0)phase='unknown'
+      if(phase==='failed'&&row.exitCode===0)phase='unknown'
+      const detail=!scoped||ctrl.controller.signal.aborted?(entry.reason||'命令已停止，请核对已产生的副作用。'):!treeSettled?'无法确认命令进程树已结算，写入仍锁定，请关闭客户端后核对。':Number.isInteger(row.exitCode)?'退出码 '+row.exitCode:outcome.reasonCode==='timeout'?'命令已超时，请核对已产生的副作用。':safeTerminalLog(outcome.detail,j.secrets,false,true).slice(0,240)||'未获得可靠退出码；请核对。'
+      row.reasonCode=entry.scopeFault||outcome.reasonCode||(!treeSettled?'tree-unknown':phase==='completed'?'exited':phase==='failed'?'command-failed':phase)
+      publishingImages.add(row)
+      finishBackground(row,phase,detail,{unread:s.id!==db.active})
+      if(!await save(true)){
+        delete row.eventState;delete row.eventId;row.phase='unknown';row.exitCode=null;row.reasonCode='storage-failed';row.detail='结算记录未保存；请核对工作区，不会再次执行。'
+        await save(true)
+      }
+      publishingImages.delete(row)
+      if(row.source)backgroundNotice(row)
+      return {text:row.detail+(row.output?'\n'+row.output:''),phase:row.phase,status:row.phase==='failed'?'未成功':row.phase==='unknown'?'结果待核对':row.phase==='cancelled'?'已停止':'已完成'}
+    }catch(e){
+      await ctrl.beginFinish();await backgroundBarrier()
+      const detail=entered?'未能取得可靠终端结算；请核对实际副作用，不会再次执行。':'命令尚未启动，未执行。'
+      finishBackground(row,entered?'unknown':'failed',detail,{unread:s.id!==db.active});row.reasonCode=entered?'execution-unknown':'not-started'
+      await save(true);if(row.source)backgroundNotice(row)
+      return {text:detail,phase:entered?'unknown':'not_executed',status:entered?'结果待核对':'未启动'}
+    }finally{
+      // Pessimistic on an unproved teardown: further writes and retractions
+      // stay blocked for this process. Never kill an old OS PID on restart.
+      if(treeSettled)release()
+      signal.removeEventListener('abort',stopBeforeLaunch)
+      publishingImages.delete(row);ctrl.close();backgroundLive.delete(row.id);update();if(quitting)app.quit()
+    }
+  }
+  const completion=run()
+  const answerNow=source?await Promise.race([started,completion]):await Promise.race([ctrl.release,completion])
+  j.commandClock?.release(item.callId)
+  if(!answerNow.detached)return answerNow
+  item.backgroundTaskId=row.id
+  return {detached:true,text:JSON.stringify({status:'running',kind:'terminal',taskId:row.id,runId:row.runId,originTurnId:row.originTurnId,toolCallId:row.toolCallId,source:row.source})+' 原命令已在后台运行，不代表成功。结束本轮，不轮询、不重复执行；由宿主反馈实际结果。'}
+}
+
 async function runApprovedImage({j,item,plan,ref,reference,source,depends,toolSignal,now}){
   const s=j.session,answer=j.answer,epoch=studioEpoch,scope=safeBackgroundScope(s)
   if(!now()||!scope)throw Error('任务归属已过期，未提交')
@@ -1471,7 +1628,7 @@ async function dispatchBackground(){
         const origin=s.messages.find(m=>m.role==='assistant'&&m.turnId===r.originTurnId)
         if(!origin){r.eventState='cancelled';await save(true);continue}
         if(!s.native||origin.runState!=='succeeded'&&!r.manualSummary){
-          r.eventState='failed';r.detail='图像已保存；原对话检查点未安全结算。请处理会话恢复后再总结。'
+          r.eventState='failed';r.detail=(r.kind==='terminal'?'终端结果已保存':'图像已保存')+'；原对话检查点未安全结算。请处理会话恢复后再总结。'
           await save(true);update()
         }
       }
@@ -1482,7 +1639,7 @@ async function dispatchBackground(){
     if(!db.sessions.includes(s)||backgroundUsers.has(s.id))continue
     const row=summaryReady(db,s,jobs.has(s.id))
     if(!row||backgroundLive.has(row.id))continue
-    if(!studioEnabled()||row.scope!==safeBackgroundScope(s)||!db.models.includes(s.model)||!s.studioImages?.some(v=>v.versionId===row.artifactVersion&&v.turnId===row.originTurnId&&v.callId===row.toolCallId)){
+    if(row.scope!==safeBackgroundScope(s)||!db.models.includes(s.model)||!backgroundResultReady(s,row)){
       row.eventState='failed';await save(true);update();continue
     }
     let snapshot,r,policy
@@ -1495,7 +1652,7 @@ async function dispatchBackground(){
       r=spawnHost(s)
     }catch{
       if(r)retireRuntime(r)
-      row.eventState='failed';row.detail='图像已保存；原生会话或总结运行时不可用，未提交模型请求。'
+      row.eventState='failed';row.detail=(row.kind==='terminal'?'终端结果已保存':'图像已保存')+'；原生会话或总结运行时不可用，未提交模型请求。'
       await save(true);update();continue
     }
     const runId=randomUUID(),controller=new AbortController()
@@ -1506,14 +1663,18 @@ async function dispatchBackground(){
       await endBackgroundSummary(j,{outcome:'failed',modelRequests:0});continue
     }
     j.timeout=setTimeout(()=>requestStop(j,'后台总结超时'),610000)
-    try{sendRuntime(r,{type:'run',studioStatuses:studioContext(db,s),localId:s.id,runId,model:s.model,key:db.key,workspace:false,directory:r.location,contextPolicy:policy,snapshot,backgroundEvent:{eventId:row.eventId,taskId:row.id,originTurnId:row.originTurnId,status:'completed',resultRef:'I-'+row.artifactVersion.slice(0,16)}})}
+    try{sendRuntime(r,{type:'run',studioStatuses:studioContext(db,s),localId:s.id,runId,model:s.model,key:db.key,workspace:false,directory:r.location,contextPolicy:policy,snapshot,backgroundEvent:{eventId:row.eventId,taskId:row.id,originTurnId:row.originTurnId,...(row.kind==='terminal'?{kind:'terminal',status:row.phase,exitCode:row.exitCode,truncated:!!row.truncated}:{status:'completed',resultRef:'I-'+row.artifactVersion.slice(0,16)})}})}
     catch{await endBackgroundSummary(j,{outcome:'failed',modelRequests:0})}
     update()
   }
 }
+function backgroundResultReady(s,r){
+  if(r.kind==='terminal')return ['completed','failed'].includes(r.phase)&&Number.isInteger(r.exitCode)&&s.messages.some(m=>m.role==='assistant'&&m.turnId===r.originTurnId&&m.tools?.some(t=>t.name==='run_terminal'&&t.callId===r.toolCallId&&t.decision==='allowed'))
+  return studioEnabled()&&!!s.studioImages?.some(v=>v.versionId===r.artifactVersion&&v.turnId===r.originTurnId&&v.callId===r.toolCallId)
+}
 function backgroundSummaryScope(j){
   const r=j.summaryRow,s=j.session
-  return !quitting&&!installHandoff&&studioEnabled()&&db.sessions.includes(s)&&s.backgroundRuns?.includes(r)&&db.profile===r.profile&&s.native===j.oldNative&&r.scope===safeBackgroundScope(s)&&s.messages.includes(j.answer)&&s.messages.some(m=>m.turnId===r.originTurnId&&m.role==='assistant')
+  return !quitting&&!installHandoff&&backgroundResultReady(s,r)&&db.sessions.includes(s)&&s.backgroundRuns?.includes(r)&&db.profile===r.profile&&s.native===j.oldNative&&r.scope===safeBackgroundScope(s)&&s.messages.includes(j.answer)&&s.messages.some(m=>m.turnId===r.originTurnId&&m.role==='assistant')
 }
 async function endBackgroundSummary(j,msg){
   if(!jobs.owns(j)||j.finalizing)return
@@ -1542,7 +1703,7 @@ async function endJob(j,msg){
   if(j.compactionOnly)return endCompact(j,msg)
   if(!jobs.owns(j)||j.finalizing)return
   j.finalizing=true
-  clearTimeout(j.timeout);clearTimeout(j.stopTimer);clearTimeout(j.partialTimer);clearTimeout(j.toolSaveTimer)
+  j.commandClock?.close();clearTimeout(j.timeout);clearTimeout(j.stopTimer);clearTimeout(j.partialTimer);clearTimeout(j.toolSaveTimer)
   const requestedOutcome=j.stopping||j.scheduleIssue==='unknown'?'interrupted':msg.outcome
   if(requestedOutcome!=='succeeded'){j.controller.abort();cancelApproval(j)}
   // The worker can report interruption while an approved command is still
@@ -1656,7 +1817,7 @@ import {admitGraph,planGraph,splitBudget,graphBudgetRows,dispatchGraph,graphSumm
 import {admitAuto,eligibleProfiles,upsertProfile,removeProfile,prepareRosterReference} from './agent-roster.mjs'
 const rosterSecrets=()=>[db.key,db.account?.refresh,...(db.mcpServers||[]).filter(c=>c.owner===db.profile).flatMap(c=>[c.token,...Object.values(c.headers||{})]).filter(Boolean)]
 function memoryScopeValid(s,completedStudioRead=false){
-  if(!db.key||!s?.root||!s.projectId||s.archived||(!completedStudioRead&&s.recovery?.length))return false
+  if(!db.key||s?.pendingDirectory||!s?.root||!s.projectId||s.archived||(!completedStudioRead&&s.recovery?.length))return false
   try{
     // Canonical, specific project root, never the encrypted profile or an
     // ancestor/descendant of it. This is a scope check, not a full grant.
@@ -1688,7 +1849,7 @@ function currentContext(){
 // preview/import, title request, update, or another save. Its first write
 // serializes a detached candidate, then publishes committed state to UI.
 function deletionAdmission(){
-  const busy=changing||deletionInProgress||retractionInProgress||quitting||installHandoff||pairing||nativeDialogs||browserManaging||browserPolicyChanging||pendingWrites||jobs.size||scheduleAdmissions.size||pendingTitles.size||images.mutating||documents.mutating||images.viewing||documents.viewing
+  const busy=changing||deletionInProgress||retractionInProgress||quitting||installHandoff||pairing||nativeDialogs||browserManaging||browserPolicyChanging||pendingWrites||jobs.size||jobs.terminalBusy||scheduleAdmissions.size||pendingTitles.size||images.mutating||documents.mutating||images.viewing||documents.viewing
   return {busy:!!busy,blockedReason:busy?'请先结束任务、审批、附件处理或其它正在保存的操作，再删除会话':''}
 }
 function retractionWorkspaceAllowed(s){
@@ -1772,7 +1933,7 @@ async function retractionAction(type,value){
     }
     retractionPreview=null
     const scope=runtimeBinding(s)
-    const stillValid=()=>!quitting&&!installHandoff&&retractionInProgress&&db.active===s.id&&db.sessions.includes(s)&&runtimeBinding(s)===scope&&retractionWorkspaceAllowed(s)&&!jobs.size&&!scheduleAdmissions.size
+    const stillValid=()=>!quitting&&!installHandoff&&retractionInProgress&&db.active===s.id&&db.sessions.includes(s)&&runtimeBinding(s)===scope&&retractionWorkspaceAllowed(s)&&!jobs.size&&!jobs.terminalBusy&&!scheduleAdmissions.size
     if(runtime?.binding===scope)retireRuntime()
     cancelSessionTitle(s.id);clearPermission()
     const result=type==='retractDismiss'?await dismissRetraction({db,s,value,save,workspaceAllowed}):await confirmRetraction({db,s,value:replacement?{turnId:value.turnId,revision:value.revision,token:value.token}:value,preview:priorPreview?.internal,save,workspaceAllowed,stillValid,signal:retractionController.signal,
@@ -1810,6 +1971,7 @@ async function deletionAction(type,value){
     if(runtime&&previous.some(s=>targets.has(s.id)&&runtime.binding===runtimeBinding(s)))retireRuntime()
     for(const id of targets)cancelSessionTitle(id)
     if(result.activeChanged){
+      if(planActiveChat()&&!await save(true))throw Error('新会话目录未保存')
       clearPermission();interaction.reset();inspection=null;changeNotice=null;guidanceCache=null
     }
   }finally{deletionInProgress=false;doneChanging();update()}
@@ -2031,7 +2193,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(editAdmission)delete s.pendingMessageEdit
   s.messages.push({role:'user',...(resumeAction?resumeMessage():{text}),createdAt:answer.startedAt,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {}),...(replyTurn?{replyRef:replyTurn.ref}:{})},answer)
   db.sessions=[s,...db.sessions.filter(other=>other!==s)]
-  const j=jobs.add({id:s.id,runId,session:s,referenceTurn:!!referenceTurn,replyTurn:!!replyTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
+  const j=jobs.add({id:s.id,runId,session:s,terminalCapable:!!s.root&&!scheduledRun&&!advanced&&!team&&!auto&&!resumeAction&&!s.recovery?.length,referenceTurn:!!referenceTurn,replyTurn:!!replyTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
   if(advanced){j.graphMode=true;j.graphResume=!!auto.resume;j.graphWriteBaseline=[];if(auto.resume)j.delegateAttempted=true}
   if(titlePrompt)j.titleAdmission={session:s,answer,profile:db.profile,keyScope:keyProfile(db.key),root:s.root,model:s.model,
     turnId:runId,provisional:s.title,prompt:titlePrompt}
@@ -2056,7 +2218,8 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     }
   }
   taskNotices.track(j)
-  j.timeout=setTimeout(()=>requestStop(j,'任务超时'),610000)
+  if(j.terminalCapable)j.commandClock=terminalTurnDeadline(610000,()=>requestStop(j,'任务超时'))
+  else j.timeout=setTimeout(()=>requestStop(j,'任务超时'),610000)
   if(auto)j.delegate=async args=>{
     if(j.delegateAttempted||answer.team||j.stopping||j.finalizing)throw Error('本轮已分配或停止，不要重复分配')
     const blocked=researchDelegationBlock(j)
@@ -2158,7 +2321,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     if(studioAdmission&&studioEnabled()&&studioEpoch===studioAdmission.epoch&&db.active===s.id&&studioAdmission.bind===auditMedia()+'#'+mediaEpoch){
       j.studioRefs=studioAdmission.refs;j.studioBind=studioAdmission.bind;j.studioEpoch=studioEpoch
     }
-    sendRuntime(r,{type:'run',...(!scheduledRun?{studioStatuses:studioContext(db,s)}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+    sendRuntime(r,{type:'run',...(!scheduledRun?{studioStatuses:studioContext(db,s),terminalStatuses:terminalContext(db,s),terminalCapable:j.terminalCapable}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
       snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
@@ -2378,8 +2541,8 @@ async function action(type,value){
   if(type==='send'&&typeof value==='string'&&canQueueUser())return enqueueUser(active(),value)
   if(type==='retryBackgroundSummary'){
     const s=active(),r=s?.backgroundRuns?.find(x=>x.id===value?.id)
-    if(!r||r.profile!==db.profile||r.scope!==safeBackgroundScope(s)||r.phase!=='completed'||r.eventState!=='failed'||!studioEnabled()||jobs.has(s.id)||!s.studioImages?.some(v=>v.versionId===r.artifactVersion&&v.turnId===r.originTurnId))throw Error('不能重新总结；不会重新生图')
-    if(!s.native||s.recovery?.length||s.retractJournal)throw Error('请先安全结算当前会话，再重新总结；图像已保留')
+    if(!r||r.profile!==db.profile||r.scope!==safeBackgroundScope(s)||!backgroundResultReady(s,r)||r.eventState!=='failed'||jobs.has(s.id))throw Error('不能重新总结；不会重做原任务')
+    if(!s.native||s.recovery?.length||s.retractJournal)throw Error('请先安全结算当前会话，再重新总结；结果已保留')
     r.manualSummary=true;r.eventState='pending';if(!await save(true)){r.eventState='failed';throw Error('总结请求未保存')}
     update();return
   }
@@ -2431,6 +2594,11 @@ async function action(type,value){
     if(pending?.id===value?.id&&pending.profile===db.profile){pending.cancelled=true;return}
     throw Error('定时任务已结束或授权已变化')
   }
+  if(['scheduleSave','memorySave','memoryEnable','contextCompact'].includes(type)&&active()?.pendingDirectory){
+    const owner=active()
+    await action('prepareDirectory')
+    if(owner!==active())throw Error('会话已切换')
+  }
   if(['scheduleSave','scheduleEnable','scheduleRemove','scheduleRun'].includes(type)){
     return scheduleAction(type,value)
   }
@@ -2481,7 +2649,7 @@ async function action(type,value){
     const owner=db.profile,map=db.studioPreferences??={},old=map[owner]||{}
     if(value!==studioEnabled()){
       map[owner]={...old,enabled:value};studioEpoch++
-      if(!value){cancelBackground(()=>true,'已关闭图像调用');for(const s of db.sessions)suppressBackground(s,'已关闭图像调用');studioRefresh?.controller.abort();for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()}
+      if(!value){cancelBackground(e=>e.row.kind!=='terminal','已关闭图像调用');for(const s of db.sessions)suppressBackground(s,'已关闭图像调用',r=>r.kind!=='terminal');studioRefresh?.controller.abort();for(const j of jobs.values())if(j.currentTool?.item?.name==='manbo_image')j.currentTool.controller.abort()}
       if(!await save()){map[owner]={...old,enabled:false};throw Error('图像调用设置未保存，已暂停图像调用')}
     }
     update();return
@@ -2501,6 +2669,14 @@ async function action(type,value){
     const s=active(),previousActiveId=s?.id,previousRoot=s?.root,previousProfile=db.profile,previousLogged=!!db.key
     if(s?.pendingMessageEdit&&['send','continue','autoSend','teamSend','lookup','undo','graphResume','folder','detach'].includes(type))throw Error('请先处理待重新发送的修改')
     if(s?.retractJournal&&['send','continue','autoSend','teamSend','lookup','undo','model','folder','detach'].includes(type))throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
+    if(type==='prepareDirectory'){await prepareChat();return}
+    if(type==='chatDirectory')return await changeChatDirectory(value)
+    if(['send','teamSend','autoSend','lookup','workspaceSearch','workspaceGit','permission','openChatDirectory'].includes(type)||type==='openSkillsFolder'&&value==='project')await prepareChat()
+    if(type==='openChatDirectory'){
+      if(!db.key||!s?.root||!projectFor(db,s))throw Error('会话没有可用目录')
+      if(await shell.openPath(workspaceRoot(s.root)))throw Error('无法打开会话目录')
+      return
+    }
     if(type==='browser'&&!db.key)await browserLogin()
     else if(type==='login'&&!db.key)await login(value===null?localKey:value)
     else if(!db.key)throw Error('请先登录')
@@ -2649,7 +2825,7 @@ async function action(type,value){
     else if(type==='permission'&&value==='full'){await enableFullPermission(s);return}
     else if(type==='permission'&&value==='inherit'){await inheritPermission(s);return}
     else if(type==='globalPermission'&&value==='full'){await changeGlobalPermission('full');return}
-    else if(type==='new')create(s?.root)
+    else if(type==='new')create(projectFor(db,s)?.automatic?'':s?.root)
     else if(type==='newChat')create('')
     else if(type==='projectNew'){
       const p=db.projects.find(p=>p.id===value&&!p.archived)
@@ -2659,7 +2835,7 @@ async function action(type,value){
     else if(type==='addProject'){
       const root=await chooseDirectory('打开本地项目')
       if(root){
-        const p=ensureProject(db,root);p.collapsed=false
+        const p=ensureProject(db,root);p.collapsed=false;delete p.automatic
         const prior=db.sessions.find(x=>!x.archived&&x.projectId===p.id)
         if(prior){clearPermission();selectSession(db,prior.id)}else create(root)
       }
@@ -2703,10 +2879,15 @@ async function action(type,value){
       if(root){
         if(root!==s.root)clearPermission()
         if((s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length) && root!==s.root)create(root)
-        else {const project=attachProject(db,s,root);if(project)project.collapsed=false;if(!previousRoot)bindPendingPermissionPreference(db,s)}
+        else {
+          if(s.pendingDirectory)discardPlan(db,s)
+          const project=attachProject(db,s,root)
+          if(project){project.collapsed=false;delete project.automatic}
+          if(!previousRoot)bindPendingPermissionPreference(db,s)
+        }
       }
     }
-    else if(type==='detach'){clearPermission();if(s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length)create();else attachProject(db,s,'')}
+    else if(type==='detach'){if(s.pendingDirectory)throw Error('当前已使用默认目录');clearPermission();if(s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length)create();else attachProject(db,s,'')}
     else if(['autoSend','teamSend','send'].includes(type)||(type==='continue'&&s?.recovery?.length)){
       if(!s||!s.model||!db.models.includes(s.model))throw Error(modelWarning||'请先选择可用的对话模型')
       if(images.pending(s)||documents.pending(s))throw Error('附件正在处理，请稍后再发送')
@@ -2746,13 +2927,16 @@ async function action(type,value){
       return
     }
     else throw Error('操作无效或输入超过 24000 字符')
+    planActiveChat()
     if(!await save())throw Error('本机记录保存失败')
     if(previousActiveId!==active()?.id||previousRoot!==active()?.root||previousProfile!==db.profile||previousLogged!==!!db.key)activateConfiguredPermission()
   }finally{doneChanging()}
 }
 ipcMain.handle('forge-artifacts',async(event,op,sessionId,payload)=>{
-  if(!win||win.isDestroyed()||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active||!artifactScope(true))return {error:'当前会话没有可用的项目成果'}
+  if(!win||win.isDestroyed()||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active)return {error:'当前会话没有可用的项目成果'}
   try{
+    if(active()?.pendingDirectory)await action('prepareDirectory')
+    if(sessionId!==db.active||!artifactScope(true))return {error:'当前会话没有可用的项目成果'}
     artifactBroker??=createArtifactBroker({current:artifactScope,host:()=>win,dialog:trustedDialog,app,BrowserWindow,electronSession,Menu,
       workerPath:path.join(app.getAppPath(),'document-worker.cjs'),protectedRoots:()=>[app.getAppPath(),path.dirname(process.execPath),store,globalSkillRoot,process.resourcesPath].filter(Boolean)})
     return await artifactBroker.perform(op,sessionId,payload)
@@ -2764,6 +2948,10 @@ ipcMain.handle('forge-artifacts',async(event,op,sessionId,payload)=>{
 })
 ipcMain.handle('composer-references',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active)return {error:'引用请求来源无效'}
+  if(op==='query'&&active()?.pendingDirectory&&!changing){
+    try{await action('prepareDirectory')}catch{return {error:'无法准备默认目录，请检查常规设置'}}
+    if(sessionId!==db.active)return {error:'会话已切换'}
+  }
   const scope=currentReferenceScope()
   if(!scope)return {error:'当前会话不可引用项目或工具'}
   try{
@@ -2862,7 +3050,11 @@ app.whenReady().then(async()=>{
   if(await recoverDocumentScopes(db,documentVault))recovered=true
   if(recovered&&!await save())throw Error('附件草稿恢复无法保存')
   interaction.setPolicy(db.browserAllowed!==false)
-  if(db.key&&!active()){create();if(!await save())throw Error('会话创建保存失败')}
+  if(db.key){
+    const missing=!active()
+    if(missing)create()
+    if((planActiveChat()||missing)&&!await save(true))throw Error('会话创建保存失败')
+  }
   win=new BrowserWindow({width:1240,height:820,minWidth:760,minHeight:560,show:false,
     title:distribution.productName,
     ...(distribution.productName.startsWith(BRAND_NAME)?{icon:path.join(app.getAppPath(),'assets','forge-icon.ico')}:{}),backgroundColor:'#fafaf9',titleBarStyle:'hidden',titleBarOverlay:{color:'#00000000',symbolColor:'#545651',height:42},

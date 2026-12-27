@@ -1,0 +1,180 @@
+// Disposable Windows profiles only. Real Electron IPC / renderer / OpenCode / approved Windows process tree.
+// Only the remote model is synthetic. Evidence is metadata; never record raw terminal history or credentials.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{dialog}=require('electron')
+module.exports=async({win,db,store,action,update,state,app})=>{
+ const phase=(process.env.MANBO_V6_TEST_PHASE||'').replace(/^p74-e2e-shell-/,''),model='fixture-p74-background',key='offline-fixture-key',dir=store+'-workspace',dirB=dir+'-B',evidence=store+'-evidence',J=JSON.stringify
+ assert.match(store,/^D:\\Manbo-Test-Archive\\p74-temp\\manbo-p3-test-[a-f0-9]{32}$/i)
+ for(const p of [dir,dirB,evidence])fs.mkdirSync(p,{recursive:true})
+ let work=dir
+ const local=n=>path.join(work,n),exists=n=>fs.existsSync(local(n)),read=n=>fs.readFileSync(local(n),'utf8').trim(),lines=n=>read(n).split(/\r?\n/),release=()=>fs.writeFileSync(local('release.txt'),'fixture release')
+ const began=Date.now(),marks=[],mark=(what,info={})=>{marks.push({ms:Date.now()-began,what,...info});console.log('P743 CHECK '+what)}
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),js=s=>win.webContents.executeJavaScript(s),sess=()=>db.sessions.find(s=>s.id===db.active),apply=async(t,v)=>{await action(t,v);update()}
+ const rows=()=>state().backgroundTasks||[],sugs=()=>state().backgroundSuggestions||[],receipt=id=>state().terminalTaskReceipts?.find(x=>(x.taskId??x.id)===id),get=id=>rows().find(x=>x.id===id)
+ const stats=()=>({phase,active:db.active,tasks:state().tasks.map(x=>x.id),approval:state().approval?.kind,rows:rows().map(x=>[x.kind,x.source,x.phase,x.eventState,x.reasonCode]),sug:sugs().map(x=>[x.kind,x.source]),last:sess()?.messages?.slice(-2).map(x=>[x.role,x.runState,x.text?.slice(0,140),x.tools?.map(t=>[t.name,t.phase,t.status,t.error?.slice?.(0,100)])])})
+ async function until(fn,name,ms=30000){const t=Date.now();while(Date.now()-t<ms){const v=await fn();if(v)return v;await sleep(70)}throw Error(name+' '+J(stats()))}
+ const click=sel=>until(()=>js('(()=>{const e=document.querySelector('+J(sel)+');if(!e||e.disabled)return false;e.click();return true})()'),'click '+sel,12000)
+ const alive=p=>{if(!Number.isSafeInteger(p)||p<1)return false;try{process.kill(p,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}}
+ const finished=(s,t)=>until(()=>s.messages.some(x=>x.role==='assistant'&&x.runState==='succeeded'&&x.text===t)&&!state().tasks.some(x=>x.id===s.id),'native reply '+t)
+ async function send(prompt){const id=db.active,s=sess(),n=s.messages.length;await until(()=>js('(()=>{const e=document.querySelector(".composer textarea");if(!e||e.disabled||document.querySelector(".conversation-stage")?.dataset.dropSession!=='+J(id)+')return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+J(prompt)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'composer '+prompt);await click('#send');await until(()=>s.messages.slice(n).some(x=>x.role==='user'&&x.text===prompt),'committed user '+prompt)}
+ const saving=path.join(evidence,'cold.json'),started=()=>until(()=>exists('starts.txt')&&Number(read('starts.txt')),'app-started shell process')
+ const onePid=(pid,requireFinish)=>{assert.deepEqual(lines('starts.txt'),[String(pid)],'process started more than once');if(requireFinish)assert.deepEqual(lines('finishes.txt'),[String(pid)],'finish is not original PID')}
+ const summaries=owner=>owner.messages.filter(m=>m.backgroundEventId&&m.role==='assistant')
+ const ended=async(id,phase)=>{await until(()=>get(id)?.phase===phase,'task '+phase);return get(id)}
+ let chosen=dir
+ dialog.showOpenDialog=async()=>({filePaths:[chosen],canceled:false});dialog.showMessageBox=async()=>({response:0})
+ global.fetch=async(input,opts={})=>{const u=new URL(input?.url||input);assert.equal(u.origin,'https://api.manbo.cloud');if(u.pathname==='/api/pricing')return Response.json({success:true,data:[],supported_endpoint:{}});assert.equal(u.pathname,'/v1/models');assert.equal(new Headers(opts.headers).get('authorization'),'Bearer '+key);return Response.json({data:[{id:model}]})}
+ try{
+ if(phase.endsWith('-reopen')){
+  const prior=JSON.parse(fs.readFileSync(saving,'utf8')),owner=db.sessions.find(x=>x.id===prior.owner),row=owner?.backgroundRuns?.find(x=>x.id===prior.id)
+  if(phase==='flow-reopen'){
+   work=owner.root
+   assert.equal(state().chatDirectory,dir)
+   assert.equal(path.dirname(path.dirname(work)),dir)
+   assert.equal(state().projects.some(p=>p.root===work),false)
+  }
+  assert.ok(row);if(db.active!==owner.id)await apply('select',owner.id)
+  assert.equal(row.phase,prior.expected);await until(()=>receipt(row.id)?.phase===prior.expected,'active cold receipt')
+  if(prior.expected==='unknown'){await until(()=>!alive(prior.pid),'cold crash helper stopped owned process',8000);assert.ok(!exists('finishes.txt'),'cold crash reported success')}
+  await sleep(1300);assert.equal(summaries(owner).length,prior.summaryCount);onePid(prior.pid,prior.expected==='completed')
+  await send('P743_COLD_'+row.id+'_'+prior.expected);await finished(owner,'P743_COLD_OK');onePid(prior.pid,prior.expected==='completed')
+  mark('Encrypted second launch preserved receipts; no command or summary replay',{phase:row.phase,pid:prior.pid})
+ }else{
+  await apply('login',key)
+  if(['accept','full','stop','flow'].includes(phase)){
+   assert.equal(state().projects.length,0)
+   assert.ok(sess().pendingDirectory&&!fs.existsSync(sess().root))
+   if(phase==='flow')await apply('chatDirectory','choose')
+   if(phase==='accept'){
+    await until(()=>js("!!document.querySelector('#folder')"),'signed-in composer')
+    await sleep(300)
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:',',ctrlKey:true}))")
+    await click('#choose-chat-directory')
+    await until(()=>state().chatDirectory===dir,'directory setting from renderer')
+    await click('#settings-back')
+    assert.equal(state().chatDirectory,dir)
+    assert.equal(path.dirname(path.dirname(sess().root)),dir)
+    await apply('chatDirectory','reset')
+    assert.equal(state().customChatDirectory,false)
+    await apply('chatDirectory','choose')
+   }
+   work=sess().root
+   assert.ok(!fs.existsSync(work))
+   await until(()=>js("document.querySelector('#folder')?.textContent.includes('默认目录')"),'default folder label')
+   mark('Independent chat planned without creating an empty directory')
+  }else await apply('folder')
+  await apply('model',model);await apply('autoSessionTitles',false)
+  const owner=sess(),original=owner.id,prompt='P743_START_'+phase
+  if(phase==='buildclock'){
+   fs.writeFileSync(local('package.json'),J({name:'manbo-p743-fixture',version:'1.0.0',private:true,scripts:{test:'node fixture-build.cjs'}}))
+   fs.writeFileSync(local('.npmrc'),'offline=true\nfund=false\naudit=false\nupdate-notifier=false\nlogs-max=0\ncache="'+local('npm-cache').replaceAll('\\','/')+'"\n')
+   fs.writeFileSync(local('fixture-build.cjs'),"const fs=require('node:fs');fs.appendFileSync('starts.txt',process.pid+'\\n');console.log('P743_BUILD_PID='+process.pid);const end=Date.now()+70000;const t=setInterval(()=>{if(fs.existsSync('release.txt')||Date.now()>end){clearInterval(t);fs.appendFileSync('finishes.txt',process.pid+'\\n');console.log('P743_BUILD_FINISH')}},100)")
+  }
+  if(phase==='full'){
+   await apply('permission','full');assert.equal(state().permission.mode,'full')
+   await send(prompt)
+   await finished(owner,'P743_ORIGIN_RETURNED')
+   await until(()=>summaries(owner).some(m=>m.text==='P743_SUMMARY_OK')&&!state().tasks.length,'auto background result')
+   assert.ok(owner.messages.some(m=>m.localGuidance))
+   assert.ok(!state().approval)
+   mark('Full access auto-approved managed terminal and delivered independent summary')
+   fs.writeFileSync(local('AGENTS.md'),'Use the project file tools for edits.')
+   await apply('select',original)
+   await send('P743_CREATE_PAIR');await finished(owner,'P743_PAIR_CREATED')
+   assert.ok(exists('package.json')&&exists('test.cjs'))
+   const records=owner.messages.flatMap(m=>m.tools||[]).flatMap(t=>t.approvals||[])
+   for(const name of ['package.json','test.cjs'])assert.ok(records.some(a=>a.method==='full'&&a.decision==='allowed'&&a.target===name))
+   mark('Two root files approved in one patch after prior terminal activity')
+   await send('P743_TEST_PAIR');await finished(owner,'P743_TEST_FINISHED')
+   assert.ok(owner.messages.flatMap(m=>m.tools||[]).some(t=>t.output?.includes('P743_SCRIPT_OK')&&t.approvals?.some(a=>a.method==='full')))
+   await send('P743_DANGER');await until(()=>state().approval?.kind==='shell','nonroutine shell requires approval')
+   await click('#deny');await finished(owner,'P743_DENIED_OK')
+   mark('Full access ran npm test and retained manual approval for an unrecognized pipeline')
+   await apply('permission','default')
+   await send('P743_AFTER_DOWNGRADE')
+   await until(()=>state().approval?.kind==='file','downgrade requires file approval')
+   assert.ok(!exists('later.txt'))
+   await click('#deny');await finished(owner,'P743_DEFAULT_OK')
+   assert.ok(!exists('later.txt'))
+   mark('Revocation restored manual file approval and denial did not write')
+  }else{
+  await send(prompt);const auth=await until(()=>state().approval?.kind==='shell'&&state().approval,'actual Windows shell approval')
+  if(work!==dir){
+   assert.equal(sess().root,work);assert.ok(fs.statSync(work).isDirectory())
+   assert.ok(state().sessions.find(x=>x.id===original).automatic)
+   assert.equal(state().projects.length,0)
+   mark('Independent workspace created on demand and approved using normal terminal policy')
+  }
+  if(phase==='buildclock'){assert.equal(auth.detail,'npm.cmd test');assert.equal(auth.timeoutSeconds,130)}else assert.ok(auth.detail.includes('starts.txt'));assert.ok(!exists('starts.txt'));assert.equal(rows().length,0,'pre-approval started background work')
+  await click(phase==='denied'?'#deny':'#allow')
+  if(phase==='denied'){await finished(owner,'P743_ORIGIN_RETURNED');assert.equal(exists('starts.txt'),false);assert.equal(rows().length,0);mark('Denied real approval produced no process and no background task')}
+  else{
+   const pid=await started(),procAt=Date.now();assert.ok(alive(pid));mark('Approved Windows PowerShell began before result',{pid})
+   let row,sug
+   if(['buildclock','accept','timeout','decline','ignore','stale'].includes(phase)){
+    sug=await until(()=>sugs().find(x=>x.kind==='terminal'),'system suggestion after real elapsed time',phase==='buildclock'?41000:25000)
+    assert.ok(alive(pid));assert.ok(Date.now()-procAt>=(phase==='buildclock'?27000:6500),'suggestion timer began before actual process launch');assert.equal(rows().filter(x=>x.source).length,0)
+    await until(()=>js('!!document.querySelector("[data-bg-accept]")'),'actual suggestion visible')
+    if(phase==='buildclock'||phase==='accept'||phase==='timeout')await click('[data-bg-accept="'+sug.id+'"]')
+    if(phase==='decline')await click('[data-bg-keep="'+sug.id+'"]')
+    if(['decline','ignore','stale'].includes(phase)){
+     assert.ok(state().tasks.some(x=>x.id===original));release();await finished(owner,'P743_ORIGIN_RETURNED')
+     if(phase==='stale')await js('window.manbo.invoke("backgroundSuggestion",'+J({id:sug.id,accept:true})+','+J(original)+')')
+     assert.equal(sugs().length,0);assert.equal(rows().filter(x=>x.source).length,0);assert.equal(summaries(owner).length,0);onePid(pid,true)
+     mark('Completion after '+phase+' stayed foreground without relaunch or summary',{pid})
+    }
+   }
+   if(phase==='dependent'){await sleep(8600);assert.ok(state().tasks.some(x=>x.id===original));assert.equal(sugs().length,0);assert.equal(rows().filter(x=>x.source).length,0);release();await finished(owner,'P743_ORIGIN_RETURNED');onePid(pid,true);mark('Explicit result dependency forbids suggestion and background execution')}
+   if(!['dependent','decline','ignore','stale'].includes(phase)){
+    row=await until(()=>rows().find(x=>x.kind==='terminal'&&x.source),'detached terminal receipt');const id=row.id
+    assert.equal(row.source,sug?'system_suggestion':'model');if(sug)assert.equal(id,sug.id)
+    await finished(owner,'P743_ORIGIN_RETURNED');const ref=await until(()=>receipt(id),'originating terminal receipt')
+    assert.equal(ref.originTurnId,row.originTurnId);assert.equal(ref.toolCallId,row.toolCallId);assert.ok(row.runId||ref.runId)
+    mark('One original SDK writer released and original approved command detached',{pid,id,source:row.source})
+    if(phase==='flow'){
+     await send('P743_FOLLOW_A_1');await finished(owner,'P743_ANSWER_A_1')
+     await send('P743_FOLLOW_A_2');await finished(owner,'P743_ANSWER_A_2');assert.ok(alive(pid))
+     chosen=dirB;await apply('folder');await apply('model',model);const b=sess();assert.notEqual(b.root,owner.root);assert.notEqual(b.id,original)
+     const staleOwner=await js('window.manbo.invoke("stopBackgroundTask",'+J({id})+' ,'+J(b.id)+')');assert.ok(staleOwner?.error);assert.ok(alive(pid),'B cannot stop A task');
+     assert.ok(!receipt(id));await send('P743_OTHER_B');await finished(b,'P743_OTHER_OK')
+     fs.writeFileSync(path.join(dirB,'readable.txt'),'marker_B_is_readable');await send('P743_B_READ');await finished(b,'P743_B_READ_OK')
+     for(const op of ['WRITE','SHELL']){
+      const n=b.messages.length;await send('P743_LOCK_'+op)
+      const blocked=await until(()=>b.messages.slice(n).find(m=>m.role==='assistant'&&m.runState==='succeeded'&&m.text==='P743_LOCK_ATTEMPT_FINISHED'),'locked '+op)
+      const tool=blocked.tools?.at(-1);assert.ok(tool&&['not_executed','blocked','failed','unknown'].includes(tool.phase),'lock should give explicit denied/busy receipt, got '+J([tool?.phase,tool?.status,tool?.output?.slice(0,120)]))
+      assert.ok(!state().approval,'no mutation approval in B while A holds lease');assert.equal(fs.existsSync(path.join(dirB,op==='WRITE'?'contended.txt':'contended-shell.txt')),false)
+      await until(()=>!state().tasks.some(t=>t.id===b.id),'writer B released')
+     }
+     release();await ended(id,'completed');await until(()=>get(id).eventState==='delivered','summary from latest A export')
+     assert.equal(db.active,b.id);assert.ok(!receipt(id));assert.equal(summaries(b).length,0);assert.equal(summaries(owner).length,1);assert.equal(summaries(owner)[0].text,'P743_SUMMARY_OK')
+     await apply('select',original);const final=receipt(id);assert.equal(final.exitCode,0);assert.ok(final.truncated);assert.ok(final.output.length<=16100);assert.ok(final.output.includes('P743_END_PID='+pid));assert.ok(!final.output.includes(key));assert.ok(!final.output.includes('Z'.repeat(20000)))
+     await until(()=>js('!!document.querySelector("[data-bg-kind=terminal][data-bg-phase=completed]")'),'rendered terminal result');onePid(pid,true)
+     fs.writeFileSync(saving,J({id,owner:original,pid,expected:'completed',summaryCount:1}))
+     mark('Latest A context summarized once while B kept focus; B mutations+shell denied, ordinary chat available; bounded output redacted, same PID',{length:final.output.length,pid})
+    }else if(phase==='stop'){
+     const child=await until(()=>exists('child.txt')&&Number(read('child.txt')),'owned child PID');assert.ok(alive(child))
+     await send('P743_BUSY_FOREGROUND');await until(()=>state().tasks.some(x=>x.id===original)&&owner.messages.at(-1)?.text?.includes('P743_WAITING_'),'foreground streaming before task stop')
+     await click('[data-bg-stop="'+id+'"]');await ended(id,'cancelled');await until(()=>!alive(pid)&&!alive(child),'owned process tree stopped')
+     assert.ok(!exists('finishes.txt'));onePid(pid,false);await finished(owner,'P743_WAITING_REPLY_SURVIVED')
+     mark('Task-specific stop killed both real PIDs, session remains usable',{pid,child})
+    }else if(phase==='scope'){
+     await apply('archiveSession',{id:original,archived:true});await until(()=>!alive(pid),'revoked scope process stopped');onePid(pid,false);assert.equal(summaries(owner).length,0);assert.ok(!exists('finishes.txt'))
+     mark('Revoked/archived origin cancels live process without foreign result or summary')
+    }else if(phase==='timeout'){
+     await until(()=>get(id).phase!=='running','original timeout',16000);const elapsed=Date.now()-procAt
+     assert.ok(elapsed<19100&&elapsed>=10500,'timeout restarted after transfer: '+elapsed);assert.notEqual(get(id).phase,'completed');await until(()=>!alive(pid),'timed-out process gone');assert.ok(!exists('finishes.txt'));onePid(pid,false)
+     mark('Original 13-second deadline applied across actual 8-second handoff',{elapsed,phase:get(id).phase})
+    }else if(phase==='nonzero'){
+     release();await ended(id,'failed');assert.equal(receipt(id).exitCode,7);await until(()=>get(id).eventState==='delivered','nonzero accurately summarized with exit 7');onePid(pid,true)
+     mark('Nonzero PowerShell exit persisted and presented as failure',{exit:receipt(id).exitCode})
+    }else if(phase==='crash'){
+     assert.ok(alive(pid));fs.writeFileSync(saving,J({id,owner:original,pid,expected:'unknown',summaryCount:0}));mark('Detached durable intent present at abrupt exit',{pid})
+    }else if(phase==='buildclock'||phase==='accept'){
+     assert.ok(alive(pid));release();await ended(id,'completed');await until(()=>get(id).eventState==='delivered','accepted handoff summary');onePid(pid,true);assert.equal(summaries(owner).length,1);mark(phase==='buildclock'?'Real 30s product threshold: ordinary unflagged npm.cmd test handed off existing process with explicit 130s approval':'Accepted suggestion handed off same running PID once',{pid,elapsedSinceMarker:Date.now()-procAt})
+    }
+   }
+  }
+  }
+ }
+ fs.writeFileSync(path.join(evidence,'shell-'+phase+'.json'),J({phase,marks}));console.log('P74 E2E PASS shell-'+phase);if(phase==='crash')app.exit(0);else app.quit()
+ }catch(e){try{if(!exists('release.txt'))release()}catch{};fs.writeFileSync(path.join(evidence,'shell-'+phase+'-failure.json'),J({error:e.message,marks,state:stats()}));throw e}
+}

@@ -122,3 +122,8 @@
  .pref-general .pref-setting-row select{min-width:110px;max-width:44%}
  .ar-manual-fields{grid-template-columns:minmax(0,1fr)}
 }
+
+.chat-directory-row .pref-setting-info strong{font-size:14px;font-weight:500}
+.chat-directory-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.chat-directory-actions button{color:var(--text);background:transparent;border:1px solid var(--line);border-radius:8px;font-size:13px;padding:7px 10px;white-space:nowrap}
+.chat-directory-actions button:hover{background:var(--sidebar)}

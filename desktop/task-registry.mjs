@@ -9,6 +9,16 @@ function overlaps(a,b){
 }
 export class TaskRegistry extends Map {
   limit=3
+  #terminalLease=null
+  get terminalBusy(){return !!this.#terminalLease}
+  // Unconfined PowerShell is not restricted to its working directory. This
+  // lease belongs to the operating-system job, never to a conversation turn.
+  holdTerminal(j){
+    if(this.#terminalLease||!this.owns(j)||j.writeScope!==''||j.stopping||j.finalizing)throw Error('当前终端无法独占写入权限，没有执行命令')
+    const token=Symbol()
+    this.#terminalLease=token
+    return ()=>{if(this.#terminalLease===token)this.#terminalLease=null}
+  }
   admit(id){
     if(this.has(id))throw Error('当前会话已在运行')
     if(this.size>=this.limit)throw Error('最多同时运行 3 个会话，请等待任务结束或在任务管理器中停止任务')
@@ -34,6 +44,7 @@ export class TaskRegistry extends Map {
   acquire(j,info){
     if(!this.owns(j)||j.stopping||j.finalizing)return false
     if(info.kind==='research')return true
+    if(this.#terminalLease)return false
 // PowerShell approval is not an OS sandbox: even a command starting in a
     // project can affect any other workspace. MCP has the same broad scope.
     // Keep an acquired global lease until the whole task settles; later

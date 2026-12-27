@@ -1122,7 +1122,7 @@ export function fixtureTransport(){
 
     if(last.includes('V6_MIXED_DOWNGRADE')){
       if(count===1)return tool('apply_patch',{edits:[{path:'safe.txt',operation:'replace',oldText:'FULL_EDITED',newText:'NEVER_AUTO_AFTER_DOWNGRADE'},
-        {path:'package.json',operation:'replace',oldText:'"fixture"',newText:'"must-not-change"'}]})
+        {path:'security-policy.json',operation:'replace',oldText:'"fixture"',newText:'"must-not-change"'}]})
       if(count===2){expect(all.includes('用户拒绝')||all.includes('未执行')||all.includes('已取消'),'mixed patch was cancelled');return tool('write_file',{path:'live-downgrade.txt',content:'MUST_NOT_WRITE'})}
       expect(all.includes('用户拒绝'),'subsequent default approval denied')
       return say('V6_LIVE_DOWNGRADE_OK')

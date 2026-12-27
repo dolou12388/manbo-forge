@@ -207,7 +207,7 @@ export function projectViews(bucket){
   }
   return projects.map(p=>{
     const count=grouped.get(p)
-    return {id:p.id,root:p.root,name:p.name,createdAt:p.createdAt,collapsed:p.collapsed===true,archived:p.archived===true,
+    return {...(p.automatic?{automatic:true}:{}),id:p.id,root:p.root,name:p.name,createdAt:p.createdAt,collapsed:p.collapsed===true,archived:p.archived===true,
       sessionCount:count.total,visibleCount:count.visible,archivedCount:count.archived,
       visibleSessionCount:count.visible,archivedSessionCount:count.archived,updatedAt:count.updatedAt}
   })

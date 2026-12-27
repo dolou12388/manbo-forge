@@ -1,7 +1,9 @@
 // Only imported by the development-only runtime-fixture. No network/model traffic.
+import {p743Transport} from './verify-p743-transport'
 type M = {role:string,content:unknown,tool_calls?:Array<{function?:{name?:string}}>}
 type F={fixtureCredential?:string,say:(s:string)=>Response,tool:(s:string,a:object)=>Response,body:{messages:M[],tools?:Array<{function?:{name?:string}}>}}
 export async function p74Transport({say,tool,body,fixtureCredential}:F):Promise<Response>{
+ const shell=p743Transport({say,tool,body});if(shell)return shell
  const messages=body.messages, text=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
  const latest=messages.findLastIndex(m=>m.role==='user'), last=text(messages[latest]?.content), all=JSON.stringify(messages), seen=(s:string)=>all.includes(s)
  const expect=(b:unknown,n:string)=>{if(!b)throw Error('P74 fixture: '+n)}
