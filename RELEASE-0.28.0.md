@@ -1,5 +1,9 @@
 # Manbo Forge 0.28.0 Windows x64 预览版
 
+2026-12-27 发布 · [文档导航](DOCUMENTATION.md) · [本版下载与附件](https://cnb.cool/manbo-forge/releases/-/releases/tag/v0.28.0) · [独立校验记录](https://github.com/dolou12388/manbo-forge/blob/ca9c68c9157d9e239b53b6c5d96babf877404928/release-keys/v0.28.0-bootstrap.json)
+
+Windows x64 安装器 `Manbo-Agent-Setup-0.28.0-x64.exe` 共 164477296 字节。SHA-256 为 `96CECC5BA1FBAF6AAE12A176A504F61FB3E68A583BE340014EC64009C28F2412`。更新清单已签名，安装器无 Windows Authenticode 签名。
+
 ## 升级前检查完整访问权限
 
 **已有的完整访问设置会继续生效，本版扩大了自动批准范围。** 若只想逐次确认，请在「设置 → 常规」将默认权限设为默认，并检查会话输入栏是否单独开启了完整访问。

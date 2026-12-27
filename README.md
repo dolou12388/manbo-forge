@@ -1,5 +1,7 @@
 # Manbo Forge
 
+[文档导航](DOCUMENTATION.md) · [版本说明](DOCUMENTATION.md#版本说明) · [权限与审批](DOCUMENTATION.md#权限与审批)
+
 Manbo Forge 是面向 Windows 的开源 AI Agent 桌面客户端，基于 OpenCode SDK 构建，接入 ManboAPI 提供的对话与图像模型。它在同一个桌面工作空间内组织项目、聊天、工具操作和多 Agent 协同。
 
 当前源码版本为 **0.28.0**，详见[后台终端、独立会话目录和完整访问权限](RELEASE-0.28.0.md)。实际可下载版本以预览下载页为准。本仓库仅包含客户端源码及构建、测试所需的材料，不含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
@@ -12,7 +14,9 @@ Manbo Forge 是面向 Windows 的开源 AI Agent 桌面客户端，基于 OpenCo
 
 适用于 Windows 11 x64（其他 Windows 版本未在本次源码发布中确认）。下载对应版本的 Setup EXE，核对发布页面公布的完整性校验值（SHA-256），按安装向导选择目录。为了兼容既有安装与历史数据，内部可执行文件仍名为 `Manbo Agent.exe`。
 
-**签名状态：** 已发布的 0.18.3 安装包没有可信 Windows Authenticode 签名，自动更新仍禁用。从已发布的 0.18.4 起，预览版启用独立 Ed25519 预览更新通道：在首次人工下载安装并核对来源后，客户端会验证固定公钥签名、安装包完整性并要求确认安装。该通道不构成可信 Windows Authenticode 签名。首次安装时，请以[预览下载页](https://dl.manbo.cloud/preview)中与所下载安装包版本匹配的 GitHub 固定提交校验记录核对 SHA-256，不要使用其它版本的校验值。Windows 可能显示未知发布者提示；请勿关闭系统防护、绕过安全警告或将来历不明的证书导入系统。不能确认来源时，请不要运行安装包。详见 [SIGNING.md](SIGNING.md)、[0.24.0 更新说明](RELEASE-0.24.0.md) 和 [0.18.4 历史发布记录](RELEASE-0.18.4.md)。历史二进制附件与当前整理后的源码是两个独立交付物；当前源码可重新构建，不声明与历史附件的字节级一致性。
+**安装前请核对来源。** 0.18.3 不支持自动更新。自 0.18.4 起，预览客户端使用固定公钥验证 Ed25519 更新清单和安装包完整性，安装仍需确认。首次安装请对照[预览下载页](https://dl.manbo.cloud/preview)所列对应版本的 GitHub 校验记录核对 SHA-256。
+
+0.28.0 安装器没有可信 Windows Authenticode 签名，Windows 可能提示未知发布者。请勿关闭系统防护或导入来历不明的证书。无法确认来源时不要运行。详见[签名策略](SIGNING.md)和[版本目录](DOCUMENTATION.md#版本说明)。
 
 ## 快速开始
 
