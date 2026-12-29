@@ -19,7 +19,7 @@ function resolveFile(root,name,opts){
   if(typeof root!=='string'){root.access.assertLive();if(absoluteFileName(name))return root.access.resolve(name,opts)}
   return safePath(ownerRoot(root),name,opts)
 }
-function snapshot(root,name,allowMissing=true){
+export function snapshot(root,name,allowMissing=true){
   const target=resolveFile(root,name,{kind:'file',allowMissing})
   if(!target.stat)return {relative:target.relative,path:target.path,bytes:null,info:null}
   check(target.stat.size<=maxFileBytes,'只支持 96 KiB 以内的 UTF-8 文本文件')

@@ -1,4 +1,5 @@
 import {workerHost,operationHash} from './worker-host.mjs'
+import {freezeSnapshot} from './worker-snapshot.mjs'
 import {recoverWorkers,freezeTarget} from './worker-space.mjs'
 import {discussionHost} from './discussion-host.mjs'
 import {discussionView,recoverRuns} from './collaboration.mjs'
@@ -489,6 +490,11 @@ function publishProgress(j){
 const workers=workerHost({
   database:()=>db,active,jobs,scope:()=>rendererScope,valid:s=>!quitting&&memoryScopeValid(s),stop:requestStop,save,
   parent:v6Testing?store+'-trees':'D:\\Manbo-Worktrees',
+  pickFiles:async defaultPath=>{
+    const result=await trustedDialog('showOpenDialog',win,{defaultPath,title:'选择本次实施的项目文本文件，每个最多 96 KiB',properties:['openFile','multiSelections']})
+    if(result.canceled||!result.filePaths?.length)throw Error('已取消选择文件')
+    return result.filePaths
+  },
   confirm:async detail=>(await trustedDialog('showMessageBox',win,{type:'question',buttons:['取消','确认派发'],defaultId:0,cancelId:0,noLink:true,message:'启动独立执行会话？',detail})).response===1,
   create(root,model){create(root,model);return active()},
   start(s,text,w){setSessionPermissionPreference(db,s,'default');return start(s,text,null,null,null,null,null,null,null,false,false,w)}
@@ -1305,7 +1311,7 @@ function externalUserGuard(s){
 }
 async function integrateWorker(s,value){
   const source=db.sessions.find(t=>t.id===value?.id),w=source?.worker
-  if(!w||w.mode!=='git'||w.processStatus!=='completed'||!['unmerged','conflict'].includes(w.integrationStatus)||
+  if(!w||!['git','snapshot'].includes(w.mode)||w.processStatus!=='completed'||!['unmerged','conflict'].includes(w.integrationStatus)||
     w.origin!==s?.id||s.worker||s.projectId!==w.project||s.root!==w.source||!memoryScopeValid(s)||!workers.current(source)||
     value.scope!==rendererScope||value.session!==s.id||jobs.size||s.retractJournal||s.pendingMessageEdit||
     !source.changes?.every(r=>matchingChange(db,source,r)&&r.originTurnId===w.dispatch))
@@ -1321,7 +1327,7 @@ async function integrateWorker(s,value){
     w.integrationStatus='pending'
     if(!await save(true))throw Error('不能保存合并状态')
     const preview=prepareIntegration(s.root,source.root,source.changes)
-    const unchanged=await freezeTarget(w,preview.entries)
+    const unchanged=w.mode==='snapshot'?freezeSnapshot(w,preview.entries):await freezeTarget(w,preview.entries)
     if(!j.integrationLive()||!unchanged())throw Error('合并范围已变化')
     const result=await preview.apply(info=>askApproval(j,item,info),j.controller.signal,{
       beforeEffects:()=>j.integrationLive()&&Date.now()<j.expires&&unchanged(),
@@ -1397,6 +1403,7 @@ async function processTool(j,msg){
   }
   if(j.worker){
     if(j.worker.halted||!workers.current(j.session)){send('实施授权失效');requestStop(j,'实施授权失效');return}
+    if(j.worker.snapshotId&&msg.name==='git_diff'){send('文件快照不使用 Git，请直接核对选中的文件。');return}
     const allowed=j.worker.mode==='qa'?['list_files','read_file','search_files','git_diff']:toolNames
     if(msg.name!=='project_instructions'&&!allowed.includes(msg.name)){send('此工具不在派发范围内');return}
   }
@@ -2863,7 +2870,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     if(studioAdmission&&studioEnabled()&&studioEpoch===studioAdmission.epoch&&db.active===s.id&&studioAdmission.bind===auditMedia()+'#'+mediaEpoch){
       j.studioRefs=studioAdmission.refs;j.studioBind=studioAdmission.bind;j.studioEpoch=studioEpoch
     }
-    sendRuntime(r,{type:'run',contextRecoveryAllowed,allowModelTimeoutRetry,...(worker?{executionMode:worker.mode}:!scheduledRun?{studioStatuses:studioContext(db,s),terminalStatuses:terminalContext(db,s),terminalCapable:j.terminalCapable}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),...(j.attachedReader?.ids.length?{attachmentReadIds:j.attachedReader.ids}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+    sendRuntime(r,{type:'run',contextRecoveryAllowed,allowModelTimeoutRetry,...(worker?{executionMode:worker.mode,snapshotWorkspace:!!worker.snapshotId}:!scheduledRun?{studioStatuses:studioContext(db,s),terminalStatuses:terminalContext(db,s),terminalCapable:j.terminalCapable}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),...(j.attachedReader?.ids.length?{attachmentReadIds:j.attachedReader.ids}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
       ...(reasoningEffort!==undefined?{reasoningEffort}:{}),snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null

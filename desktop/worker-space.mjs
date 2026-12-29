@@ -1,3 +1,4 @@
+import {snapshotCurrent} from './worker-snapshot.mjs'
 import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -88,6 +89,7 @@ export async function verifySpace(w){
 }
 export function spaceCurrent(w){
   try{
+    if(w.snapshotId)return snapshotCurrent(w)
     if(!graphRootMatches(w.source,w.sourceIdentity)||!graphRootMatches(w.root,w.identity))return false
     if(!w.branch)return w.source===w.root
     const common=path.join(w.source,'.git'),admin=path.join(common,'worktrees',path.basename(w.root)),marker=path.join(w.root,'.git')

@@ -35,18 +35,22 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
     console.log('P763 REOPEN NO REPLAY')
     app.quit();return
   }
+  const plain=process.env.MANBO_SNAPSHOT_TEST==='1'
   fs.mkdirSync(root)
   const git=(...args)=>require('node:child_process').execFileSync('git',['-c','user.name=Fixture','-c','user.email=fixture@localhost','-c','core.hooksPath=NUL',...args],{cwd:root,windowsHide:true})
-  git('init','-q')
+  if(!plain)git('init','-q')
   const file=path.join(root,'contract.txt')
   fs.writeFileSync(file,'base','utf8')
   for(const file of ['client.json','server.json'])fs.writeFileSync(path.join(root,file),'{}','utf8')
-  git('add','contract.txt','client.json','server.json')
-  git('commit','-qm','base')
+  if(!plain){
+    git('add','contract.txt','client.json','server.json')
+    git('commit','-qm','base')
+  }
   fs.writeFileSync(file,'dirty','utf8')
   dialog.showMessageBox=async()=>({response:1})
   await act('login','offline-fixture-key')
   await act('addProject')
+  if(plain)dialog.showOpenDialog=async()=>({filePaths:['client.json','server.json'].map(f=>path.join(root,f))})
   await act('autoSessionTitles',false)
   const base={scope:scope(),projectId:active().projectId,model,permission:'default',effort:'default',skills:[],facts:[],capability:'QA'}
   for(const name of ['Alpha','Beta'])await act('memberCreate',{...base,name,model:name==='Alpha'?model:model+'-alt',soul:'SECRET_SOUL',note:''})
@@ -66,7 +70,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   fs.writeFileSync(path.join(store,'narrow.png'),(await win.webContents.capturePage()).toPNG())
   await js('document.querySelector("#work-title").closest("dialog").querySelector("button").click()')
   const select=id=>act('select',id)
-  const dispatch=async(m,text,mode='git',review)=>{
+  const dispatch=async(m,text,mode='independent',review)=>{
     await select(origin)
     await act('workerDispatch',{session:origin,scope:scope(),request:require('node:crypto').randomUUID(),text,mode,review,home:m.homeId})
     return active()
@@ -81,7 +85,14 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   const one=await dispatch(a,'TASK_A'),id1=await pending(one)
   const two=await dispatch(b,'TASK_B'),id2=await pending(two)
   assert.equal(one.worker.base,two.worker.base)
-  assert.notEqual(one.worker.branch,two.worker.branch)
+  if(plain){
+    assert.equal(one.worker.mode,'snapshot')
+    assert.notEqual(one.root,two.root)
+    for(const s of [one,two]){
+      assert.equal(fs.existsSync(path.join(s.root,'contract.txt')),false)
+      assert.equal(fs.existsSync(path.join(s.root,'.git')),false)
+    }
+  }else assert.notEqual(one.worker.branch,two.worker.branch)
   await assert.rejects(approve(id1),/过期/)
   await approve(id2)
   await assert.rejects(approve(id2),/过期/)
@@ -100,7 +111,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
     assert.equal(s.changes[0].state,'applied')
     assert.equal(s.worker.reportStatus,'reported')
   }
-  console.log('TWO BRANCHES AND RECEIPTS')
+  console.log(plain?'TWO FILE SNAPSHOTS AND RECEIPTS':'TWO BRANCHES AND RECEIPTS')
   await until(()=>js('!!document.querySelector("#worker-origin")&&!document.querySelector("#send")'),'one-shot worker UI')
   await js('document.querySelector("#worker-origin").click()')
   await until(()=>db.active===origin,'return to project')
@@ -198,15 +209,20 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   assert.ok(await preview(two,true,()=>fs.writeFileSync(serverFile,'{"user":true}','utf8')))
   assert.deepEqual(read(target,'server.json'),{user:true})
   assert.equal(two.worker.integrationStatus,'conflict')
-  fs.writeFileSync(serverFile,'{}','utf8')
-  const originalBranch=git('branch','--show-current').toString().trim()
-  assert.ok(await preview(two,true,()=>git('switch','-q','-c','test-ref-change')))
-  assert.deepEqual(read(target,'server.json'),{})
-  git('switch','-q',originalBranch)
-  assert.ok(await preview(two,true,()=>fs.appendFileSync(path.join(two.root,'server.json'),' ','utf8')))
-  assert.deepEqual(read(target,'server.json'),{})
+  if(plain){
+    assert.equal(fs.existsSync(path.join(root,'.git')),false)
+    await assert.rejects(integrate(two),/目标文件/)
+  }else{
+    fs.writeFileSync(serverFile,'{}','utf8')
+    const originalBranch=git('branch','--show-current').toString().trim()
+    assert.ok(await preview(two,true,()=>git('switch','-q','-c','test-ref-change')))
+    assert.deepEqual(read(target,'server.json'),{})
+    git('switch','-q',originalBranch)
+    assert.ok(await preview(two,true,()=>fs.appendFileSync(path.join(two.root,'server.json'),' ','utf8')))
+    assert.deepEqual(read(target,'server.json'),{})
+  }
   assert.equal(fs.readFileSync(file,'utf8'),'dirty')
-  console.log('INTEGRATION PREVIEW, REJECT, APPLY, UNDO AND TWO-SIDED CONFLICT OK')
+  console.log('INTEGRATION PREVIEW, REJECT, APPLY, UNDO AND CONFLICT OK')
   two.worker.integrationStatus='pending'
   revoked.worker.processStatus='running'
   assert.ok(await save(true))
