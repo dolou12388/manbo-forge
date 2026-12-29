@@ -180,7 +180,8 @@ test('catalog listing limit omits excess metadata with refinement hint but never
   for(let i=0;i<L.catalogItems+3;i++)skill(f.global,'global','catalog-'+i,'PRIVATE-BODY-'+i)
   const t=turn(s,discoverGuidance(f.global,f.project)),list=t.list()
   const parsed=JSON.parse(list.slice(list.lastIndexOf('\n')+1))
-  expect(parsed.total).toBe(L.catalogItems+3)
+  expect(parsed.total).toBe(L.catalogItems+3+6) // local fixtures plus the six bundled entries
+  expect(parsed.items.filter(x=>x.source==='system')).toHaveLength(6)
   expect(parsed.items.length).toBeLessThanOrEqual(L.catalogItems)
   expect(parsed.omitted).toBeGreaterThan(0)
   expect(parsed.refine).toContain('query')

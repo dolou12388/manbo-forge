@@ -1,3 +1,4 @@
+import {isSystemSkill} from './system-skills.mjs'
 import fs from 'node:fs'
 import {randomUUID,createHash} from 'node:crypto'
 import {permissionScope} from './permission-policy.mjs'
@@ -65,9 +66,12 @@ const fingerprint=ref=>createHash('sha256').update(JSON.stringify(ref)).digest('
 export function commandReferences({catalog,session,mcp,db,runtimeScope,secrets}){
   const permitted=matcher(secrets),out=[]
   for(const skill of eligibleSkills(catalog||{skills:[]},skillPrefs(session))){
-    if(typeof skill.id!=='string'||!/^(?:project|global):[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.id)||!skill._ref||
-      !permitted(skill.id)||!permitted(skill.name)||!['project','global'].includes(skill.source))continue
-    if(!session.root&&skill.source!=='global')continue
+    if(!permitted(skill.id)||!permitted(skill.name))continue
+    if(isSystemSkill(skill)){
+      out.push({kind:'skill',label:skill.name,detail:skill.id,id:skill.id,identity:skill.id});continue
+    }
+    if(!['project','global'].includes(skill.source)||typeof skill.id!=='string'||!/^(?:project|global):[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.id)||
+      skill.id!==skill.source+':'+skill.name||!skill._ref||(!session.root&&skill.source==='project'))continue
     out.push({kind:'skill',label:skill.name,detail:skill.id,id:skill.id,identity:fingerprint(skill._ref)})
   }
   if(mcp?.scope===runtimeScope){

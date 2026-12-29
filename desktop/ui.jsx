@@ -1,3 +1,4 @@
+import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
 import {publicNotes,timeline,phaseLabel,groupKey as disclosureKey,duration} from './transcript.mjs'
 import {acceptUpdate} from './stream-update.mjs'
@@ -220,7 +221,7 @@ function OperationGroup({m,items,working,changes,locked,run,turnKey,view,setView
     <button className="operation-toggle" aria-expanded={expanded} aria-label={'操作记录 · '+(items.length+notes.length)+' 项'} data-operation-turn={turnKey} onClick={()=>setView(groupKey,!expanded)}>
       <ChevronRight className={expanded?'expanded':''}/><span className="operation-count">{isWorking?waitingPhase:summary||(notes.length?'思考摘要':'操作记录')}</span>
       {!!items.length&&<span className="operation-label">{items.length} 项</span>}
-      {!!skillUses.length&&<span className="operation-skills" title={skillUses.map(x=>(x.source==='project'?'项目 · ':'全局 · ')+(x.name||x.id)).join('；')}><Puzzle/>{skillUses.length}</span>}
+      {!!skillUses.length&&<span className="operation-skills" title={skillUses.map(x=>(x.source==='system'?'系统 · ':x.source==='project'?'项目 · ':'全局 · ')+(x.name||x.id)).join('；')}><Puzzle/>{skillUses.length}</span>}
       {attention&&<span className="operation-critical" title={critical.map(r=>r.status).join('；')+(turnIssue?'；'+turnIssue:'')}><AlertCircle/>{kinds.join(' / ')}</span>}
       {!attention&&(isWorking?<LoaderCircle className="spin operation-icon" aria-label={waitingPhase}/>:active.some(r=>r.receipt)?null:<CheckCircle2 className="operation-icon" role="img" aria-label="已完成"/> )}
     </button>
@@ -328,6 +329,7 @@ function WorkspaceInspector({state,run,close,s,project}){
 }
 
 function SkillsManager({state,run,close}){
+  const [editor,setEditor]=useState(''),[added,setAdded]=useState('')
   const [pending,setPending]=useState(''),[query,setQuery]=useState('')
   const data=state.skills
   const items=data?.items||[],issues=data?.issues||[],instructions=data?.projectInstructions||[],instructionIssues=data?.instructionIssues||[]
@@ -342,10 +344,10 @@ function SkillsManager({state,run,close}){
     try{await run(type,value)}finally{setPending('')}
   }
   useEffect(()=>{
-    const esc=e=>{if(e.key==='Escape')close()}
+    const esc=e=>{if(e.key==='Escape'){if(editor)setEditor('');else close()}}
     document.addEventListener('keydown',esc)
     return()=>document.removeEventListener('keydown',esc)
-  },[])
+  },[editor,close])
   function renderSkillRow(skill){
     const unavailable=skill.available===false||!!skill.shadowed
     return <div className={'skill-row'+(unavailable?' skill-unavailable':'')} data-skill-id={skill.id} key={skill.id}>
@@ -361,17 +363,20 @@ function SkillsManager({state,run,close}){
   function renderSection(source,title,directory){
     const list=filtered.filter(s=>s.source===source)
     return <section className="skill-section" data-skill-source={source}>
-      <div className="skill-section-header"><h3>{title}<span>{list.length}</span></h3><button className="folder-link" data-skill-open-folder={source} disabled={locked||!directory} title={directory||'当前没有技能目录'} onClick={()=>act('openSkillsFolder',source,'folder:'+source)}><FolderOpen/>打开目录</button></div>
-      {list.length?<div className="skill-list">{list.map(renderSkillRow)}</div>:<p className="skill-empty">{q?'没有匹配的技能':source==='project'?'当前项目还没有可列出的技能。':'暂无全局技能。'}</p>}
+      <div className="skill-section-header"><h3>{title}<span>{list.length}</span></h3>{source!=='system'&&<button className="folder-link" data-skill-open-folder={source} disabled={locked||!directory} title={directory||'当前没有技能目录'} onClick={()=>act('openSkillsFolder',source,'folder:'+source)}><FolderOpen/>打开目录</button>}</div>
+      {list.length?<div className="skill-list">{list.map(renderSkillRow)}</div>:<p className="skill-empty">{q?'没有匹配的技能':source==='system'?'暂无内置技能。':source==='project'?'当前项目还没有可列出的技能。':'暂无全局技能。'}</p>}
     </section>
   }
   return <div className="shade"><article id="skills-manage" className="skills-manager" role="dialog" aria-modal="true" aria-labelledby="skills-title">
-    <div className="skills-header"><div><h2 id="skills-title"><Puzzle/>技能与项目指令</h2><p>仅本会话生效{projectVisible?' · 项目同名技能优先':''}</p></div><div className="skills-header-actions">
+    <div className="skills-header"><div><h2 id="skills-title"><Puzzle/>技能与项目指令</h2><p>仅本会话生效{projectVisible?' · 同名项目技能优先于全局技能':''}</p></div><div className="skills-header-actions">
       <button id="skills-refresh" className="icon-btn" aria-label="刷新技能列表" title="刷新技能列表" disabled={locked} onClick={()=>act('skillsRefresh',undefined,'refresh')}><RefreshCw className={pending==='refresh'?'spin':''}/></button><button id="skills-close" className="icon-btn" aria-label="关闭" title="关闭" onClick={close}><X/></button>
     </div></div>
     <div className="skills-toolbar"><div className="skills-search"><Search/><input id="skills-search" aria-label="搜索技能" placeholder="搜索技能" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="icon-btn" title="清除搜索" aria-label="清除搜索" onClick={()=>setQuery('')}><X/></button>}</div>{selectedCount>0&&<span className="skills-selected-count"><CheckCircle2/>{selectedCount} 项已选用于下次任务</span>}</div>
+    <div className="skill-file-actions"><button disabled={locked} aria-expanded={editor==='create'} id="skill-create" onClick={()=>{setAdded('');setEditor(editor==='create'?'':'create')}}><Plus/>创建技能</button><button disabled={locked} aria-expanded={editor==='install'} id="skill-install" onClick={()=>{setAdded('');setEditor(editor==='install'?'':'install')}}><FolderOpen/>安装技能</button>{added&&<span role="status">{added}</span>}</div>
     <div className="skills-content">
+    {editor&&<SkillFileEditor key={state.active+editor} sid={state.active} mode={editor} project={!!data?.projectDirectory} disabled={!!state.busy} close={()=>setEditor('')} onSaved={n=>{setEditor('');setQuery('');setAdded('已保存 · '+n)}}/>}
       {!data&&<p className="skill-empty" role="status">暂无技能信息，可点击刷新。</p>}
+      {renderSection("system","系统内置",null)}
       {projectVisible&&renderSection("project","项目技能",data?.projectDirectory)}
       {renderSection("global","全局技能",data?.globalDirectory)}
       {projectVisible&&<section id="skills-instructions" className="skill-section skill-instructions"><div className="skill-section-header"><h3>项目指令<span>{instructions.length}</span></h3><FilePenLine/></div>

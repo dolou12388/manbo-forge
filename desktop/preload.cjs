@@ -1,6 +1,7 @@
 const {contextBridge,ipcRenderer}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
+  skillFiles:(sid,mode,scope,draft)=>ipcRenderer.invoke('skill-files',sid,mode,scope,draft),
   capture:{
     list:s=>ipcRenderer.invoke('forge-capture','list',s),
     take:(s,{ticket,id})=>ipcRenderer.invoke('forge-capture','take',s,{ticket,id}),

@@ -55,7 +55,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
   const read=(dir,name)=>fs.readFileSync(path.join(root(dir),name),'utf8')
   const exists=(dir,name)=>fs.existsSync(path.join(root(dir),name))
   const ids=()=>state().skills.items.map(x=>x.id)
-  const bodyMarkers=['P51_HELPER_BODY','P51_MANUAL_BODY','P51_UNUSED_BODY','P51_RESOURCE_BODY','P51_GLOBAL_SHADOW_BODY','P51_DISABLED_BODY','P51_INVALID_BODY','P51_REFRESH_TEMP_BODY','P51_BETA_BODY','P51_ROOT_A_SENTINEL','P51_ROOT_B_SENTINEL','P51_NESTED_A_SENTINEL','P51_SIBLING_SENTINEL','P51_EXTERNAL_SECRET_SENTINEL','P51_PROTECTED_SECRET_SENTINEL']
+  const bodyMarkers=['把需求变成一条可观察的验收路径','按层缩小范围','P51_HELPER_BODY','P51_MANUAL_BODY','P51_UNUSED_BODY','P51_RESOURCE_BODY','P51_GLOBAL_SHADOW_BODY','P51_DISABLED_BODY','P51_INVALID_BODY','P51_REFRESH_TEMP_BODY','P51_BETA_BODY','P51_ROOT_A_SENTINEL','P51_ROOT_B_SENTINEL','P51_NESTED_A_SENTINEL','P51_SIBLING_SENTINEL','P51_EXTERNAL_SECRET_SENTINEL','P51_PROTECTED_SECRET_SENTINEL']
   const assertMetadataOnly=()=>{
     const snapshot=JSON.stringify(state().skills)
     for(const sentinel of bodyMarkers)assert.ok(!snapshot.includes(sentinel),'skill metadata leaks body '+sentinel)
@@ -561,12 +561,36 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
   if(phase==='p51-manage'){
     assert.equal(db.active,aid)
     await manager()
+    assert.equal(await js('document.querySelectorAll(\'[data-skill-source="system"] [data-skill-id]\').length'),6)
+    assert.equal(await js('!!document.querySelector(\'[data-skill-open-folder="system"]\')'),false)
     const opened=[]
     shell.openPath=async directory=>{opened.push(directory);return ''}
     await click('[data-skill-open-folder="global"]');await until(()=>opened.length===1,'global folder action')
     await click('[data-skill-open-folder="project"]');await until(()=>opened.length===2,'project folder action')
     const expectedGlobal=fs.realpathSync.native(globalRoot),expectedProject=fs.realpathSync.native(path.join(root('Alpha'),'.agents','skills'))
     assert.deepEqual(opened,[expectedGlobal,expectedProject])
+    // Exercise the actual settings editor and picker/confirmation IPC, with only native dialogs mocked.
+    const originalConfirm=dialog.showMessageBox,originalPick=dialog.showOpenDialog
+    try{
+      let accepted=false,confirmations=[]
+      dialog.showMessageBox=async(_w,opts)=>{assert.equal(opts.defaultId,1);assert.equal(opts.cancelId,1);confirmations.push(opts);return {response:accepted?0:1}}
+      await click('#skill-create');await input('#skill-new-name','fixture-created')
+      await input('#skill-new-description','Fixture use case');await input('#skill-new-body','Local fixture steps')
+      await click('#skill-write-submit');await until(()=>confirmations.length===1,'skill draft cancellation')
+      assert.equal(fs.existsSync(path.join(expectedProject,'fixture-created')),false)
+      assert.equal(await js('document.querySelector("#skill-new-body")?.value'),'Local fixture steps')
+      accepted=true;await click('#skill-write-submit');await until(()=>has('project:fixture-created'),'created skill discovered')
+      let picks=0
+      const folder=skill(root('outside'),'fixture-installed','Synthetic local draft for import','Sample local package')
+      put(folder,'references/example.txt','Non-executable sample')
+      dialog.showOpenDialog=async(_w,opts)=>{assert.deepEqual(opts.properties,['openDirectory']);picks++;return {canceled:false,filePaths:[folder]}}
+      await click('#skill-install')
+      await js('(()=>{const select=document.querySelector("#skill-write-scope");select.value="global";select.dispatchEvent(new Event("change",{bubbles:true}))})()')
+      await click('#skill-write-submit');await until(()=>has('global:fixture-installed'),'installed skill discovered')
+      assert.equal(picks,1);assert.equal(confirmations.length,3);assert.match(confirmations.at(-1).message,/全局技能/)
+      assert.match(confirmations.at(-1).detail,/references\/example\.txt/);assert.ok(fs.existsSync(path.join(expectedGlobal,'fixture-installed','references','example.txt')))
+      console.log('SKILL SETTINGS CREATE CANCEL CONFIRM AND LOCAL FOLDER INSTALL OK')
+    }finally{dialog.showMessageBox=originalConfirm;dialog.showOpenDialog=originalPick}
     assert.equal(has('project:temporary-refresh'),false)
     const added=skill(expectedProject,'temporary-refresh','P51_REFRESH_TEMP_BODY','Temporary refresh fixture')
     assert.equal(has('project:temporary-refresh'),false)
@@ -612,6 +636,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
 
     await send('P51_AUTO');await settled('P51_AUTO_OK')
     assert.ok(answer().skillUses.some(x=>x.id==='project:helper'&&x.method==='model'))
+    assert.ok(answer().skillUses.some(x=>x.id==='system:doctor'&&x.source==='system'&&x.method==='model'))
     assert.ok(answer().tools.some(t=>t.name==='list_skills'&&t.phase==='completed'))
     assert.ok(answer().tools.some(t=>t.name==='read_skill_resource'&&t.phase==='completed'&&t.output.includes('P51_RESOURCE_BODY')))
     assert.equal(item('project:helper').loadedMethod,'model')
@@ -625,19 +650,22 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
 
     await full()
     await send('P51_NESTED')
-    const first=await approval()
-    assert.equal(first.permissionMode,'full');assert.match(first.policyReason,/本地不可信|项目说明/)
-    assert.equal(read('Alpha','src/file.txt'),'ORIGINAL')
+    // Released full-access policy permits an ordinary edit/command after
+    // complete AGENTS.md admission. A compound command outside its allowlist
+    // must still be individually approved; deny that actual pending request.
+    const pendingTerminal=await approval()
+    assert.equal(pendingTerminal.permissionMode,'full');assert.equal(pendingTerminal.kind,'shell')
+    assert.equal(pendingTerminal.detail,"Write-Output 'P51_DENY_CMD'; Get-Location");assert.match(pendingTerminal.policyReason,/分隔符/)
+    assert.equal(read('Alpha','src/file.txt'),'APPROVED_P51')
     const edits=answer().tools.filter(t=>t.name==='edit_file')
     assert.equal(edits.length,2);assert.equal(edits[0].phase,'not_executed');assert.equal(edits[0].approvals?.length||0,0)
     assert.ok(edits[0].output.includes('P51_NESTED_A_SENTINEL'));assert.ok(!edits[0].output.includes('P51_SIBLING_SENTINEL'))
-    await click('#allow')
-    const second=await approval()
-    assert.equal(second.kind,'shell');assert.equal(second.permissionMode,'full');assert.match(second.policyReason,/本地不可信|项目说明/)
     await click('#deny');await settled('P51_NESTED_OK')
     assert.equal(read('Alpha','src/file.txt'),'APPROVED_P51')
-    assert.ok(answer().tools.find(t=>t.name==='edit_file'&&t.phase==='completed').approvals.some(a=>a.method==='manual'&&a.decision==='allowed'))
-    assert.ok(answer().tools.find(t=>t.name==='run_terminal').approvals.some(a=>a.method==='manual'&&a.decision==='denied'))
+    assert.ok(answer().tools.find(t=>t.name==='edit_file'&&t.phase==='completed').approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    const terminals=answer().tools.filter(t=>t.name==='run_terminal')
+    assert.equal(terminals.length,2);assert.ok(terminals[0].phase==='completed'&&terminals[0].output.includes('P51_SAFE_CMD')&&terminals[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
+    assert.ok(terminals[1].phase==='not_executed'&&terminals[1].approvals.some(a=>a.method==='manual'&&a.decision==='denied'))
     assert.deepEqual(answer().instructionUses.map(x=>x.relative),['AGENTS.md','src/AGENTS.md'])
     await manager()
     assert.ok(state().skills.projectInstructions.some(x=>x.relative==='src/AGENTS.md'))
@@ -645,10 +673,10 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await closeManager()
     await send('P51_BAD_READ');await settled('P51_BAD_READ_OK')
     assert.equal(answer().tools.filter(t=>t.name==='read_file'&&t.phase==='failed').length,2)
-    console.log('P51 NESTED FIRST REQUEST BLOCKED, NEW REQUEST APPROVED MANUALLY DESPITE FULL, SAFE TERMINAL DENIED, PROTECTED READS REJECTED OK')
+    console.log('P51 NESTED FIRST REQUEST BLOCKED, SCOPED ROUTINE OPERATIONS APPROVED IN FULL, NONALLOWLISTED COMMAND DENIED, PROTECTED READS REJECTED OK')
 
     assert.equal(state().permission.mode,'full')
-    await send('P51_STOP');await approval()
+    await send('P51_STOP');const stopApproval=await approval();assert.equal(stopApproval.kind,'file');assert.equal(stopApproval.permissionMode,'full')
     assert.equal(await js('document.querySelector("#settings-open").disabled'),false)
     const pending=state().approval.id
     await click('#later');await click('#settings-open');await click('#settings-back')
@@ -663,7 +691,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await click('#return-job');await until(()=>state().approval?.id===pending,'return approval')
     await click('#stop-task');await until(()=>!state().busy,'stop')
     assert.equal(answer().runState,'interrupted');assert.equal(state().permission.mode,'default')
-    assert.ok(!exists('Alpha','stop.txt'));assert.equal(state().approval,undefined)
+    assert.ok(!exists('Alpha','stop-deploy.txt'));assert.equal(state().approval,undefined)
     console.log('P51 BUSY BACKGROUND NAVIGATION, CROSS-SESSION APPROVAL BLOCKED, STOP REVOKES GRANT, NO REPLAY OK')
 
     await select(bid)
@@ -671,39 +699,53 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.equal(item('global:helper').shadowed,false);assert.equal(item('global:off-skill').enabled,true)
     await send('P51_BETA');await settled('P51_BETA_OK')
     await select(cid)
-    assert.ok(ids().every(id=>id.startsWith('global:')));assert.equal(state().skills.projectInstructions.length,0)
+    assert.ok(ids().every(id=>id.startsWith('global:')||id.startsWith('system:')));assert.equal(ids().filter(id=>id.startsWith('system:')).length,6);assert.equal(state().skills.projectInstructions.length,0)
     await manager();await choose('global:global-only',true);await closeManager()
+    // Exercise the real rootless slash picker, not a renderer-supplied skill ID.
+    await js(`(()=>{const e=document.querySelector('textarea[aria-label="输入消息"]');e.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'/verify');e.setSelectionRange(7,7);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('select',{bubbles:true}))})()`)
+    await click('[data-prompt-option="skill"][aria-label$="system:verify"]')
+    await until(()=>js('document.querySelectorAll(".reference-chip").length===1'),'rootless system slash token selected')
     await send('P51_ROOTLESS');await settled('P51_ROOTLESS_OK')
+    assert.ok(session().root&&session().root!==root('alpha')&&session().root!==root('beta'))
+    assert.equal(db.projects.find(p=>p.id===session().projectId)?.automatic,true)
+    assert.ok(!session().pendingDirectory&&fs.existsSync(session().root))
+    assert.ok(ids().every(id=>id.startsWith('global:')||id.startsWith('system:')))
     assert.ok(answer().skillUses.some(x=>x.id==='global:global-only'&&x.method==='manual'))
+    assert.ok(answer().skillUses.some(x=>x.id==='system:verify'&&x.source==='system'&&x.method==='manual'))
+    assert.ok(session().messages.at(-2).references.some(x=>x.kind==='skill'&&x.detail==='system:verify'))
     await action('logout');update();await action('login',other);update()
     assert.equal(db.active,oid);assert.equal(db.profile,profile(other));assert.ok(state().sessions.every(s=>![aid,bid,cid].includes(s.id)))
     assert.equal(item('global:off-skill').enabled,true)
     await send('P51_OTHER_KEY');await settled('P51_OTHER_KEY_OK')
+    assert.ok(session().root&&session().root!==root('alpha')&&session().root!==root('beta'))
+    assert.equal(db.projects.find(p=>p.id===session().projectId)?.automatic,true)
+    assert.ok(!session().pendingDirectory&&fs.existsSync(session().root))
+    assert.ok(ids().every(id=>id.startsWith('global:')||id.startsWith('system:')))
     await action('logout');await action('login',key);update()
     assert.equal(db.profile,profile(key));await select(aid)
     assert.equal(item('global:off-skill').enabled,false);assert.equal(item('project:manual').selected,false)
-    await manager();await choose('project:unused',true);await closeManager()
+    await manager();await choose('project:unused',true);await choose('system:verify',true);await enable('system:simplify',false);await closeManager()
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:manual'&&x.method==='manual')))
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:helper'&&x.method==='model')))
     const persisted=await require('./read-fixture-session.cjs')(store,safeStorage)
     const saved=persisted.sessions.find(x=>x.id===aid)
     assert.ok(saved.skillPrefs.disabled.includes('global:off-skill'))
-    assert.deepEqual(saved.skillPrefs.selected,['project:unused'])
+    assert.deepEqual(saved.skillPrefs.selected,['project:unused','system:verify']);assert.ok(saved.skillPrefs.disabled.includes('system:simplify'))
     assert.equal(persisted.permissionGrant,undefined)
     assert.ok(saved.native)
-    console.log('P51 PROJECT B, ROOTLESS GLOBAL ONLY, OTHER KEY, PERSISTENT PREFERENCES AND PROVENANCE OK')
+    console.log('P51 PROJECT B, ROOTLESS GLOBAL/SYSTEM, OTHER KEY, PERSISTENT PREFERENCES AND PROVENANCE OK')
     app.quit();return
   }
   if(phase==='p51-run2'){
     assert.equal(db.active,aid);assert.equal(item('global:off-skill').enabled,false)
-    assert.equal(item('project:manual').selected,false);assert.equal(item('project:unused').selected,true)
+    assert.equal(item('project:manual').selected,false);assert.equal(item('project:unused').selected,true);assert.equal(item('system:verify').selected,true);assert.equal(item('system:simplify').enabled,false)
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:manual'&&x.method==='manual')))
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:helper'&&x.method==='model')))
-    assert.ok(session().native);assert.ok(!exists('Alpha','stop.txt'))
+    assert.ok(session().native);assert.ok(!exists('Alpha','stop-deploy.txt'))
     await manager();await shot('restart-selection',1240,820);await closeManager()
     await send('P51_PERSIST_SELECTED');await settled('P51_PERSIST_SELECTED_OK')
-    assert.equal(item('project:unused').selected,false);assert.equal(item('project:unused').loadedMethod,'manual')
-    assert.ok(!exists('Alpha','stop.txt'))
+    assert.equal(item('project:unused').selected,false);assert.equal(item('project:unused').loadedMethod,'manual');assert.equal(item('system:verify').loadedMethod,'manual');assert.equal(item('system:verify').selected,false)
+    assert.ok(!exists('Alpha','stop-deploy.txt'))
     console.log('P51 RESTART NO AUTO WORKER/REPLAY, DISABLED AND NEXT SELECTION RESTORED, EXPLICIT SEND CONSUMES SELECTION OK')
     // Remove only this synthetic junction before leaving fixture artifacts.
     fs.unlinkSync(path.join(root('Alpha'),'.agents','skills','helper','references','outside-junction'))

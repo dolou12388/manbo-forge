@@ -2,7 +2,7 @@ import {test,expect} from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {discoverSkills,publicSkillCatalog,loadSkill,readSkillResource,skillLimits} from './skills-catalog.mjs'
+import {discoverFileSkills as discoverSkills,publicSkillCatalog,loadSkill,readSkillResource,skillLimits} from './skills-catalog.mjs'
 
 const tmp=fs.realpathSync.native(os.tmpdir())
 function fixture(){

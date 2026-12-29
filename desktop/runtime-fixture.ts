@@ -1109,7 +1109,8 @@ export function fixtureTransport(){
       const userContext=JSON.stringify(messages.filter(m=>m.role==='user'))
       const latestTool=JSON.stringify(messages.findLast(m=>m.role==='tool')?.content||'')
       const registered=body.tools?.map(t=>t.function?.name)||[]
-      const localMarkers=['P51_ROOT_A_SENTINEL','P51_ROOT_B_SENTINEL','P51_NESTED_A_SENTINEL','P51_MANUAL_BODY','P51_HELPER_BODY','P51_RESOURCE_BODY','P51_UNUSED_BODY','P51_GLOBAL_ONLY_BODY','P51_GLOBAL_SHADOW_BODY','P51_DISABLED_BODY','P51_BETA_BODY']
+      const verifyBody='把需求变成一条可观察的验收路径',doctorBody='按层缩小范围'
+      const localMarkers=[verifyBody,doctorBody,'P51_ROOT_A_SENTINEL','P51_ROOT_B_SENTINEL','P51_NESTED_A_SENTINEL','P51_MANUAL_BODY','P51_HELPER_BODY','P51_RESOURCE_BODY','P51_UNUSED_BODY','P51_GLOBAL_ONLY_BODY','P51_GLOBAL_SHADOW_BODY','P51_DISABLED_BODY','P51_BETA_BODY']
       expect(system.includes('Manbo execution and local guidance boundary'),'P51 app system security policy')
       expect(!localMarkers.some(m=>system.includes(m)),'P51 local guidance never elevated into system message')
       expect(!all.includes('P51_EXTERNAL_SECRET_SENTINEL')&&!all.includes('P51_PROTECTED_SECRET_SENTINEL'),'P51 protected external contents not exposed')
@@ -1131,7 +1132,8 @@ export function fixtureTransport(){
           expect(latestTool.includes('P51_HELPER_BODY')&&!latestTool.includes('P51_GLOBAL_SHADOW_BODY'),'P51 actual helper body')
           return tool('read_skill_resource',{id:'project:helper',path:'references/ref.md'})
         }
-        expect(latestTool.includes('P51_RESOURCE_BODY'),'P51 resource broker body')
+        if(count===4){expect(latestTool.includes('P51_RESOURCE_BODY'),'P51 resource broker body');return tool('load_skill',{id:'system:doctor'})}
+        expect(latestTool.includes(doctorBody)&&!latestTool.includes(verifyBody),'P51 selected system workflow loaded by SDK tool')
         return say('P51_AUTO_OK')
       }
       if(last.includes('P51_PROHIBITED')){
@@ -1160,7 +1162,11 @@ export function fixtureTransport(){
           expect(latestTool.includes('已编辑 src/file.txt'),'P51 after review and approval edited')
           return tool('run_terminal',{command:"Write-Output 'P51_SAFE_CMD'",cwd:'.',timeoutSeconds:10})
         }
-        expect(latestTool.includes('用户拒绝'),'P51 ordinary safe terminal still manually denied with guidance')
+        if(count===4){
+          expect(latestTool.includes('退出码 0')&&latestTool.includes('P51_SAFE_CMD'),'P51 ordinary scoped terminal succeeds in full access after project review')
+          return tool('run_terminal',{command:"Write-Output 'P51_DENY_CMD'; Get-Location",cwd:'.',timeoutSeconds:10})
+        }
+        expect(latestTool.includes('用户拒绝'),'P51 command outside automatic allowlist still manually denied')
         return say('P51_NESTED_OK')
       }
       if(last.includes('P51_BAD_READ')){
@@ -1169,7 +1175,7 @@ export function fixtureTransport(){
         expect(latestTool.includes('操作失败'),'P51 outside workspace read rejected')
         return say('P51_BAD_READ_OK')
       }
-      if(last.includes('P51_STOP'))return tool('write_file',{path:'stop.txt',content:'P51_STOP_MUST_NOT_WRITE'})
+      if(last.includes('P51_STOP'))return tool('write_file',{path:'stop-deploy.txt',content:'P51_STOP_MUST_NOT_WRITE'})
       if(last.includes('P51_BETA')){
         if(count===1){
           expect(userContext.includes('P51_ROOT_B_SENTINEL')&&!all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_MANUAL_BODY')&&!all.includes('P51_OLD_A'),'P51 B scoped native and root context')
@@ -1179,19 +1185,19 @@ export function fixtureTransport(){
         return say('P51_BETA_OK')
       }
       if(last.includes('P51_ROOTLESS')){
-        expect(userContext.includes('P51_GLOBAL_ONLY_BODY')&&!all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_ROOT_B_SENTINEL'),'P51 rootless manual global body')
-        expect(registered.includes('list_skills')&&registered.includes('load_skill')&&registered.includes('read_skill_resource')&&!registered.includes('project_instructions')&&!registered.includes('read_file')&&!registered.includes('run_terminal'),'P51 rootless has only guidance broker tools')
+        expect(userContext.includes('MANBO_USER_REFERENCES_V1')&&userContext.includes('system:verify')&&userContext.includes('P51_GLOBAL_ONLY_BODY')&&userContext.includes(verifyBody)&&!all.includes('P51_ROOT_A_SENTINEL')&&!all.includes('P51_ROOT_B_SENTINEL'),'P51 rootless manual global body')
+        expect(registered.includes('list_skills')&&registered.includes('load_skill')&&registered.includes('read_skill_resource')&&registered.includes('project_instructions')&&registered.includes('read_file')&&registered.includes('run_terminal'),'P51 new independent chat materialized its own default workspace')
         return say('P51_ROOTLESS_OK')
       }
       if(last.includes('P51_OTHER_KEY')){
         expect(all.includes('P51_OTHER_ACCOUNT_ONLY')&&!all.includes('P51_OLD_A')&&!all.includes('P51_MANUAL_BODY')&&!all.includes('P51_ROOT_A_SENTINEL'),'P51 API key native isolation')
-        expect(!registered.includes('project_instructions')&&!registered.includes('read_file'),'P51 other key rootless boundary')
+        expect(registered.includes('project_instructions')&&registered.includes('read_file'),'P51 other key materialized independent default workspace')
         if(count===1)return tool('list_skills',{query:'off-skill'})
         expect(latestTool.includes('global:off-skill'),'P51 disabled preference did not cross API key')
         return say('P51_OTHER_KEY_OK')
       }
       if(last.includes('P51_PERSIST_SELECTED')){
-        expect(userContext.includes('P51_UNUSED_BODY')&&userContext.includes('P51_ROOT_A_SENTINEL'),'P51 selected next-turn persisted and loaded after restart')
+        expect(userContext.includes('P51_UNUSED_BODY')&&userContext.includes(verifyBody)&&userContext.includes('P51_ROOT_A_SENTINEL'),'P51 selected next-turn persisted and loaded after restart')
         return say('P51_PERSIST_SELECTED_OK')
       }
       throw Error('unknown P51 fixture prompt')

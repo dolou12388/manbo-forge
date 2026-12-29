@@ -366,6 +366,22 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .skills-header h2{font-size:17px}
 .skills-header h2 svg{color:#747c70}
 .skills-header p{color:#737971;font-size:12px;line-height:1.5;margin:5px 0 0}
+.skill-file-actions,.skill-file-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.skill-file-actions{padding:8px 22px 4px}
+.pref-content .skill-file-actions{padding-inline:0}
+.skill-file-actions button,.skill-file-buttons button{display:inline-flex;align-items:center;gap:5px;background:var(--paper,#fff);color:inherit;border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12px}
+.skill-file-actions svg{width:14px;height:14px}.skill-file-actions span{font-size:12px;color:#61775c}
+.skill-file-editor{margin:6px 0 14px}
+.skill-file-editor fieldset{display:grid;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;margin:0}
+.skill-file-editor legend{padding:0 5px;font-size:13px;font-weight:600}
+.skill-file-editor label{display:flex;flex-direction:column;gap:3px;color:inherit;font-size:12px;min-width:0}
+.skill-file-editor input,.skill-file-editor textarea,.skill-file-editor select{font:inherit;color:inherit;border:1px solid var(--line);background:var(--paper,#fff);border-radius:6px;padding:5px 8px;min-width:0;width:100%;box-sizing:border-box}
+.skill-file-editor textarea{resize:vertical;min-height:58px;max-height:25vh}
+.skill-file-editor [role=alert]{color:#974110;font-size:12px}
+.skill-file-first{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.skill-file-first label{flex:1 1 120px}
+.skill-file-buttons{justify-content:flex-end}
+.skill-file-buttons button[type=submit]{background:#2b4235;color:white}
 .skills-header-actions{display:flex;gap:4px}
 .skills-header-actions svg{color:#697066}
 .skills-toolbar{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:0 22px 12px;border-bottom:1px solid var(--line);flex-shrink:0}
@@ -1428,3 +1444,10 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .turn-fault p,.turn-fault pre{overflow-wrap:anywhere;white-space:pre-wrap}.turn-fault pre{max-height:14rem;overflow:auto}.turn-fault details{margin-top:5px}.turn-fault summary{cursor:pointer}.turn-fault small{margin-inline-start:8px}
 @media(max-width:900px){.operation-mode{padding-inline:4px}.operation-mode>span{display:none}}
 @media(prefers-reduced-motion:reduce){.operation-group .spin,.working .spin{animation:none}.operation-group svg{transition:none}}
+
+/* The skills page uses the actual remaining settings panel, not viewport-height guesses. */
+.pref-scroll.skills-page{min-height:0;overflow:hidden}
+.skills-page .pref-content{height:100%;min-height:0;display:flex;flex-direction:column;padding-top:40px;padding-bottom:24px}
+.skills-page .skills-manager{flex:1 1 auto;min-height:0;max-height:none;overflow:hidden}
+.skills-page .skills-content{min-height:0;overflow-y:auto}
+@media(max-width:780px){.skills-page .pref-content{padding-top:14px;padding-bottom:12px}}

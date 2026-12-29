@@ -56,7 +56,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
           <button id={id+'-open'} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)} title={label}><Icon/><span>{label}</span></button></React.Fragment>)}
       </div>
     </nav>
-    <div className="pref-scroll" key={page}><div className="pref-content">
+    <div className={"pref-scroll"+(page==="skills"?" skills-page":"")} key={page}><div className="pref-content">
       {page==='profile'&&<section className="pref-profile">
         <Avatar name={state.account}/><h1>{state.account||'API Key'}</h1>
         <p>{state.account?'ManboAPI 账户':'密钥登录'}</p>

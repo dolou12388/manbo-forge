@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
+import {systemSkillMetadata,isSystemSkill,systemSkillText} from './system-skills.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 
 // Agent Skills specification: https://agentskills.io/specification
@@ -321,6 +322,24 @@ function metadataFrom(boundary,folder){
   return {name:values.name,description:values.description}
 }
 
+// Install/creation use exactly the runtime parser before publishing any file.
+export function inspectSkillDocument(bytes,folder){
+  requireSkill(Buffer.isBuffer(bytes)&&bytes.length<=skillLimits.skillBytes,'技能文件超过读取上限')
+  const boundary=headerBoundary(bytes.subarray(0,skillLimits.headerBytes),bytes.length<=skillLimits.headerBytes)
+  requireSkill(boundary,'技能元数据超过读取上限')
+  const metadata=metadataFrom(boundary,folder),body=decode(bytes.subarray(boundary.bodyOffset),'技能正文')
+  requireSkill(!!body.trim(),'技能正文不能为空')
+  return {...metadata,body}
+}
+export function readInstallFile(root,relative){
+  const primary=relative==='SKILL.md',limit=primary?skillLimits.skillBytes:skillLimits.resourceBytes
+  requireSkill(primary||!relative.split('/').some(part=>secretResourceName.test(part)),'不允许安装受保护的凭证文件')
+  return checkedFile(root,relative,limit,(fd,identity)=>{
+    const bytes=readExact(fd,identity.size,limit)
+    decode(bytes,'技能文件')
+    return bytes
+  }).result
+}
 function sourceDirectory(source,requestedRoot){
   if(!requestedRoot)return null
   let root
@@ -403,7 +422,7 @@ function discoverSource(catalog,source,requestedRoot){
     }catch(err){addIssue(catalog,source,name,failMessage(err,'技能文件无法安全访问'))}
   }
 }
-export function discoverSkills(globalRoot,projectRoot=''){
+export function discoverFileSkills(globalRoot,projectRoot=''){
   const catalog={skills:[],issues:[],_projectRoot:projectRoot||''}
   discoverSource(catalog,'global',globalRoot)
   discoverSource(catalog,'project',projectRoot)
@@ -412,6 +431,13 @@ export function discoverSkills(globalRoot,projectRoot=''){
     entry.shadowed=true;entry.effective=false
   }
   catalog.skills.sort((a,b)=>a.name===b.name?(a.source==='project'?-1:1):a.name<b.name?-1:1)
+  return catalog
+}
+// System entries lead both the picker and bounded model catalog. They cannot
+// shadow or be shadowed through a path: loading requires the exact source ID.
+export function discoverSkills(globalRoot,projectRoot=''){
+  const catalog=discoverFileSkills(globalRoot,projectRoot)
+  catalog.skills.unshift(...systemSkillMetadata)
   return catalog
 }
 function redactLocalPaths(text,ref){
@@ -439,6 +465,9 @@ function effectiveSkill(catalog,id){
   requireSkill(matches.length===1,'未找到当前技能目录中的技能')
   const skill=matches[0]
   requireSkill(skill.effective===true&&skill.shadowed!==true,'同名项目技能已覆盖此全局技能')
+  if(skill.source==='system'){
+    requireSkill(isSystemSkill(skill),'系统技能标识无效');return skill
+  }
   requireSkill(validName(skill.name)&&['project','global'].includes(skill.source)&&
     skill.id===skill.source+':'+skill.name,'技能标识无效')
   return skill
@@ -474,6 +503,7 @@ function validateHeader(boundary,skill){
 }
 export function loadSkill(catalog,id){
   const skill=effectiveSkill(catalog,id)
+  if(skill.source==='system')return systemSkillText(skill)
   const {root,relative}=revalidate(skill)
   const checked=checkedFile(root,relative,skillLimits.skillBytes,(fd,identity)=>{
     const bytes=readExact(fd,identity.size,skillLimits.skillBytes)
@@ -487,6 +517,7 @@ export function loadSkill(catalog,id){
 }
 export function readSkillResource(catalog,id,relative){
   const skill=effectiveSkill(catalog,id)
+  requireSkill(skill.source!=='system','系统技能为内置指引，没有附加资源')
   requireSkill(typeof relative==='string'&&relative.length>0&&relative.length<=512&&relative.split(/[\\/]/).length<=12&&
     !relative.split(/[\\/]/).some(part=>secretResourceName.test(part))&&relative.toLowerCase()!=='skill.md','技能资源路径无效或属于受保护的凭证文件')
   const current=revalidate(skill)

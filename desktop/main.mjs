@@ -44,6 +44,7 @@ import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,re
 import {captureVerificationIntent} from './verification-intent.mjs'
 import {manualTurnReason,permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
 import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
+import {changeSkillFiles} from './skill-files.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
 import {ComposerReferences,referenceScope,referencePayload,checkReferenceSend,commandReferences} from './composer-references.mjs'
 import {editMode,editedText,pendingEditScope} from './message-edit.mjs'
@@ -3324,6 +3325,35 @@ ipcMain.handle('forge-artifacts',async(event,op,sessionId,payload)=>{
     // Never bubble up OS errors, canonical paths, raw file bytes or URLs.
     return {error:msg.length<100&&/^[\p{Script=Han}A-Za-z0-9 ，、。：；（）/·]+$/u.test(msg)?msg:'成果暂不可用，请核对文件、版本和当前项目'}
   }
+})
+// Native user gesture + explicit confirmation for every install, including full-access sessions.
+let skillFilesBusy=false
+ipcMain.handle('skill-files',async(event,sid,mode,scope,draft)=>{
+  if(!trustedMedia(event.sender,event.senderFrame)||sid!==db.active)return {error:'技能请求来源无效'}
+  if(skillFilesBusy||changing||nativeDialogs||jobs.size)return {error:'请等待当前操作结束'}
+  skillFilesBusy=true
+  try{
+    const s=active(),renderer=event.senderFrame
+    const context=()=>{
+      if(!trustedMedia(event.sender,renderer)||sid!==db.active||active()!==s||changing||nativeDialogs||jobs.size||!mediaIdentity())return null
+      const p=projectFor(db,s)
+      return {identity:JSON.stringify([mediaIdentity(),mediaEpoch,rendererScope]),globalRoot:globalSkillRoot,
+        projectRoot:p&&!p.archived&&!s.pendingDirectory?s.root||'':'',
+        protectedRoots:[store,app.getAppPath(),path.dirname(process.execPath),process.resourcesPath].filter(Boolean)}
+    }
+    const result=await changeSkillFiles({mode,scope,draft,context,
+      pick:async()=>{const r=await trustedDialog('showOpenDialog',win,{title:'选择包含 SKILL.md 的技能目录',properties:['openDirectory']});return !r.canceled&&r.filePaths.length===1?r.filePaths[0]:''},
+      confirm:async({name,description,resources,target,scope,mode})=>{
+        const label=mode==='create'?'创建':'安装'
+        const r=await trustedDialog('showMessageBox',win,{type:'question',buttons:[label,'取消'],defaultId:1,cancelId:1,noLink:true,
+          message:label+(scope==='global'?'全局技能':'项目技能')+' '+name+'？',
+          detail:[description,'位置：'+target,'文件：'+['SKILL.md',...resources].join('、')].join('\n\n')})
+        return r.response===0
+      }})
+    if(!result.canceled){guidanceFrame(s,true);update()}
+    return result
+  }catch(err){return {error:err?.code?'技能文件无法安全读写，请检查目录后重试':redactString(String(err?.message||'技能保存失败'),[db.key,db.account?.refresh]).slice(0,180)}}
+  finally{skillFilesBusy=false}
 })
 ipcMain.handle('composer-references',async(event,op,sessionId,payload)=>{
   if(!win||event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href||sessionId!==db.active)return {error:'引用请求来源无效'}

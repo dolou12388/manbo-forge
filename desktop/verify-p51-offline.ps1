@@ -21,7 +21,7 @@ try{
   $null=$p.Handle
   if(!$p.WaitForExit(300000)){$p.Kill();Get-Content -Encoding UTF8 -LiteralPath $stdout,$stderr;throw "P51 timeout $phase; logs $dir"}
   $p.Refresh();Get-Content -Encoding UTF8 -LiteralPath $stdout,$stderr
-  $mark=switch($phase){'p51-seed'{'P51 SYNTHETIC SCHEMA5 PROJECTS AND SKILL FIXTURES SEED OK'} 'p51-manage'{'P51 MANAGEMENT OPEN CONTROLLED FOLDERS, REFRESH ADD/REMOVE AND CLEAR STALE SELECTION OK'} 'p51-run1'{'P51 PROJECT B, ROOTLESS GLOBAL ONLY, OTHER KEY, PERSISTENT PREFERENCES AND PROVENANCE OK'} 'p51-run2'{'MANBO P51 OFFLINE UI PASS'}}
+  $mark=switch($phase){'p51-seed'{'P51 SYNTHETIC SCHEMA5 PROJECTS AND SKILL FIXTURES SEED OK'} 'p51-manage'{'P51 MANAGEMENT OPEN CONTROLLED FOLDERS, REFRESH ADD/REMOVE AND CLEAR STALE SELECTION OK'} 'p51-run1'{'P51 PROJECT B, ROOTLESS GLOBAL/SYSTEM, OTHER KEY, PERSISTENT PREFERENCES AND PROVENANCE OK'} 'p51-run2'{'MANBO P51 OFFLINE UI PASS'}}
   if($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $stdout -SimpleMatch $mark -Quiet)){throw "P51 failed $phase exit=$($p.ExitCode); logs $dir"}
   Start-Sleep -Milliseconds 400
  }

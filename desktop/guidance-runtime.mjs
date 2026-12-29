@@ -7,7 +7,7 @@ import {redactString,redactValue} from './runtime-state.mjs'
 export const guidanceTools=['list_skills','load_skill','read_skill_resource','project_instructions']
 export const guidanceLimits=Object.freeze({manual:3,loads:4,resources:8,bytes:64*1024,catalogBytes:8*1024,catalogItems:20,prefs:128})
 const L=guidanceLimits
-const validID=id=>typeof id==='string'&&/^(?:global|project):[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)&&id.length<=73
+const validID=id=>typeof id==='string'&&/^(?:system|global|project):[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)&&id.length<=73
 const uniq=(values,max)=>[...new Set(Array.isArray(values)?values.filter(validID):[])].slice(0,max)
 const effective=item=>!!item&&!item.shadowed&&item.effective!==false
 const find=(catalog,id)=>catalog.skills.find(x=>x.id===id)
