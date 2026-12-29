@@ -11,12 +11,16 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   let id=101,version=1,models=[],revoked=[],opened=0,failRevoke=false,slowRefresh=false,startedRefresh,failKeyBill=false
   const localDay=offset=>{const d=new Date();d.setDate(d.getDate()-offset);d.setHours(12,0,0,0);return {seconds:Math.floor(d.getTime()/1000),key:[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}}
   const aDay=localDay(2),bDay=localDay(3),keyDay=localDay(4),unknownDay=localDay(1)
-  let posted=0,ref,credited=false
+  let posted=0,ref,credited=false,shop='https://8.8.8.8/store-v1'
+  const shops=[]
   const billingCalls=[]
   const issued=()=>({access_token:'mba_'+String(version).repeat(52),refresh_token:String(version+1).repeat(52),expires_in:1800,user_id:id,username:'fixture-'+id})
   const auth=()=>issued().access_token
   const key='offline-fixture-key';const keyId='key-'+require('node:crypto').createHash('sha256').update(key).digest('hex')
-  shell.openExternal=async url=>{assert.equal(url,'https://manbo.cloud/api/agent/authorize');opened++}
+  shell.openExternal=async url=>{
+    if(url==='https://manbo.cloud/api/agent/authorize'){opened++;return}
+    assert.equal(url,shop);shops.push(url)
+  }
   global.fetch=async(url,opt)=>{
     assert.equal(new URL(url).origin,'https://api.manbo.cloud')
     assert.equal(opt.redirect,'error')
@@ -44,7 +48,7 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
       assert.equal(header,'Bearer '+auth())
       if(id===101)return new Response('',{status:404})
       if(route.endsWith('/gifts'))return Response.json({total:0,recent:[]})
-      return Response.json({user_id:id,enable_redemption:true,allow_redeem:true,quota:credited?1500000:500000})
+      return Response.json({user_id:id,enable_redemption:true,allow_redeem:id!==303,topup_link:shop,quota:credited?1500000:500000})
     }
     if(route.startsWith('/api/agent/redeem')){
       assert.equal(header,'Bearer '+auth())
@@ -153,8 +157,15 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'&&s.id!==aId))
   await wallet()
   const {dialog}=require('electron'),show=dialog.showMessageBox
-  const scope=state().rendererScope
+  let scope=state().rendererScope
   try{
+    shop='https://8.8.8.8/store-v2'
+    await action('shop',{scope});assert.deepEqual(shops,[shop])
+    shop='';await assert.rejects(action('shop',{scope}),/商城地址暂不可用/)
+    assert.equal(shops.length,1)
+    dialog.showMessageBox=async()=>({response:0})
+    await action('redeem',{scope,code:'c'.repeat(32)})
+    assert.equal(posted,0);assert.ok(!db.walletRequests?.[db.profile])
     dialog.showMessageBox=async(_,options)=>{
       assert.ok(options.message.includes('fixture-202'))
       assert.equal(options.defaultId,0)
@@ -164,18 +175,33 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
     assert.equal(state().bill.checking,true)
     assert.equal(state().bill.result.state,'unknown')
     assert.equal(db.walletRequests[db.profile],ref)
+    assert.equal(state().bill.pendingReceipt,ref)
+    const disk=await require('./read-fixture-session.cjs')(store,safeStorage)
+    assert.equal(disk.walletRequests[db.profile],ref)
+    assert.ok(!JSON.stringify(disk).includes('c'.repeat(32)))
     assert.ok(!JSON.stringify(db).includes('c'.repeat(32)))
+    await logout()
+    id=303;version=6;await browserSignIn();await wallet()
+    assert.equal(state().bill.checking,false);assert.equal(state().bill.pendingReceipt,null)
+    assert.equal(state().bill.wallet.allowed,false)
+    assert.ok(!JSON.stringify(state()).includes(ref))
+    await assert.rejects(action('receipt',{scope}),/请刷新当前账号账单/)
+    await assert.rejects(action('redeem',{scope:state().rendererScope,code:'c'.repeat(32)}),/授权和兑换码/)
+    await logout()
+    id=202;version=4;await browserSignIn();await wallet();scope=state().rendererScope
+    assert.equal(state().bill.checking,true);assert.equal(state().bill.pendingReceipt,ref)
     await action('receipt',{scope})
     assert.equal(state().bill.balance,'¥3.00')
     assert.equal(state().bill.result.text,'已到账 ¥2.00')
     assert.equal(state().bill.checking,false)
+    assert.equal(state().bill.pendingReceipt,null)
     assert.equal(posted,1)
-    console.log('OFFLINE ACCOUNT CONFIRMATION, LOST RESPONSE, RECEIPT AND BALANCE OK')
+    console.log('OFFLINE ACCOUNT CONFIRMATION, LIVE CONFIG SHOP REFRESH, GRANT ISOLATION, ENCRYPTED RECEIPT RECOVERY AND BALANCE OK')
   }finally{dialog.showMessageBox=show}
   failRevoke=true
   await logout()
   assert.match(state().warning,/远程撤销失败/)
-  assert.deepEqual(revoked,[101,202])
+  assert.deepEqual(revoked,[101,202,303,202])
   console.log('SECOND ACCOUNT ISOLATION, UNCONFIRMED REVOKE WARNING OK')
 
   await js('document.querySelector("#manual").click()')

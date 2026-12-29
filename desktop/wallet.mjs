@@ -7,6 +7,8 @@ const path='/api/agent/'
 const amount=n=>Number.isSafeInteger(n)&&n>0
 const sources=new Map([['first_login','首次登录'],['streak','连续使用'],['qqbot_binding','QQbot 绑定']])
 const requestId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const noWriteErrors=new Map([[400,new Set(['invalid_request'])],[401,new Set(['invalid_grant'])],[403,new Set(['consent_required','disabled','invalid_scope'])],[429,new Set(['rate_limited','too_many_requests'])]])
+export const pendingReceipt=(db,owner)=>requestId.test(db.walletRequests?.[owner])?db.walletRequests[owner]:null
 const code=/^[0-9a-f]{32}$/i
 function price(n,bill){
   const c=bill?.usage?.currency
@@ -38,7 +40,8 @@ export async function walletSummary(key,id,bill,send=fetch){
   if(g.status==='fulfilled'){
     const x=g.value
     result.gifts=history(x.recent,bill,true)
-    if(amount(x.totals?.first_login))result.first=price(x.totals.first_login,bill)
+    result.bySource=Array.from(sources,([source,label])=>({source,label,quota:x.totals?.[source]}))
+      .filter(item=>amount(item.quota)).map(({source,label,quota})=>({source,label,price:price(quota,bill)}))
     if(amount(x.total))result.total=price(x.total,bill)
     if(amount(x.days)&&x.days<=366&&Number.isInteger(x.progress)&&x.progress>=0&&x.progress<=x.days&&amount(x.next_quota)){
       result.streak={days:x.days,progress:x.progress,today:x.today===true,next:price(x.next_quota,bill)}
@@ -75,6 +78,7 @@ export async function transact({db,save,bill,confirm,send=fetch,valid},op,input)
     if(!bill?.wallet?.enabled||!bill.wallet.allowed||typeof input!=='string'||!code.test(input))throw Error('请检查授权和兑换码')
     if(!await confirm(db.account.user))return
     if(!valid()||key!==db.key)throw Error('账户已变化，请重新确认')
+    if(rows[owner])throw Error('请先核对上次兑换结果')
     ref=randomUUID()
     rows[owner]=ref
     if(!await save(true)){rows[owner]=null;throw Error('无法保存请求编号，未提交兑换')}
@@ -86,7 +90,8 @@ export async function transact({db,save,bill,confirm,send=fetch,valid},op,input)
   try{
     result=await request(path+(op==='redeem'?'redeem':'redeem/receipt'),{key,body,send})
   }catch(e){
-    if(op==='redeem'&&[400,401,403,429].includes(e.status)){
+    // A status alone (including an HTML error from an intermediary) is not a receipt.
+    if(op==='redeem'&&noWriteErrors.get(e.status)?.has(e.code)){
       rows[owner]=null
       return {state:'denied',text:e.status===429?'请求过于频繁，请稍后再试':'兑换未获授权，请刷新账单并核对登录状态'}
     }

@@ -10,7 +10,7 @@ test('wallet projects only approved fields, consumption stays separate, old gate
   const data=await walletSummary(key,user_id,bill,async url=>Response.json(url.endsWith('wallet')?{...wallet,recent:[row]}:{totals:{first_login:1500000},total:1500000,recent:[row],days:7,progress:3,today:true,next_quota:500000}))
   expect(data.gifts[0].label).toBe('首次登录')
   expect(data.receipts[0].label).toBe('兑换码')
-  expect(data.first).toBe('¥3.00')
+  expect(data.bySource).toEqual([{source:'first_login',label:'首次登录',price:'¥3.00'}])
   expect(data.total).toBe('¥3.00')
   expect(bill.balance).toBe('¥1.00')
   expect(JSON.stringify(data)).not.toContain('not displayed')
@@ -53,6 +53,28 @@ test('no submission on cancellation, local failure, invalid context or missing c
   ctx.bill.wallet.allowed=false
   await expect(transact(ctx,'redeem',input)).rejects.toThrow()
   expect(posts).toBe(0)
+})
+test('two overlapping human confirmations still create at most one redemption',async()=>{
+  const ctx=make(),resolvers=[]
+  let posts=0
+  ctx.confirm=()=>new Promise(resolve=>resolvers.push(resolve))
+  ctx.send=async()=>{posts++;throw Error('lost response')}
+  const first=transact(ctx,'redeem',input),second=transact(ctx,'redeem',input)
+  resolvers.forEach(resolve=>resolve(true))
+  const outcome=await Promise.allSettled([first,second])
+  expect(posts).toBe(1)
+  expect(outcome.filter(x=>x.status==='rejected')).toHaveLength(1)
+  expect(ctx.db.walletRequests[owner]).toMatch(/^[0-9a-f-]{36}$/)
+})
+test('opaque HTTP errors retain the original receipt; a recognized pre-write denial can clear it',async()=>{
+  const ctx=make()
+  ctx.send=async()=>new Response('edge unavailable',{status:403})
+  expect((await transact(ctx,'redeem',input)).state).toBe('unknown')
+  expect(ctx.db.walletRequests[owner]).toMatch(/^[a-f0-9-]{36}$/)
+  const denied=make()
+  denied.send=async()=>Response.json({error:'consent_required'},{status:403})
+  expect((await transact(denied,'redeem',input)).state).toBe('denied')
+  expect(denied.db.walletRequests[owner]).toBeNull()
 })
 test('shop re-fetches current public HTTPS URL, rejects mixed DNS and credential URLs',async()=>{
   let target='https://shop.example.org/buy',calls=0

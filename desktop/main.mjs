@@ -1,4 +1,4 @@
-import {walletSummary,shopTarget,transact} from './wallet.mjs'
+import {walletSummary,shopTarget,transact,pendingReceipt} from './wallet.mjs'
 import {registerTextEditContextMenu} from './edit-context-menu.mjs'
 import {distribution,isInstallerFixture,isUpdateFixture,LEGACY_IDENTITY,BRAND_NAME} from './release-policy.mjs'
 import {createUpdates} from './update-runtime.mjs'
@@ -835,7 +835,8 @@ async function readWallet(){
   const current=await billing(key,account)
   if(account){
     current.wallet=await walletSummary(key,account.id,current)
-    current.checking=!!db.walletRequests?.[profile]
+    current.pendingReceipt=pendingReceipt(db,profile)
+    current.checking=!!current.pendingReceipt
   }
   if(db.profile!==profile||db.key!==key)throw Error('账号已变化，请刷新账单')
   return current
@@ -3097,7 +3098,8 @@ async function action(type,value){
         if(result.state==='credited'||result.state==='unknown'){
           try{bill=await readWallet()}catch{bill={...bill,balance:'请刷新余额'}}
         }
-        bill={...bill,result,checking:!!db.walletRequests?.[owner]}
+        const receipt=pendingReceipt(db,owner)
+        bill={...bill,result,checking:!!receipt,pendingReceipt:receipt}
       }
     }
     else if(type==='billing'||type==='refresh'){

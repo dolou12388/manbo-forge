@@ -19,7 +19,7 @@ ipcMain.handle('action',async(_,type,value,owner)=>{
  }
  if(type==='redeem'||type==='receipt'){
   assert.equal(value.code,type==='redeem'?'a'.repeat(32):undefined)
-  state.bill={...nextBill,checking:type==='redeem'}
+  state.bill={...nextBill,checking:type==='redeem',pendingReceipt:type==='redeem'?'0d9de145-2ac9-4227-b757-5441a4c26350':null}
   return {state:snap()}
  }
  throw Error('Unexpected synthetic operation '+type)
@@ -45,7 +45,7 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  const raw=[{created_at:Math.floor(now/1000)-1,prompt_tokens:40,completion_tokens:10,quota:500000},{created_at:Math.floor(now/1000)-1,prompt_tokens:60,completion_tokens:20,quota:250000},{created_at:Math.floor((now-3*86400000)/1000),prompt_tokens:3,completion_tokens:9,quota:10000}]
  const bill=(rows,scope='account',settings=currency,balance='¥98.50')=>({balance,used:'¥1.50',items:rows.map(row=>({time:row.created_at*1000,model:'fixture-gpt',price:'示例金额',input:row.prompt_tokens??null,output:row.completion_tokens??null})),usage:usageLedger(rows,settings,scope,now)})
  nextBill=bill(raw)
- nextBill.wallet={enabled:true,allowed:true,shop:true,first:'¥1.50',total:'¥8.50',streak:{days:7,progress:4,today:true,next:'¥1.00'},gifts:[{time:now,label:'QQbot 绑定',price:'¥2.00'}],receipts:[{time:now,label:'兑换码',price:'¥6.50'}]}
+ nextBill.wallet={enabled:true,allowed:true,shop:true,bySource:[{source:'first_login',label:'首次登录',price:'¥1.50'},{source:'streak',label:'连续使用',price:'¥5.00'},{source:'qqbot_binding',label:'QQbot 绑定',price:'¥2.00'}],total:'¥8.50',streak:{days:7,progress:4,today:true,next:'¥1.00'},gifts:[{time:now,label:'QQbot 绑定',price:'¥2.00'}],receipts:[{time:now,label:'兑换码',price:'¥6.50'}]}
  const preload=path.join(out,'ui-preload.cjs')
  fs.writeFileSync(preload,`const {contextBridge,ipcRenderer}=require('electron')
  contextBridge.exposeInMainWorld('manbo',{invoke:(...args)=>ipcRenderer.invoke('action',...args),subscribe:fn=>{const h=(_,v)=>fn(v);ipcRenderer.on('state',h);return()=>ipcRenderer.removeListener('state',h)}})`,{flag:'wx'})
@@ -57,6 +57,7 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  assert.ok((await contents('.wallet')).includes('¥98.50'));assert.equal(await js('document.querySelectorAll(".ledger tbody tr").length'),3)
  assert.equal(await js('document.querySelector(".wallet-topup input").type'),'password')
  assert.ok((await contents('.wallet-rewards')).includes('4 / 7'))
+ assert.deepEqual(await js('Array.from(document.querySelectorAll(".wallet-gift-totals dd"),e=>e.textContent)'),['¥1.50','¥5.00','¥2.00'])
  await click('.wallet-tabs button:nth-child(2)');assert.ok((await contents('.ledger')).includes('QQbot 绑定'))
  await click('.wallet-tabs button:nth-child(3)');assert.ok((await contents('.ledger')).includes('兑换码'))
  await click('.wallet-tabs button:first-child')
@@ -77,6 +78,9 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  await until(()=>js('!'+node('.wallet-topup .primary')+'.disabled'),'complete code')
  for(const type of ['keyDown','char','keyUp'])win.webContents.sendInputEvent({type,keyCode:'Enter'})
  await until(async()=>(await contents('.wallet-topup')).includes('核对结果'),'keyboard submit')
+ await click('.wallet-receipt-ref summary')
+ await js(node('.wallet-receipt-ref input')+'.focus()')
+ assert.deepEqual(await js('(()=>{const i=document.querySelector(".wallet-receipt-ref input");return [i.readOnly,i.value.length,i.selectionEnd-i.selectionStart]})()'),[true,36,36])
  await click('.wallet-topup .wallet-row button')
  await until(()=>has('.wallet-topup input'),'receipt checked')
  assert.equal(await js(node('.wallet-topup input')+'.value'),'')

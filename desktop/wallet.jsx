@@ -9,7 +9,7 @@ function Rewards({data}){
   if(!s&&!data.total)return null
   return <div className="wallet-rewards">
     <div className="wallet-row"><Gift/><strong>账户奖励</strong>{data.total&&<span>累计赠送 {data.total}</span>}</div>
-    {data.first&&<small>首次登录已领取 {data.first}</small>}
+    {!!data.bySource?.length&&<dl className="wallet-gift-totals">{data.bySource.map(({source,label,price})=><div key={source}><dt>{label}</dt><dd>{price}</dd></div>)}</dl>}
     {s&&<><div className="wallet-row"><span>连续使用 {s.progress} / {s.days} 天</span><span>达标奖励 {s.next}</span></div>
       <progress aria-label="连续使用进度" value={s.progress} max={s.days}/>
       <small>{s.today?'今天已达标':'今天尚未达标'} · 按北京时间结算</small></>}
@@ -61,6 +61,10 @@ export function Wallet({state,run,close}){
             <input aria-label="兑换码" autoComplete="off" spellCheck={false} type="password" placeholder="粘贴兑换码" value={code} onChange={e=>edit(e.target.value)} disabled={pending}/>
             <button type="submit" className="primary" disabled={pending||!ready}>兑换额度</button>
           </form>:null}
+          {bill.checking&&bill.pendingReceipt&&<details className="wallet-receipt-ref"><summary>人工核对</summary>
+            <small>仍未查到结果？请将请求编号交给管理员，不要发送兑换码。</small>
+            <input aria-label="原兑换请求编号" value={bill.pendingReceipt} readOnly onFocus={e=>e.target.select()}/>
+          </details>}
           {!bill.checking&&w.allowed&&code&&!ready&&<small>请输入完整的 32 位兑换码</small>}
           {w.allowed===false&&<small>请退出并重新登录，在授权页勾选允许此设备兑换额度。</small>}
           {w.shop&&<button className="wallet-shop" disabled={pending} onClick={()=>act('shop')}>兑换码商城<ArrowUpRight/></button>}
