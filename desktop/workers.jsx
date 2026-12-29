@@ -2,6 +2,8 @@ import React,{useState,useRef,useEffect} from 'react'
 import {createPortal} from 'react-dom'
 import {GitBranch,X} from 'lucide-react'
 
+const integrations={unmerged:'未合并',pending:'等待确认',merged:'已合并至本地',unknown:'合并结果待核对',conflict:'合并冲突',undone:'已撤销合并'}
+const reports={reported:'已报告',pending:'待报告',missing:'未报告',unknown:'报告待核对',failed:'无法完成',stopped:'已停止'}
 const modes={git:'独立工作树',shared:'共享目录',qa:'只读核验'}
 const status={running:'执行中',completed:'已结束',failed:'失败',unknown:'待核对',stopped:'已停止'}
 export function Workers({state,s,run}){
@@ -44,8 +46,18 @@ function Panel({state,s,run,rows,members,close}){
     {rows.map(r=><section className="discussion-run" key={r.id}>
       <div className="discussion-bar"><strong>{r.title}</strong><button onClick={()=>go(r.id)}>{r.pending?'待审批':status[r.processStatus]} ›</button></div>
       <small>{modes[r.mode]}{r.branch&&<> · {r.branch} · {r.base.slice(0,9)} · 基线 {Math.ceil(r.bytes/1024)} KB</>}</small>
-      <p>{r.files.join('、')}</p>
-      <small>{r.reportStatus==='reported'?'已报告':'未报告'} · {r.verificationStatus==='evidence'?'有命令回执，待核验':r.verificationStatus==='failed'?'命令失败':r.verificationStatus==='missing'?'缺少证据':'未验证'}{r.branch?' · 未合并':''}</small>
+      <p>{[...new Set(r.files)].join('、')}</p>
+      <small>{reports[r.reportStatus]||'未报告'} · {r.verificationStatus==='evidence'?'有命令回执，待核验':r.verificationStatus==='failed'?'命令失败':r.verificationStatus==='missing'?'缺少证据':'未验证'}{r.mode==='git'?' · '+integrations[r.integrationStatus]:''}</small>
+      {r.mode==='git'&&r.files.length>0&&r.processStatus==='completed'&&['unmerged','conflict'].includes(r.integrationStatus)&&<footer>
+        {s.id===r.origin?<button data-integrate={r.id} className="primary" disabled={busy||!!state.tasks.length} onClick={()=>{
+          close()
+          run('workerIntegrate',{id:r.id,scope:state.rendererScope,session:s.id})
+        }}>预览并逐项确认合并</button>:<button onClick={()=>go(r.origin)}>前往派发会话</button>}
+      </footer>}
+      {r.undoId&&<footer>{s.id===r.origin?<button data-undo-merge={r.id} disabled={busy||!!state.tasks.length} onClick={()=>{
+        close()
+        run('undo',r.undoId)
+      }}>预览并撤销合并</button>:<button onClick={()=>go(r.origin)}>前往派发会话</button>}</footer>}
     </section>)}
   </dialog>
 }

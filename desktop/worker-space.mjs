@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {execFile} from 'node:child_process'
@@ -103,5 +104,49 @@ export function recoverWorkers(db){
     Object.assign(s.worker,{processStatus:'unknown',reportStatus:'unknown',halted:true})
     changed=true
   }
+  for(const s of db.sessions||[])if(s.worker?.integrationStatus==='pending'){
+    s.worker.integrationStatus='unknown'
+    changed=true
+  }
   return changed
+}
+
+// Freeze the target ref, commit and index independently of the source
+// checkout. The loose-ref restriction deliberately fails closed.
+function targetVersion(w){
+  check(spaceCurrent(w))
+  const common=path.join(w.source,'.git')
+  const line=file=>{
+    regular(file)
+    check(fs.statSync(file).size<4096)
+    return fs.readFileSync(file,'utf8').trim()
+  }
+  const head=line(path.join(common,'HEAD'))
+  check(/^ref: refs\/heads\/[\w./-]+$/.test(head)&&!head.includes('..'),'仅支持可核验的本地目标分支')
+  const ref=path.join(common,head.slice(5))
+  check(line(ref)===w.base,'目标 HEAD 已改变，请重新核对基线')
+  const index=path.join(common,'index')
+  const id=regular(index),st=fs.statSync(index,{bigint:true})
+  return [head,id,st.size,st.mtimeNs,st.ctimeNs].join('|')
+}
+export async function freezeTarget(w,entries){
+  const version=targetVersion(w)
+  const paths=entries.map(e=>e.path)
+  const list=async args=>(await git(w.source,'--literal-pathspecs',...args,'--',...paths)).split('\0').filter(Boolean)
+  const tree=await list(['ls-tree','-z',w.base])
+  const index=await list(['ls-files','--stage','-z'])
+  for(const {path:name,bytes} of entries){
+    const rows=tree.filter(row=>row.endsWith('\t'+name)),staged=index.filter(row=>row.endsWith('\t'+name))
+    if(bytes===null){
+      check(!rows.length&&!staged.length,'新建路径已存在于基线或暂存区')
+      continue
+    }
+    const oid=createHash(w.base.length===40?'sha1':'sha256').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
+    const mode=rows[0]?.split(' ')[0]
+    check(/^100(644|755)$/.test(mode)&&rows.length===1&&rows[0]===mode+' blob '+oid+'\t'+name&&
+      staged.length===1&&staged[0]===mode+' '+oid+' 0\t'+name,'目标内容、换行或暂存区与基线不一致：'+name)
+  }
+  check(tree.length===index.length&&tree.length===entries.filter(e=>e.bytes!==null).length)
+  check(targetVersion(w)===version)
+  return ()=>targetVersion(w)===version
 }

@@ -1,5 +1,5 @@
 import {workerHost,operationHash} from './worker-host.mjs'
-import {recoverWorkers} from './worker-space.mjs'
+import {recoverWorkers,freezeTarget} from './worker-space.mjs'
 import {discussionHost} from './discussion-host.mjs'
 import {discussionView,recoverRuns} from './collaboration.mjs'
 import {homeViews,homeDetails,memberFor,draftMember,memberGuidance,memberContext,firstReceipt} from './agent-home.mjs'
@@ -35,7 +35,7 @@ import {pathToFileURL} from 'node:url'
 import fs from 'node:fs'
 import path from 'node:path'
 import {execute,cleanEnv,toolNames,mutatingTools,workspaceFact} from './tools.mjs'
-import {undoFileChange} from './file-changes.mjs'
+import {undoFileChange,prepareIntegration} from './file-changes.mjs'
 import {captureRetraction,sealRetraction,invalidateRetraction,retractionView,buildRetractionPreview,confirmRetraction,dismissRetraction,normalizeRetractions} from './message-retraction.mjs'
 import {createArtifactBroker} from './artifact-broker.mjs'
 import {getImageModels,imagePlan,requestImage} from './image-studio.mjs'
@@ -1157,7 +1157,7 @@ async function askApproval(j,item,info,approvalSignal){
   if(approvalSignal?.aborted)return false
   if(!jobs.owns(j)||j.stopping||j.finalizing||j.controller.signal.aborted||j.currentTool?.controller.signal.aborted)return false
   if(jobs.terminalBusy&&info.kind!=='research')throw Error('已有终端进程占用全局写入权限，未执行。请等待结束，不要重试。')
-  const policy=j.worker?{auto:false,reason:'独立实施 · '+j.worker.name+' · 仅批准本次操作'}:approvalPolicy(j,info)
+  const policy=j.integration?{auto:false,reason:'仅合并回执文件 · '+j.integration.name+' · '+j.integration.base.slice(0,9)}:j.worker?{auto:false,reason:'独立实施 · '+j.worker.name+' · 仅批准本次操作'}:approvalPolicy(j,info)
   if(policy.auto){
     if(!jobs.acquire(j,info))throw Error('其他任务正在修改同一工作区，未执行。请等待完成，不要自动重试。')
     const grant=permissionGrant,epoch=permissionEpoch
@@ -1176,7 +1176,7 @@ async function askApproval(j,item,info,approvalSignal){
     }
     update();return true
   }
-  info={...info,policyReason:policy.reason,permissionMode:j.worker||j.scheduleRun?'default':permissionView().mode,...(j.scheduleRun?{scheduled:true}:{})}
+  info={...info,policyReason:policy.reason,permissionMode:j.integration||j.worker||j.scheduleRun?'default':permissionView().mode,...(j.scheduleRun?{scheduled:true}:{})}
   item.phase='awaiting_approval';item.status='待审批'
   if(!await save()){
     item.phase='not_executed';item.status='未执行 · 保存失败'
@@ -1190,6 +1190,9 @@ async function askApproval(j,item,info,approvalSignal){
   return new Promise(resolve=>{
     const abort=()=>{if(j.approval===a){cancelApproval(j);void save();update()}}
     const a={job:j,item,info:{...info,id:randomUUID(),runId:j.runId,sessionId:j.id,root:j.session.root},signal:approvalSignal,resolve:v=>{approvalSignal?.removeEventListener('abort',abort);resolve(v)}}
+    if(j.integration){
+      Object.assign(a.info,{dispatchId:j.integration.dispatch,operationHash:createHash('sha256').update(JSON.stringify([j.integration.owner,j.id,j.runId,info])).digest('hex'),expires:j.expires})
+    }
     if(j.worker){
       Object.assign(a.info,{dispatchId:j.runId,operationHash:operationHash(j),expires:Date.now()+120000})
       const finish=a.resolve,timer=setTimeout(()=>{if(j.approval===a)requestStop(j,'实施审批已过期')},120000)
@@ -1208,6 +1211,9 @@ async function resolveApproval(value){
   if(!approval||db.active!==approval.job.id||value?.id!==approval.info.id)throw Error('审批已过期')
   const a=approval
   const {job:j,item}=a
+  if(j.integration&&(!j.integrationLive()||Date.now()>=j.expires)){
+    requestStop(j,'合并预览已过期');throw Error('合并预览已过期')
+  }
   if(j.worker&&(Date.now()>=a.info.expires||!workers.current(j.session)||a.info.dispatchId!==j.worker.dispatch||a.info.operationHash!==operationHash(j))){
     cancelApproval(j);requestStop(j,'实施审批已过期');throw Error('实施审批已过期')
   }
@@ -1296,6 +1302,51 @@ function externalJobGuard(j,signal){
 function externalUserGuard(s){
   const grant=permissionGrant,epoch=permissionEpoch,alive=target=>excludesApplicationRoots(target,protectedExternalRoots())&&!!db.key&&!!grant&&grant.policyVersion===2&&permissionGrant===grant&&epoch===permissionEpoch&&active()===s&&!quitting&&!s.recovery?.length&&samePermissionScope(grant,validatedPermissionScope(s))&&configuredPermissionScope(db,s)?.policyVersion===2&&samePermissionScope(grant,configuredPermissionScope(db,s))
   return {grant,epoch,alive}
+}
+async function integrateWorker(s,value){
+  const source=db.sessions.find(t=>t.id===value?.id),w=source?.worker
+  if(!w||w.mode!=='git'||w.processStatus!=='completed'||!['unmerged','conflict'].includes(w.integrationStatus)||
+    w.origin!==s?.id||s.worker||s.projectId!==w.project||s.root!==w.source||!memoryScopeValid(s)||!workers.current(source)||
+    value.scope!==rendererScope||value.session!==s.id||jobs.size||s.retractJournal||s.pendingMessageEdit||
+    !source.changes?.every(r=>matchingChange(db,source,r)&&r.originTurnId===w.dispatch))
+    throw Error('请在原派发会话核对已结束的工作树，等待其他任务完成')
+  const j=jobs.add({id:s.id,session:s,kind:'本地合并',integration:w,localOnly:true,controller:new AbortController(),
+    secrets:rosterSecrets(),expires:Date.now()+120000})
+  const timer=setTimeout(()=>requestStop(j,'合并审批超时'),120000)
+  const item={name:'integration',status:'准备中',phase:'requested'}
+  j.integrationLive=()=>jobs.owns(j)&&!j.stopping&&!quitting&&db.active===s.id&&db.profile===w.owner&&
+    rendererScope===value.scope&&memoryScopeValid(s)&&workers.current(source)&&w.integrationStatus==='pending'
+  try{
+    if(!jobs.acquire(j,{kind:'shell'}))throw Error('工作区或终端正在使用')
+    w.integrationStatus='pending'
+    if(!await save(true))throw Error('不能保存合并状态')
+    const preview=prepareIntegration(s.root,source.root,source.changes)
+    const unchanged=await freezeTarget(w,preview.entries)
+    if(!j.integrationLive()||!unchanged())throw Error('合并范围已变化')
+    const result=await preview.apply(info=>askApproval(j,item,info),j.controller.signal,{
+      beforeEffects:()=>j.integrationLive()&&Date.now()<j.expires&&unchanged(),
+      checkpoint:receipt=>{
+        receipt.dispatchId=w.dispatch
+        receipt.approvals=item.approvals||[]
+        w.integrationId=receipt.id
+        return checkpointChange(j,item,receipt)
+      }
+    })
+    const status=result.receipt?.state
+    w.integrationStatus=status==='applied'?'merged':status==='rejected'?'unmerged':['partial','unknown'].includes(status)?'unknown':'conflict'
+    changeNotice={binding:runtimeBinding(s),text:redactString(result.text,j.secrets)}
+    if(!['applied','rejected'].includes(status))throw Error(result.text)
+  }finally{
+    if(w.integrationStatus==='pending'){
+      const state=s.changes?.find(r=>r.id===w.integrationId)?.state
+      w.integrationStatus=['unknown','partial','applying','rolling_back','applied'].includes(state)?'unknown':'conflict'
+    }
+    clearTimeout(timer);cancelApproval(j);j.controller.abort()
+    const persisted=await save(true)
+    jobs.finish(j);update()
+    if(quitting)app.quit()
+    if(!persisted){w.integrationStatus='unknown';throw Error('合并记录保存失败，请核对源目录，不要重试')}
+  }
 }
 async function performUndo(s,id){
   const original=s?.changes?.find(r=>r.id===id)
@@ -3369,6 +3420,7 @@ async function action(type,value){
       await start(s,text,null,{...policy,resume:{...plan,turnId:prior.turnId,userText:redactString(original.text,rosterSecrets()).slice(0,2400)}})
       return
     }
+    else if(type==='workerIntegrate'){return integrateWorker(s,value)}
     else if(type==='undo'){return performUndo(s,value)}
     else if(type==='workspaceSearch'||type==='workspaceGit'){
       if(!s?.root)throw Error('请先选择工作空间')

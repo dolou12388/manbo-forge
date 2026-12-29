@@ -1,3 +1,4 @@
+import {applyFileChanges,prepareIntegration} from './file-changes.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -43,4 +44,33 @@ test('two managed worktrees leave dirty checkout intact', {skip:!/^D:\\/i.test(o
   git('add','-f','.env')
   git('commit','-qm','protected')
   await assert.rejects(plan,/受保护/)
+})
+
+test('integration freezes a chain of edits and waits for every approval', {skip:!/^D:\\/i.test(os.tmpdir())},async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'integration-'))
+  const target=path.join(root,'target'),worker=path.join(root,'worker')
+  for(const dir of [target,worker]){
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir,'old.txt'),'original','utf8')
+  }
+  const signal=new AbortController().signal,changes=[]
+  for(const [name,content] of [['old.txt','first'],['new.txt','new'],['old.txt','final']]){
+    const result=await applyFileChanges(worker,'write_file',{path:name,content},()=>true,signal,{})
+    assert.equal(result.receipt.state,'applied')
+    changes.push(result.receipt)
+  }
+  const plan=()=>prepareIntegration(target,worker,changes)
+  const hooks={beforeEffects:()=>true}
+  const untouched=()=>{
+    assert.equal(fs.readFileSync(path.join(target,'old.txt'),'utf8'),'original')
+    assert.ok(!fs.existsSync(path.join(target,'new.txt')))
+  }
+  const rejected=await plan().apply(a=>{untouched();return a.transaction.index===1},signal,hooks)
+  assert.equal(rejected.receipt.state,'rejected')
+  untouched()
+  assert.throws(()=>prepareIntegration(target,worker,changes.slice(1)),/其他修改/)
+  const applied=await plan().apply(a=>{untouched();assert.equal(a.transaction.total,2);return true},signal,hooks)
+  assert.equal(applied.receipt.state,'applied')
+  assert.equal(fs.readFileSync(path.join(target,'old.txt'),'utf8'),'final')
+  assert.equal(fs.readFileSync(path.join(target,'new.txt'),'utf8'),'new')
 })

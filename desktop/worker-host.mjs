@@ -12,9 +12,15 @@ export function workerHost({database,active,jobs,scope,valid,confirm,create,star
     return db.sessions.filter(t=>!t.archived&&t.worker?.owner===db.profile&&t.worker.project===project)
   }
   function view(){
-    return rows().map(s=>{
+    const list=rows()
+    if(!list.length)return []
+    const sessions=new Map(database().sessions.map(t=>[t.id,t]))
+    return list.map(s=>{
       const {origin,name,mode,base,branch,bytes,reportStatus,verificationStatus,integrationStatus,processStatus}=s.worker
-      return {id:s.id,title:s.title,origin,name,mode,base,branch,bytes,reportStatus,verificationStatus,integrationStatus,processStatus,
+      const receipt=s.worker.integrationId&&sessions.get(origin)?.changes?.find(c=>c.id===s.worker.integrationId&&c.dispatchId===s.worker.dispatch)
+      const status=integrationStatus==='merged'&&receipt?.state!=='applied'?(receipt?.state==='undone'?'undone':'unknown'):integrationStatus
+      return {id:s.id,title:s.title,origin,name,mode,base,branch,bytes,reportStatus,verificationStatus,integrationStatus:status,processStatus,
+        ...(status==='merged'&&!receipt.undoPending?{undoId:receipt.id}:{}),
         pending:!!jobs.get(s.id)?.approval,files:(s.changes||[]).filter(c=>c.state==='applied').flatMap(c=>c.files.map(f=>f.path)).slice(0,40)}
     })
   }
@@ -30,7 +36,7 @@ export function workerHost({database,active,jobs,scope,valid,confirm,create,star
   function revoke(id){
     revision++
     for(const j of jobs.values()){
-      const w=j.worker
+      const w=j.worker||j.integration
       if(w&&(!id||[w.session,w.origin,w.home].includes(id)))stop(j,'实施权限已收回')
     }
   }
