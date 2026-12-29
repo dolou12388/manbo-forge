@@ -403,6 +403,27 @@ export function fixtureTransport(){
 
     // P70: the actual SDK's transient context hook delivers an exact quoted
     // message to the selected primary model, including tool continuation.
+    if(model==='fixture-worker-p763'||model==='fixture-worker-p763-alt'){
+      expect(!all.includes('SECRET_SOUL'),'private home leaked')
+      const tools=body.tools?.map(t=>t.function?.name)||[]
+      expect(!tools.some(t=>['web_search','call_mcp_tool','browse','delegate_tasks'].includes(t||'')),'extra tools')
+      if(last.includes('QA_CHECK')){
+        expect(!tools.includes('write_file')&&!tools.includes('run_terminal'),'QA write access')
+        const path=last.includes('QA_CHECK_CLIENT')?'client.json':'server.json'
+        if(!messages.some(m=>m.role==='tool'))return tool('read_file',{path})
+        expect(messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('/api/orders')&&JSON.stringify(m).includes('orderId')),'missing evidence')
+        return say('QA_CONFIRMED')
+      }
+      if(messages.some(m=>m.role==='tool')){
+        if(last.includes('SERIAL'))await new Promise(resolve=>setTimeout(resolve,2000))
+        return say('WORKER_FINISHED')
+      }
+      if(last.includes('COMMAND'))return tool('run_terminal',{command:"if ((Get-Content -Encoding utf8 -LiteralPath 'contract.txt' -Raw) -ne 'dirty') { exit 1 }; Write-Output 'CHECKED'",cwd:'.',timeoutSeconds:10})
+      if(last.includes('SERIAL'))return tool('write_file',{path:'shared.txt',content:'serial'})
+      if(last.includes('TASK_A'))return tool('write_file',{path:'client.json',content:JSON.stringify({method:'GET',url:'/api/orders',fields:['orderId','total']})})
+      if(last.includes('TASK_B'))return tool('write_file',{path:'server.json',content:JSON.stringify({method:'GET',url:'/api/orders',response:{orderId:'ORD-1',total:19}})})
+      return tool('write_file',{path:last.includes('ESCAPE')?'../outside.txt':'contract.txt',content:'changed'})
+    }
     if(model==='fixture-discussion-p762'){
       if(last.includes('P762_BUSY')||last.includes('P762_USER')){
         if(last.includes('P762_BUSY'))await new Promise(r=>setTimeout(r,2200))

@@ -1,4 +1,5 @@
 import {useRouteMotion} from './route-motion.mjs'
+import {Workers} from './workers.jsx'
 import {Discussion} from './discussion.jsx'
 import {AddMember,MemberRow,MemberEditor,blankMember} from './agent-home.jsx'
 import {Wallet} from './wallet.jsx'
@@ -118,6 +119,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
   const image=a.kind==='image_studio',file=a.kind==='file',interactive=a.kind==='browser'||a.kind==='computer'
   return <div className={inline?"browser-review":"shade"}><article role={inline?"region":"dialog"} aria-label={inline?"浏览器审批":undefined} aria-modal={inline?undefined:true}>
     <h2>{image?<Paperclip/>:file?<FilePenLine/>:a.kind==='browser'?<Globe2/>:a.kind==='computer'?<Monitor/>:<Terminal/>}{image?(a.title==='编辑图片'?'批准编辑图片？':'批准生成图片？'):file?(a.transaction?.undo?'批准撤销文件变更？':a.delete?'批准删除文件？':a.create?'批准创建文件？':'批准修改文件？'):a.kind==='research'?'允许联网查询？':a.kind==='mcp'?'批准 MCP 调用？':a.kind==='browser'?'允许本次浏览器操作？':a.kind==='computer'?'允许本次窗口操作？':'批准执行命令？'}</h2>
+    {a.dispatchId&&<p className="bg-approval-origin">{a.policyReason} · {a.dispatchId.slice(0,8)} · {a.root}</p>}
     {(image||a.kind==='shell')&&origin&&<p className="bg-approval-origin">{origin}</p>}
     {a.policyReason&&<p className="approval-policy"><ShieldAlert/>{a.policyReason}</p>}
     {!a.scheduled&&a.permissionMode!==permission?.mode&&<p className="transaction-note">权限已切换；本次待审批操作仍需明确确认。</p>}
@@ -128,7 +130,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
     {interactive&&<div className="shell-risk"><small>{a.readOrigin?'授权范围':'仅此操作有效'}</small><p>{a.risk||'读取的内容可能发送给当前模型。未批准的操作不会执行。'}</p></div>}
     {image&&<div className="shell-risk"><small>发送至 {a.cwd||'ManboAPI'}</small><p>{a.risk||'提交后可能计费。'}</p></div>}
     {!image&&!file&&!interactive&&<div className="shell-risk"><small>{a.kind==='research'?'请求地址':a.kind==='mcp'?'服务目标':'工作目录'}：{a.cwd||a.root} · 超时：{a.timeoutSeconds||60} 秒</small><p>{a.risk||'命令以当前 Windows 用户身份执行，可访问工作空间外的文件和网络。'}</p></div>}
-    <footer>{inline||a.scheduled?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
+    <footer>{inline||a.scheduled||a.dispatchId?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
       {a.readOrigin&&<button id="allow-site-read" onClick={()=>run('approve',{id:a.id,allow:true,siteRead:true})}>本次任务允许读取此网站</button>}
       <button id="allow" className="primary"  onClick={()=>run('approve',{id:a.id,allow:true})}>仅允许本次</button></footer>
   </article></div>
@@ -744,6 +746,7 @@ function Desktop({state,run}){
     return ()=>window.removeEventListener('keydown',key)
   },[locked,rename,workspacePanel,taskTab,visibleTeamConfig,visibleDelete,visibleRetract])
   const [deferred,defer]=useState(null)
+  const execution=state.workers?.find(r=>r.id===s?.id)
   const running=state.busy===s?.id
   const pending=state.tasks.filter(t=>t.approvalId)
   const nextTask=pending.find(t=>t.id!==s?.id)||state.tasks.find(t=>t.id!==s?.id)
@@ -970,7 +973,7 @@ function Desktop({state,run}){
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{state.member&&state.member.name+' · '}{s.title||'新会话'}</strong></div>
-        <div className="header-tools"><Discussion key={s.id} state={state} s={s} run={navRun}/>{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
+        <div className="header-tools"><Workers key={s.id+":work"} state={state} s={s} run={navRun}/><Discussion key={s.id} state={state} s={s} run={navRun}/>{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
         {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
         {(s.root||messages.length>0)&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
       </header>
@@ -1003,10 +1006,13 @@ function Desktop({state,run}){
         <BackgroundShelf key={s.id} tasks={sessionBackground.filter(t=>t.phase==='running')} jump={t=>jumpReply(messages.findIndex(m=>m.turnId===t.originTurnId&&m.role==='assistant'),'[data-bg-task="'+CSS.escape(t.id)+'"]')}/>
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
+        {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
+        {execution?<div className="resume-notice" role="status"><span>{execution.name} · {running?'实施中':execution.processStatus==='unknown'?'执行结果待核对':'本次派发已结束'}</span>
+          {running&&<button id="stop-worker" disabled={state.stopping} onClick={()=>run('stop')}>停止</button>}
+          <button id="worker-origin" onClick={()=>navRun('select',execution.origin)}>返回派发会话</button></div>:<>
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
         {state.pendingMessageEdit&&<PendingMessageEdit key={state.pendingMessageEdit.id} pending={state.pendingMessageEdit} blocked={locked||attachmentWorking||state.messageRetraction?.busy} run={run}/>}
         {state.messageRetraction?.recovery&&<div className="resume-notice" role="status"><span><AlertCircle/>上次撤回结果需要核对。</span><button id="retract-recovery" onClick={()=>requestRetraction(state.messageRetraction.turnId)}>核对结果</button></div>}
-        {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
         {newConversation&&<div className="composer-location" data-workspace-strip=""><span><Monitor/>此计算机</span><DirectoryControls s={s} project={project} run={run} locked={locked}/></div>}
         <div onClick={e=>{if(e.target===e.currentTarget||e.target.classList.contains('prompt-entry'))input.current?.focus({preventScroll:true})}} className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
           {(refs.length>0||docRefs.length>0||images.view.note||documents.view.note)&&<div className="composer-attachments">
@@ -1055,6 +1061,7 @@ function Desktop({state,run}){
           </footer>
         </div>
         {(!modelReady||(!s.pendingDirectory&&!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className="composer-hint" role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':s.recoveryAvailable?'恢复期间按默认权限执行。':'请使用新会话启用默认目录。'}</div>}
+        </>}
         <ConversationMetrics metrics={state.turnMetrics} context={state.context} model={s.model} onOpen={()=>navigate('context')}/>
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}

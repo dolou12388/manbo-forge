@@ -17,7 +17,7 @@ const inside=(root,file)=>{
 
 // Resolve Git only from configured absolute PATH directories, not from the
 // workspace/current directory, and launch its canonical .exe without a shell.
-function gitExecutable(root){
+export function gitExecutable(root){
   const env=terminalEnvironment()
   for(const raw of (env.Path||'').split(path.delimiter)){
     const dir=raw.replace(/^"|"$/g,'')
@@ -32,7 +32,7 @@ function gitExecutable(root){
   throw Error('未找到可用的 Git（请安装 Git for Windows 并加入 PATH）；未执行任何 Git 操作')
 }
 
-function gitEnv(){
+export function gitEnv(){
   return {...terminalEnvironment(),
     GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_ATTR_NOSYSTEM:'1',
     GIT_CONFIG_COUNT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',
