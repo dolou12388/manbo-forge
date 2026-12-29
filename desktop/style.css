@@ -1492,5 +1492,20 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .member-editor summary{display:list-item;cursor:pointer}
 .member-editor :is(input:not([type=checkbox]),select,textarea){display:block;font:inherit;width:100%;padding:8px 10px;background:#fafaf8;color:inherit;border:1px solid #dbddd7;border-radius:8px;resize:vertical;min-width:0}
 .member-editor .member-options{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.2fr);gap:8px}
-.member-editor .member-check{display:flex;align-items:center;overflow-wrap:anywhere}
+.member-editor .member-check{display:flex;align-items:center;overflow-wrap:anywhere;flex:1}
+.member-editor .member-check input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--accent)}
+.discussion .discussion-person span{min-width:0}
+.discussion .discussion-bar strong{flex:none}
 .member-editor [role=alert]{color:#ae3118;font-size:13px}
+
+.member-editor.discussion{width:min(580px,94vw)}
+.discussion :is(.discussion-person,.discussion-bar){display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.discussion :is(.discussion-person,.discussion-bar) select{width:auto;max-width:55%}
+.discussion .discussion-bar{margin:8px 0}
+.discussion .primary{border-radius:9px;padding:8px 13px}
+.discussion-run{border-top:1px solid #e2e3df;margin-top:16px;padding-top:10px;overflow-wrap:anywhere;font-size:14px}
+.discussion-message{background:#f6f7f5;border-radius:10px;padding:4px 12px;margin-top:8px}
+.discussion-message button{font-weight:550;padding:0}
+.discussion-message button:hover{text-decoration:underline}
+.discussion-run p{white-space:pre-wrap;line-height:1.55;margin:8px 0 12px;user-select:text}
+.discussion-run footer small{margin-right:auto}

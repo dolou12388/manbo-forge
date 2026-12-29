@@ -403,6 +403,17 @@ export function fixtureTransport(){
 
     // P70: the actual SDK's transient context hook delivers an exact quoted
     // message to the selected primary model, including tool continuation.
+    if(model==='fixture-discussion-p762'){
+      if(last.includes('P762_BUSY')||last.includes('P762_USER')){
+        if(last.includes('P762_BUSY'))await new Promise(r=>setTimeout(r,2200))
+        return emit([{delta:{role:'assistant',content:'PRIVATE_ONLY'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      }
+      expect(!body.tools?.length&&!all.includes('PRIVATE_ONLY')&&!all.includes('SECRET_SOUL'),'discussion isolation')
+      const content=last.includes('整理成一个清晰问题')?'ASK_B':last.includes('回答同伴的问题')?'ANSWER_B':last.includes('负责本次交接')?'HANDOFF_B':'SUMMARY_A'
+      if(content==='ANSWER_B')expect(all.includes('ASK_B'),'question delivered')
+      if(content==='SUMMARY_A')expect(all.includes('ANSWER_B')||all.includes('HANDOFF_B'),'answer delivered')
+      return emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    }
     if(model==='fixture-home-p761'){
       if(last.includes('ORDINARY_CONTROL')){
         expect(!/SOUL_[AB]_ONLY|FACT_A_ONLY/.test(all),'ordinary chat leaked member data')

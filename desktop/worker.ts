@@ -33,7 +33,7 @@ type ContextItem={turnId?:string,text:string,description?:string}
 type ResearchPack={turnId:string,requested:boolean,status:'available'|'unavailable',ids:string[],materials:unknown[],limited?:true}
 type StudioReceipt={originTurnId:string,taskId:string,phase:'running'|'completed'|'failed'|'unknown'|'cancelled',submitted:boolean,artifactSaved:boolean,execution:'background'|'foreground',elapsedSeconds:number,reasonCode?:string}
 type RunInput={contextRecoveryAllowed?:boolean,allowModelTimeoutRetry?:boolean,chatProtocol?:'chat'|'responses',terminalCapable?:boolean,terminalStatuses?:Array<{taskId:string,originTurnId:string,phase:string,exitCode:number|null,truncated:boolean}>,studioStatuses?:StudioReceipt[],backgroundEvent?:{eventId:string,taskId:string,originTurnId:string,status:'completed'|'failed',kind?:'terminal',exitCode?:number,truncated?:boolean,resultRef?:string},studioReferences?:Array<{label:string,name:string}>,type:'run'|'compact',runId:string,localId:string,key:string,model:string,text?:string,workspace:boolean,directory:string,contextPolicy?:ContextPolicy,memoryContext?:string,referenceContext?:string,replyContext?:string,teamBudget?:number,backgroundTeam?:boolean,graphLimit?:number,graphResume?:boolean,
-  reasoningEffort?:ReasoningEffort,scheduled?:boolean,scheduleClaimAt?:number,scheduleDeadline?:number,interactionBrowser?:boolean,browserVision?:boolean,interactionComputer?:boolean,autoLimit?:number,rosterIds?:string[],assistant?:boolean,peerCollaboration?:boolean,peerPhase?:'initial'|'reply'|'review',peerIds?:string[],replyIds?:string[],snapshot?:Transfer|null,contexts?:ContextItem[],guidanceContexts?:ContextItem[],researchPack?:ResearchPack,skillCount?:number,userImages?:UserImage[],userDocuments?:UserDocument[],attachmentReadIds?:string[]}
+  reasoningEffort?:ReasoningEffort,scheduled?:boolean,scheduleClaimAt?:number,scheduleDeadline?:number,interactionBrowser?:boolean,browserVision?:boolean,interactionComputer?:boolean,autoLimit?:number,rosterIds?:string[],assistant?:boolean,discussion?:boolean,peerCollaboration?:boolean,peerPhase?:'initial'|'reply'|'review',peerIds?:string[],replyIds?:string[],snapshot?:Transfer|null,contexts?:ContextItem[],guidanceContexts?:ContextItem[],researchPack?:ResearchPack,skillCount?:number,userImages?:UserImage[],userDocuments?:UserDocument[],attachmentReadIds?:string[]}
 type BrokerImage={mimeType:'image/png',base64:string,width:number,height:number}
 type BrokerReply=string|{text:string,image:BrokerImage}
 type Active={workspaceProgress:WorkspaceProgress,meter:ReturnType<typeof requestMeter>,publicNotes:string,commandClock?:ReturnType<typeof terminalTurnDeadline>,commandSignal?:AbortSignal,input:RunInput,chat:ReturnType<typeof manboChat>,cancelled:boolean,wireAbort:AbortController,pending:Map<number,{name:string,resolve:(s:BrokerReply)=>void}>,status:number,
@@ -178,7 +178,7 @@ function chatFor(input:RunInput,autoCompact:boolean,stopSignal:AbortSignal){
       a.contextError||='上下文请求超出本轮授权；未重试，旧原生检查点保留。'
       return new Response(JSON.stringify({error:{message:'Local context request not admitted.'}}),{status:400,headers:{'content-type':'application/json'}})
     }
-    if(input.backgroundEvent&&(a.modelRequests!==0||kind!=='primary')){a.contextError='后台成果总结只允许一次模型请求';return new Response('{}',{status:400,headers:{'content-type':'application/json'}})}
+    if((input.discussion||input.backgroundEvent)&&(a.modelRequests!==0||kind!=='primary')){a.contextError='后台成果总结只允许一次模型请求';return new Response('{}',{status:400,headers:{'content-type':'application/json'}})}
     if(input.scheduled&&!wireWindow()){
       a.localImageError='定时任务已超过模型提交窗口，未发送该请求；不会自动重试。'
       return new Response(JSON.stringify({error:{message:'Scheduled admission expired; no model request sent.'}}),{status:400,headers:{'content-type':'application/json'}})
@@ -524,7 +524,7 @@ async function run(input:RunInput){
     if(input.teamBudget!==undefined){
       if(input.type!=='run'||input.scheduled||input.userImages?.length||input.userDocuments?.length||input.replyContext||input.referenceContext||input.browserVision||input.peerPhase||input.peerCollaboration||input.memoryContext||input.autoLimit||
         (input.graphLimit!==undefined&&(input.graphLimit!==6||input.assistant||!input.rosterIds?.length))||input.graphResume&&input.assistant)throw Error('协同预算范围无效')
-      quota=advancedWireBudget(input.teamBudget,policy.output,input.assistant?4:8,!!input.assistant&&!!input.backgroundTeam)
+      quota=advancedWireBudget(input.teamBudget,policy.output,input.discussion?1:input.assistant?4:8,!!input.assistant&&!!input.backgroundTeam)
     }else if(input.graphLimit||input.graphResume)throw Error('协同需要预算')
   }catch{
     emit({type:'complete',runId:input.runId,outcome:'failed',error:'上下文、记忆或引用范围无效；未发送模型请求。',admitted:false,modelRequests:0})
@@ -551,6 +551,7 @@ async function run(input:RunInput){
     catch{return undefined}
   }
   try{
+    if(input.discussion&&(!input.assistant||input.workspace||input.teamBudget!==32000||input.snapshot||input.peerPhase||input.peerIds||host||input.type!=='run'))throw Error('讨论轮次必须独立且无工具权限')
     if(input.backgroundEvent&&(!input.snapshot||host||input.text!==undefined||input.type!=='run'||input.scheduled||input.assistant||input.contexts?.length||input.guidanceContexts?.length||input.studioReferences||input.userImages?.length||input.userDocuments?.length||input.autoLimit||input.interactionBrowser||input.interactionComputer||input.graphLimit||input.memoryContext))throw Error('后台总结必须独占最新原生快照且不得使用工具')
     if(input.scheduled&&(input.assistant||input.userImages?.length||input.userDocuments?.length||input.autoLimit||input.interactionBrowser||input.browserVision||input.interactionComputer||input.peerPhase||input.skillCount||host))throw Error('定时任务运行边界无效')
     if(manual&&(!input.snapshot||host||input.assistant||input.scheduled||input.text!==undefined||input.contexts?.length||input.guidanceContexts?.length||

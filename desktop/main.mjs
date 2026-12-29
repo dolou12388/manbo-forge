@@ -1,3 +1,5 @@
+import {discussionHost} from './discussion-host.mjs'
+import {discussionView,recoverRuns} from './collaboration.mjs'
 import {homeViews,homeDetails,memberFor,draftMember,memberGuidance,memberContext,firstReceipt} from './agent-home.mjs'
 import {walletSummary,shopTarget,transact,pendingReceipt} from './wallet.mjs'
 import {registerTextEditContextMenu} from './edit-context-menu.mjs'
@@ -157,7 +159,7 @@ if(v6Testing&&['p69-context','p69-context-reopen'].includes(process.env.MANBO_V6
 if(v6Testing&&['p693-references','p693-references-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p72-artifacts','p72-artifacts-reopen','p73-studio','p73-studio-reopen','p73-studio-device','p73-studio-failure','p73-studio-failure-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-graph','p70-graph-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
-if(v6Testing&&['p761','p761-reopen','p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
+if(v6Testing&&['p762','p761','p761-reopen','p70-reply','p70-reply-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-retract','p70-retract-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))debugFixture=true
 if(v6Testing&&['p70-notifications','p70-notifications-reopen'].includes(process.env.MANBO_V6_TEST_PHASE)){
   taskNoticeFixture=true
@@ -450,7 +452,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {agentHomes:homeViews(db),member:db.key&&active()?.agentId?homeDetails(db,active()):null,reasoningEffort:currentReasoning(),turnMetrics:db.key?sessionMetrics(active()):null,chatProtocol:protocolView(),studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,deliveryExports:db.key?exportTurns(active()):[],deliveryRevision,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(approval?.info.id),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),chatDirectory:db.key?defaultBase(db,chatDocuments()):'',customChatDirectory:!!db.chatDirectories?.[db.profile],autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>shownSession(visibleReplySession(committedBackgroundView(s,{...viewSession(s,s.id===db.active),automatic:autoIds.has(s.projectId),pendingDirectory:!!s.pendingDirectory}),replySecrets))):[],projects:db.key?projectViews(db).filter(p=>!p.automatic):[],active:db.active,
+  return {discussions:discussionView(db,active()),agentHomes:homeViews(db),member:db.key&&active()?.agentId?homeDetails(db,active()):null,reasoningEffort:currentReasoning(),turnMetrics:db.key?sessionMetrics(active()):null,chatProtocol:protocolView(),studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,deliveryExports:db.key?exportTurns(active()):[],deliveryRevision,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(approval?.info.id),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),chatDirectory:db.key?defaultBase(db,chatDocuments()):'',customChatDirectory:!!db.chatDirectories?.[db.profile],autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>shownSession(visibleReplySession(committedBackgroundView(s,{...viewSession(s,s.id===db.active),automatic:autoIds.has(s.projectId),pendingDirectory:!!s.pendingDirectory}),replySecrets))):[],projects:db.key?projectViews(db).filter(p=>!p.automatic):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -482,7 +484,15 @@ function publishProgress(j){
   published.revision=++stateRevision
   return true
 }
+const discussions=discussionHost({
+  getDB:()=>db,active,scope:()=>rendererScope,jobs,save,update,
+  blocked:()=>quitting||changing||installHandoff||retractionInProgress||deletionInProgress||!db.key,
+  queued:id=>backgroundUsers.has(id),usable:s=>memoryScopeValid(s,true),
+  spawn:spawnHost,retire:retireRuntime,send:sendRuntime,stop:requestStop,secrets:()=>rosterSecrets(),
+  policy:s=>workerContextPolicy(db,s.model,{auto:false}),onIdle:()=>{if(quitting)app.quit()}
+})
 function update(progress){
+  discussions.wake()
   auditBackground();nudgeUsers();nudgeBackground()
   auditMedia()
   artifactBroker?.audit()
@@ -869,7 +879,7 @@ function doneChanging(){
   interaction.reconcile(runtimeBinding(active()))
   if(permissionGrant&&!samePermissionScope(permissionGrant,validatedPermissionScope(active())))clearPermission()
   reconcileRuntime()
-  if(quitting)app.quit();else nudgeBackground()
+  if(quitting)app.quit();else {nudgeBackground();discussions.wake()}
 }
 async function revoke(refresh){
   const result=await request('/api/agent/revoke',{body:{refresh}})
@@ -951,7 +961,7 @@ function retireRuntime(r=runtime){
 }
 function reconcileRuntime(){
   // A scheduled host never becomes the foreground cache, even if selected.
-  const selected=jobs.get(db.active),current=selected?.summaryRow||selected?.scheduleRun||selected?.compactionOnly?null:selected
+  const selected=jobs.get(db.active),current=selected?.discussion||selected?.summaryRow||selected?.scheduleRun||selected?.compactionOnly?null:selected
   for(const j of jobs.values())if(j!==current&&j.mcp===mcp)mcp=new MCP()
   if(current?.mcp&&mcp!==current.mcp){mcp.reset();mcp=current.mcp}
   mcp.reset(runtimeBinding(active()))
@@ -1902,7 +1912,7 @@ async function runApprovedImage({j,item,plan,ref,reference,source,depends,toolSi
 function canQueueUser(s=active()){
   const j=s&&jobs.get(s.id)
   return !!(s&&s.id===db.active&&db.key&&j&&!j.stopping&&!j.approval&&!j.localOnly&&!s.recovery?.length&&!s.retractJournal&&!s.archived&&
-    !s.imageDraft?.length&&!s.documentDraft?.length&&(j.summaryRow||s.backgroundRuns?.some(r=>r.source&&(r.phase==='running'||r.eventState==='pending'))))
+    !s.imageDraft?.length&&!s.documentDraft?.length&&(j.discussion||s.agentId&&db.discussions?.some(r=>r.owner===db.profile&&r.state==='running'&&r.people.some(p=>p.session===s.id))||j.summaryRow||s.backgroundRuns?.some(r=>r.source&&(r.phase==='running'||r.eventState==='pending'))))
 }
 function cancelUserQueue(sid,reason){
   const q=backgroundUsers.get(sid);if(q&&!q.admitting){backgroundUsers.delete(sid);clearTimeout(q.timer);q.reject(Error(reason))}
@@ -2029,6 +2039,7 @@ async function endBackgroundSummary(j,msg){
 }
 
 async function endJob(j,msg){
+  if(j.discussion)return discussions.finish(j,msg)
   if(j.summaryRow)return endBackgroundSummary(j,msg)
   if(j.compactionOnly)return endCompact(j,msg)
   if(!jobs.owns(j)||j.finalizing)return
@@ -3024,7 +3035,11 @@ async function action(type,value){
     if(job.answer.team.every(row=>row.status==='已停止'))requestStop(job,'已停止所有助手')
     return
   }
-  if(type==='stopTask'){requestStop(jobs.target(value),'已停止');return}
+  if(type==='stopTask'){
+    const target=jobs.target(value)
+    if(target.session?.agentId&&!target.discussion)discussions.revoke(target.id)
+    requestStop(target,'已停止');return
+  }
   if(type==='scheduleCancel'){
     const target=[...jobs.values()].find(j=>j.scheduleRun?.profile===db.profile&&j.scheduleRun.id===value?.id&&j.runId===value?.runId)
     if(!db.key)throw Error('请先登录')
@@ -3046,7 +3061,11 @@ async function action(type,value){
   if(['retractPreview','retractConfirm','retractDismiss','editConfirm'].includes(type))return retractionAction(type,value)
   if(['editAppend','editRetry','editDiscard'].includes(type))return messageEditAction(type,value)
   if(['memorySave','memoryEnable','memoryRemove','contextAuto','contextWindow'].includes(type)||(offlineTesting&&type==='contextCompact'))return contextAction(type,value)
-  if(type==='stop'){if(job)requestStop(job,'已停止');return}
+  if(type==='stop'){
+    if(job?.session?.agentId&&!job.discussion)discussions.revoke(job.id)
+    if(job)requestStop(job,'已停止')
+    return
+  }
   if(type==='revokeSiteRead'){
     if(!job?.siteRead||job.runId!==value?.runId||job.siteRead.origin!==value?.origin)throw Error('网站读取授权已变化')
     if(job.currentTool?.siteRead===job.siteRead)job.currentTool.controller.abort()
@@ -3094,15 +3113,23 @@ async function action(type,value){
     }
     update();return
   }
-  if(type==='permission'&&value==='default'){cancelBackground(e=>e.s.id===db.active,'本会话权限已收回');suppressBackground(active(),'本会话权限已收回');await downgradePermission();return}
-  if(type==='globalPermission'&&value==='default'){cancelBackground(()=>true,'全局权限已收回');for(const s of db.sessions)suppressBackground(s,'全局权限已收回');await changeGlobalPermission('default');return}
+  if(type==='permission'&&value==='default'){discussions.revoke(db.active);cancelBackground(e=>e.s.id===db.active,'本会话权限已收回');suppressBackground(active(),'本会话权限已收回');await downgradePermission();return}
+  if(type==='globalPermission'&&value==='default'){discussions.revoke();cancelBackground(()=>true,'全局权限已收回');for(const s of db.sessions)suppressBackground(s,'全局权限已收回');await changeGlobalPermission('default');return}
   if(changing)throw Error('请等待当前操作完成')
   changing=true
   try{
+    if(type==='discussion'){
+      if(value?.action==='create'||value?.action==='resume')await renew(false,false)
+      return await discussions.control(value)
+    }
     if(jobs.size&&type.startsWith('interaction'))throw Error('请先结束运行中的任务，再修改浏览器与电脑授权')
     if(jobs.size&&['saveAgentProfile','removeAgentProfile'].includes(type))throw Error('请先结束正在运行的任务，再修改助手档案')
     if(jobs.size&&type.startsWith('mcp'))throw Error('任务运行中，暂时不能修改 MCP 连接')
     if(jobs.size&&['logout','browser','login','refresh','billing','redeem','receipt','shop','importLegacy','archiveProject','archiveSession','searchEngine'].includes(type))throw Error('请先结束正在运行的任务')
+    if(['logout','browser','login'].includes(type)){
+      discussions.revoke()
+      if(db.discussions?.length&&!await save(true))throw Error('停止协同未保存，请检查本机存储')
+    }
     if(['send','continue','teamSend','autoSend','lookup','undo','graphResume'].includes(type))jobs.admit(db.active)
     if(job&&!['permission','globalPermission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
       throw Error('任务进行中，暂时不能修改此项')
@@ -3646,6 +3673,7 @@ app.whenReady().then(async()=>{
   const contextRecovered=normalizeContextSessions(db)
   const normalized=normalizeStore(db)
   backgroundReady=true
+  if(recoverRuns(db)&&!await save(true))throw Error('协同恢复记录未能保存')
   const backgroundRecovered=recoverBackground(db)
   if(backgroundRecovered&&!await save(true))throw Error('后台任务恢复记录未能保存')
   const retractionsRecovered=normalizeRetractions(db)
@@ -3710,6 +3738,7 @@ app.whenReady().then(async()=>{
     })
   }
   // MANBO_DEV_ONLY_BEGIN test-runners
+  if(v6Testing&&['p762','p762-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-discussion.cjs'))({win,db,store,action,update,state,app,jobs,save})
   if(v6Testing&&['p761','p761-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-agent-home.cjs'))({win,db,store,action,update,state,app,jobs})
   if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='guidance-pages')return await require('../desktop/verify-guidance-pages.cjs')({win,db,store,action,update,state,app})
   if(v6Testing&&['reasoning-picker','reasoning-picker-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-reasoning-picker.cjs'))({win,db,store,action,update,state,app})
