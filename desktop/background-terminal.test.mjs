@@ -88,14 +88,15 @@ test('host detects a conventional finite build without model opt-in; declared de
 })
 
 test('managed wait accepts 30 minutes only after approval, keeps foreground time separate and never resets on handoff',async()=>{
-  const {terminalTurnDeadline,managedTerminalMaximum}=await import('./terminal-turn-deadline.mjs')
+  const {terminalTurnDeadline,managedTerminalMaximum,managedTerminalLifecycleOverheadMs}=await import('./terminal-turn-deadline.mjs')
   let now=0;const budget=terminalTurnDeadline(600000,()=>{},()=>now)
   try{
     expect(managedTerminalMaximum).toBe(1800);expect(budget.hold(7,1801)).toBe(false);expect(budget.hold(7,120)).toBe(false)
     now=10000;expect(budget.hold(7,1800)).toBe(true);expect(budget.hold(8,1600)).toBe(false);expect(budget.release(8)).toBe(false)
     now=41000;expect(budget.release(7)).toBe(true);expect(budget.remaining()).toBe(590000)
     now+=20000;expect(budget.remaining()).toBe(570000)
-    expect(budget.hold(8,1800)).toBe(true);expect(budget.remaining()).toBe(570000+1835000-31000)
+    expect(managedTerminalLifecycleOverheadMs).toBe(137000)
+    expect(budget.hold(8,1800)).toBe(true);expect(budget.remaining()).toBe(570000+1800000+managedTerminalLifecycleOverheadMs-31000)
   }finally{budget.close()}
 })
 test('exact long-command approval bound is separate from legacy terminal and rejects before asking',async()=>{

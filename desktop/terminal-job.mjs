@@ -7,7 +7,7 @@
  * The command's stdout and stderr share one output pipe. Only the helper's
  * stderr carries lifecycle records; command output cannot masquerade as them.
  */
-import {managedTerminalMaximum} from './terminal-turn-deadline.mjs'
+import {managedTerminalMaximum,managedTerminalPrepareMs,managedTerminalLaunchMs,managedTerminalStopMs,managedTerminalDrainMs} from './terminal-turn-deadline.mjs'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
 
@@ -80,6 +80,9 @@ public static class ManboTerminalJob {
   bool assigned=false,launched=false,verified=false,attributesReady=false;
   IntPtr attributes=IntPtr.Zero,jobValue=IntPtr.Zero,handlesValue=IntPtr.Zero;
   try {
+   // Add-Type finished, this native helper is ready to receive its single
+   // approved command. No command output can ever reach this control pipe.
+   Record("READY");
    string payload=Console.ReadLine();
    if(String.IsNullOrEmpty(payload)) {Record("NOT_STARTED"); return;}
    Thread watch=new Thread(delegate() {try {while(Console.Read()!=-1){} } catch {} parentGone=true;});
@@ -113,10 +116,12 @@ public static class ManboTerminalJob {
    Require(CreateProcess(executable,line,IntPtr.Zero,IntPtr.Zero,true,0x08080004,IntPtr.Zero,null,ref start,out p));assigned=true; // NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT, SUSPENDED
    Close(input);input=IntPtr.Zero;Close(output);output=IntPtr.Zero;
 
-   if(parentGone) {Require(TerminateJobObject(job,1));}
-   else {Require(ResumeThread(p.thread)!=UInt32.MaxValue);launched=true;Record("STARTED "+p.pid);}
+   // Charge runtime from the physical resume boundary, not after the
+   // notification flush. Never mark STOP without actually terminating.
    Stopwatch clock=Stopwatch.StartNew();
-   string reason=parentGone?"STOP":"";
+   string reason="";
+   if(parentGone) {reason="STOP";Require(TerminateJobObject(job,1));}
+   else {Require(ResumeThread(p.thread)!=UInt32.MaxValue);launched=true;Record("STARTED "+p.pid);}
    while(true) {
     if(reason==""&&(parentGone||clock.Elapsed.TotalSeconds>=seconds)) {
      reason=parentGone?"STOP":"TIMEOUT";
@@ -186,16 +191,17 @@ export function terminalControlFilter(){
     return out
   }
 }
-export function runContainedTerminal(cwd,command,seconds,signal,{onOutput,onLaunched,env}={}){
+export function runContainedTerminal(cwd,command,seconds,signal,{onOutput,onLaunched,beforeSubmit,env}={}){
   // Keep the encoded helper's numeric configuration constant-shaped even if
   // a future internal caller accidentally skips the approval argument check.
   if(!Number.isInteger(seconds)||seconds<1||seconds>managedTerminalMaximum)return Promise.resolve({phase:'failed',exitCode:null,treeSettled:true,launched:false,output:'',truncated:false,detail:'终端超时值无效，未启动'})
 
   return new Promise(resolve=>{
-    let child,launched=false,terminal=null,output='',truncated=false,control='',reason='',done=false,stopTimer,startTimer,outputTimer,pipeTimer
+    let child,ready=false,submitted=false,launched=false,terminal=null,output='',truncated=false,control='',reason='',done=false,stopTimer,startTimer,outputTimer,pipeTimer,forcedTimer
     const send=()=>{clearTimeout(outputTimer);outputTimer=null;try{onOutput?.(output,truncated)}catch{}}
     const clean=terminalControlFilter()
     const append=chunk=>{
+      if(done)return
       const next=output+clean(chunk)
       if(next.length>limit)truncated=true
       output=next.slice(-limit)
@@ -203,32 +209,82 @@ export function runContainedTerminal(cwd,command,seconds,signal,{onOutput,onLaun
     }
     const settle=()=>{
       if(done)return
-      done=true;clearTimeout(startTimer);clearTimeout(stopTimer);clearTimeout(pipeTimer);signal?.removeEventListener('abort',abort);send()
-      resolve({...terminal??{phase:'unknown',exitCode:null,treeSettled:false,detail:'命令进程树未确认结算，请核对副作用；不会自动重试。'},launched,output,truncated})
+      done=true;clearTimeout(startTimer);clearTimeout(stopTimer);clearTimeout(pipeTimer);clearTimeout(forcedTimer);signal?.removeEventListener('abort',abort);send()
+      // If the exact helper never received command bytes, no command
+      // could have been created. After submission require native evidence.
+      resolve({...terminal??(!submitted?notStarted():uncertain('命令进程树未确认结算，请核对副作用；不会自动重试。')),launched,output,truncated})
+    }
+    const startupFault=()=>reason==='STARTUP_TIMEOUT'?{reasonCode:'startup-timeout',label:'终端启动超时'}:
+      reason==='STARTUP_FAILED'?{reasonCode:'startup-failed',label:'终端启动失败'}:null
+    const notStarted=()=>({phase:reason==='STOP'?'cancelled':'failed',exitCode:null,treeSettled:true,
+      ...(startupFault()?{reasonCode:startupFault().reasonCode,detail:startupFault().label+'；命令未启动'}:{detail:reason==='STOP'?'已终止；命令未启动':'启动失败；无法建立受控进程树或命令未启动'})})
+    const uncertain=(detail,treeSettled=false)=>({phase:'unknown',exitCode:null,treeSettled,...(startupFault()?{reasonCode:startupFault().reasonCode,detail:startupFault().label+'；'+detail}:{detail})})
+    const discardPipes=()=>{
+      for(const pipe of [child?.stdin,child?.stdout,child?.stderr])try{pipe?.destroy()}catch{}
+    }
+    const abandonPreparation=(result=notStarted())=>{
+      try{child?.stdin?.end()}catch{}
+      try{child?.kill()}catch{}
+      discardPipes()
+      terminal=result;settle()
     }
     const stop=why=>{
       if(done||reason)return
       reason=why
+      // Before READY and submission there is no approved command in the
+      // helper. Cancellation is immediate even during a cold compilation.
+      if(!submitted){abandonPreparation();return}
       // EOF tells the helper to terminate the Job Object and verify zero
       // active processes. If it fails, helper termination closes the job,
       // but the host MUST NOT claim verified settlement.
       try{child?.stdin?.end()}catch{}
-      stopTimer=setTimeout(()=>{try{child?.kill()}catch{}},15000)
+      stopTimer=setTimeout(()=>{
+        try{child?.kill()}catch{}
+        // If even the exact helper cannot be killed or does not close,
+        // release the caller as result-unknown, not its global write lease.
+        // No native proof means treeSettled must remain false.
+        if(!done)forcedTimer=setTimeout(()=>{
+          if(done)return
+          discardPipes()
+          terminal=uncertain('命令进程树未确认结算，请核对副作用；不会自动重试。')
+          settle()
+        },managedTerminalDrainMs)
+      },managedTerminalStopMs)
     }
     const abort=()=>stop('STOP')
     const record=line=>{
-      if(!line.startsWith('MANBO_JOB '))return
+      if(done||!line.startsWith('MANBO_JOB '))return
       const payload=line.slice(10).trim()
-      if(/^STARTED \d+$/.test(payload)&&!launched){
+      if(payload==='READY'&&!ready&&!submitted&&!launched){
+        ready=true;clearTimeout(startTimer)
+        if(reason||signal?.aborted){abort();return}
+        if(beforeSubmit){
+          let admission
+          try{admission=beforeSubmit()}catch{}
+          if(admission!==true){
+            const known=['guidance-changed','path-changed','scope-changed'].includes(admission?.reasonCode)
+            abandonPreparation({phase:'failed',exitCode:null,treeSettled:true,
+              reasonCode:known?admission.reasonCode:'scope-changed',detail:known?admission.detail:'审批范围已变化，未执行命令'})
+            return
+          }
+        }
+        if(done||reason||signal?.aborted){abort();return}
+        // The command is sent exactly once, and only after trustworthy
+        // helper readiness. Its approved running deadline is unchanged.
+        startTimer=setTimeout(()=>stop('STARTUP_TIMEOUT'),managedTerminalLaunchMs)
+        submitted=true
+        try{child.stdin.write(Buffer.from(script,'utf16le').toString('base64')+'\n')}catch{stop('STARTUP_FAILED')}
+      }else if(/^STARTED \d+$/.test(payload)&&submitted&&!launched){
         launched=true;clearTimeout(startTimer)
         try{onLaunched?.({pid:Number(payload.slice(8))})}catch{stop('STOP')}
       }else if(payload==='NOT_STARTED'&&!launched){
-        terminal={phase:reason?'cancelled':'failed',exitCode:null,treeSettled:true,detail:reason?'已终止；命令未启动':'启动失败；无法建立受控进程树或命令未启动'}
-      }else if(payload==='ERROR_SETTLED'&&launched)terminal={phase:'unknown',exitCode:null,treeSettled:true,detail:'已终止；命令结果未知，受控进程树已结算，请核对副作用'}
-      else if(payload==='ERROR_UNKNOWN')terminal={phase:'unknown',exitCode:null,treeSettled:false,detail:'命令进程树未确认结算，请核对副作用'}
+        terminal=notStarted()
+      }else if(payload==='ERROR_SETTLED'&&launched)terminal=uncertain('已终止；命令结果未知，受控进程树已结算，请核对副作用',true)
+      else if(payload==='ERROR_UNKNOWN')terminal=submitted?uncertain('命令进程树未确认结算，请核对副作用'):notStarted()
       else if(launched&&/^SETTLED(?: (?:STOP|TIMEOUT))? -?\d+$/.test(payload.replace(/  +/g,' '))){
         const parts=payload.split(/\s+/),why=parts.length===3?parts[1]:'',code=Number(parts.at(-1))
-        terminal={phase:why==='STOP'?'cancelled':why==='TIMEOUT'?'unknown':code===0?'completed':'failed',exitCode:why?null:code,treeSettled:true,...(why==='TIMEOUT'?{reasonCode:'timeout'}:{}),detail:why==='STOP'?'已终止；受控进程树已结束，请核对副作用':why==='TIMEOUT'?'已超时；受控进程树已结束，请核对副作用':'退出码 '+code}
+        if(why==='STOP'&&startupFault())terminal=uncertain('受控进程树已结束，请核对副作用',true)
+        else terminal={phase:why==='STOP'?'cancelled':why==='TIMEOUT'?'unknown':code===0?'completed':'failed',exitCode:why?null:code,treeSettled:true,...(why==='TIMEOUT'?{reasonCode:'timeout'}:{}),detail:why==='STOP'?'已终止；受控进程树已结束，请核对副作用':why==='TIMEOUT'?'已超时；受控进程树已结束，请核对副作用':'退出码 '+code}
       }
     }
     if(signal?.aborted){terminal={phase:'cancelled',exitCode:null,treeSettled:true,detail:'已终止；命令未启动'};settle();return}
@@ -240,7 +296,7 @@ export function runContainedTerminal(cwd,command,seconds,signal,{onOutput,onLaun
     try{child=spawn(exe,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],{cwd,env,windowsHide:true,stdio:['pipe','pipe','pipe']})}catch{
       terminal={phase:'failed',exitCode:null,treeSettled:true,detail:'启动失败；命令未启动'};settle();return
     }
-    child.stdin.on('error',()=>{})
+    child.stdin.on('error',()=>{if(submitted&&!launched&&!done&&!reason)stop('STARTUP_FAILED')})
     child.stdout.setEncoding('utf8').on('data',append)
     child.stderr.setEncoding('utf8').on('data',chunk=>{
       control+=chunk
@@ -248,18 +304,20 @@ export function runContainedTerminal(cwd,command,seconds,signal,{onOutput,onLaun
       if(control.length>4096)control=control.slice(-4096)
     })
     child.once('spawn',()=>{
-      if(reason||signal?.aborted){abort();return}
-      child.stdin.write(Buffer.from(script,'utf16le').toString('base64')+'\n')
+      if(done||reason){try{child.stdin.end()}catch{};try{child.kill()}catch{};return}
+      if(signal?.aborted)abort()
     })
-    child.once('error',()=>{if(!launched)terminal={phase:'failed',exitCode:null,treeSettled:true,detail:'启动失败；命令未启动'}})
+    child.once('error',()=>{if(!done&&!submitted)terminal=notStarted()})
     child.once('exit',()=>{
+      if(done)return
+      clearTimeout(forcedTimer)
       // An external broker could keep a copied pipe open outside the job.
       // Once our exact helper exits, give buffered data time to drain but
       // never hold the host forever waiting for unrelated pipe holders.
-      pipeTimer=setTimeout(()=>{child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();if(control)record(control);settle()},2000)
+      pipeTimer=setTimeout(()=>{discardPipes();if(control)record(control);settle()},managedTerminalDrainMs)
     })
-    child.once('close',()=>{if(control)record(control);settle()})
-    startTimer=setTimeout(()=>stop('STOP'),30000)
+    child.once('close',()=>{if(done)return;if(control)record(control);settle()})
+    startTimer=setTimeout(()=>stop('STARTUP_TIMEOUT'),managedTerminalPrepareMs)
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort()
   })
 }

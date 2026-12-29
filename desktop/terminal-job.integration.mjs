@@ -4,8 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
+import {pathToFileURL,fileURLToPath} from 'node:url'
 import {terminalControlFilter} from './terminal-job.mjs'
 import {prepareTerminal,terminalOutputLimit} from './terminal-runtime.mjs'
+import {discoverGuidance,GuidanceTurn} from './guidance-runtime.mjs'
 const fixtures=[],active=new Set()
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 function fixture(){
@@ -19,6 +21,35 @@ async function start(root,args,options={}){
   const ctrl=new AbortController(), prepared=await prepareTerminal(root,args,async()=>true,ctrl.signal)
   const entry={ctrl,promise:prepared.run(ctrl.signal,options)}
   active.add(entry);entry.promise.then(()=>active.delete(entry),()=>active.delete(entry));return entry
+}
+// Real Windows/C# helper, with a test-only, isolated preparation delay or
+// failure inserted in a copy. No product delay config or fake control record.
+async function transformedTerminalFixture(root,transform){
+  const dir=path.dirname(fileURLToPath(import.meta.url)),out=path.join(root,'fixture-runtime')
+  fs.mkdirSync(out)
+  const source=fs.readFileSync(path.join(dir,'terminal-job.mjs'),'utf8').replaceAll('\r\n','\n')
+  const helper=path.join(out,'terminal-job.mjs')
+  const remap=(text,redirect={})=>text.replace(/from '\.\/([^']+)'/g,(_,name)=>'from '+JSON.stringify(pathToFileURL(redirect[name]||path.join(dir,name)).href))
+  fs.writeFileSync(helper,remap(transform(source)))
+  const runtime=path.join(out,'terminal-runtime.mjs')
+  fs.writeFileSync(runtime,remap(fs.readFileSync(path.join(dir,'terminal-runtime.mjs'),'utf8'),{'terminal-job.mjs':helper}))
+  return (await import(pathToFileURL(runtime).href)).prepareTerminal
+}
+function preparationFixture(root,preparation){
+  assert(['Start-Sleep -Seconds 34','Start-Sleep -Seconds 3',"throw 'synthetic initialization failure'"].includes(preparation))
+  return transformedTerminalFixture(root,source=>{
+    const marker='try {\n Add-Type -Language CSharp'
+    assert.equal(source.split(marker).length,2)
+    return source.replace(marker,'try {\n '+preparation+'\n Add-Type -Language CSharp')
+  })
+}
+function launchNotificationFixture(root,placement){
+  assert(['before','after'].includes(placement))
+  return transformedTerminalFixture(root,source=>{
+    const marker='launched=true;Record("STARTED "+p.pid);'
+    assert.equal(source.split(marker).length,2)
+    return source.replace(marker,placement==='before'?'launched=true;Thread.Sleep(9000);Record("STARTED "+p.pid);':marker+'Thread.Sleep(1200);')
+  })
 }
 afterEach(async()=>{
   const pending=[...active];for(const p of pending)p.ctrl.abort();await Promise.allSettled(pending.map(p=>p.promise))
@@ -43,6 +74,107 @@ test('one-shot approval, original PID, exact cwd, nonzero exit, bounded merged o
     await assert.rejects(p.run(),/不会重新提交/)
     assert.equal(fs.readFileSync(path.join(sub,'once.txt'),'utf8').trim().split(/\r?\n/).length,1)
   }finally{delete process.env[secret]}
+})
+test('slow native initialization sends the approved command only after helper READY; runtime begins at actual launch',{timeout:125000},async()=>{
+  const root=fixture(),pids=[],command="Add-Content 'once.txt' $PID; [Console]::Error.WriteLine('MANBO_JOB READY'); Write-Output 'RESULT'; exit 7"
+  const prepare=await preparationFixture(root,'Start-Sleep -Seconds 34')
+  let approvals=0
+  const p=await prepare(root,{command,timeoutSeconds:8},async a=>{approvals++;assert.equal(a.detail,command);assert.equal(a.timeoutSeconds,8);return true})
+  const at=performance.now(),r=await p.run(undefined,{onLaunched:e=>pids.push(e.pid)})
+  assert(performance.now()-at>=34000,'native setup was actually delayed beyond the former launch watchdog')
+  assert.equal(r.launched,true);assert.equal(r.treeSettled,true);assert.equal(r.phase,'failed');assert.equal(r.exitCode,7)
+  assert(r.output.includes('RESULT'));assert.equal(approvals,1);assert.equal(pids.length,1)
+  assert.deepEqual(fs.readFileSync(path.join(root,'once.txt'),'utf8').trim().split(/\r?\n/),[String(pids[0])])
+  await assert.rejects(p.run(),/不会重新提交/)
+})
+test('cancel during real helper initialization never submits command bytes or creates a command process',{timeout:25000},async()=>{
+  const root=fixture(),ctrl=new AbortController()
+  const prepare=await preparationFixture(root,'Start-Sleep -Seconds 3')
+  const p=await prepare(root,{command:"Set-Content 'should-not-run.txt' 'bad'",timeoutSeconds:8},async()=>true,ctrl.signal)
+  let launches=0
+  const at=performance.now(),timer=setTimeout(()=>ctrl.abort(),250)
+  let r
+  try{r=await p.run(ctrl.signal,{onLaunched:()=>launches++})}finally{clearTimeout(timer)}
+  assert(performance.now()-at<5000,'cancel must not wait for slow native initialization')
+  assert.equal(r.phase,'cancelled');assert.equal(r.launched,false);assert.equal(r.treeSettled,true)
+  assert.equal(launches,0);assert(!fs.existsSync(path.join(root,'should-not-run.txt')))
+  await assert.rejects(p.run(),/不会重新提交/)
+})
+test('real helper initialization failure is a safe not-started failure, not a cancellation or replay',{timeout:45000},async()=>{
+  const root=fixture()
+  const prepare=await preparationFixture(root,"throw 'synthetic initialization failure'")
+  const p=await prepare(root,{command:"Set-Content 'should-not-run.txt' 'bad'",timeoutSeconds:8},async()=>true)
+  const r=await p.run()
+  assert.equal(r.phase,'failed');assert.equal(r.launched,false);assert.equal(r.treeSettled,true);assert.equal(r.exitCode,null)
+  assert(!fs.existsSync(path.join(root,'should-not-run.txt')))
+  await assert.rejects(p.run(),/不会重新提交/)
+})
+test('abort in the real native resume-to-monitor window terminates the tree instead of skipping TerminateJobObject',{timeout:45000},async()=>{
+  const root=fixture(),ctrl=new AbortController()
+  const prepare=await launchNotificationFixture(root,'after')
+  const p=await prepare(root,{command:"Start-Sleep -Seconds 4; Set-Content 'after-abort.txt' 'bad'",timeoutSeconds:20},async()=>true,ctrl.signal)
+  let pid
+  const r=await p.run(ctrl.signal,{onLaunched:e=>{pid=e.pid;ctrl.abort()}})
+  assert(pid);assert.equal(r.phase,'cancelled');assert.equal(r.treeSettled,true);assert.equal(r.launched,true)
+  assert(!pidExists(pid));assert(!fs.existsSync(path.join(root,'after-abort.txt')))
+})
+test('actual resume deadline is not restarted by a late STARTED notification from native helper',{timeout:60000},async()=>{
+  const root=fixture(),prepare=await launchNotificationFixture(root,'before')
+  const p=await prepare(root,{command:"Start-Sleep -Seconds 60; Set-Content 'past-deadline.txt' 'bad'",timeoutSeconds:8},async()=>true)
+  let pid,notice
+  const r=await p.run(undefined,{onLaunched:e=>{pid=e.pid;notice=performance.now()}})
+  // The controlled fixture delays the native notification by nine seconds
+  // AFTER ResumeThread. Its elapsed budget must already be exhausted,
+  // rather than granting another eight seconds from the delayed receipt.
+  assert(pid&&notice);assert(performance.now()-notice<5000)
+  assert.equal(r.phase,'unknown');assert.equal(r.reasonCode,'timeout');assert.equal(r.treeSettled,true)
+  assert(!pidExists(pid));assert(!fs.existsSync(path.join(root,'past-deadline.txt')))
+})
+test('actual AGENTS.md guidance changed between approval and READY blocks command submission',{timeout:45000},async()=>{
+  const root=fixture(),project=path.join(root,'project'),global=path.join(root,'global')
+  fs.mkdirSync(project);fs.mkdirSync(global);fs.writeFileSync(path.join(project,'AGENTS.md'),'ORIGINAL')
+  const args={command:"Set-Content 'never-submitted.txt' 'bad'",cwd:'.',timeoutSeconds:8}
+  const session={id:'fixture-ready-scope',root:project,messages:[]}
+  const guidance=new GuidanceTurn({session,catalog:discoverGuidance(global,project).catalog,secrets:[]})
+  guidance.prepare();assert.equal(guidance.beforeWorkspace('run_terminal',args,true).blocked,false)
+  const prepare=await preparationFixture(root,'Start-Sleep -Seconds 3')
+  const p=await prepare(project,args,async()=>true)
+  let checks=0,launches=0
+  const timer=setTimeout(()=>fs.writeFileSync(path.join(project,'AGENTS.md'),'CHANGED-DURING-PREPARATION'),250)
+  let r
+  try{r=await p.run(undefined,{beforeEffects:()=>{checks++;return guidance.stillReviewed('run_terminal',args)},onLaunched:()=>launches++})}finally{clearTimeout(timer)}
+  assert.equal(checks,2);assert.equal(launches,0);assert.equal(r.phase,'failed');assert.equal(r.reasonCode,'guidance-changed');assert.equal(r.launched,false);assert.equal(r.treeSettled,true)
+  assert(!fs.existsSync(path.join(project,'never-submitted.txt')));await assert.rejects(p.run(),/不会重新提交/)
+})
+test('withdrawn original approval scope during real helper preparation blocks submission without a new approval',{timeout:45000},async()=>{
+  const root=fixture(),prepare=await preparationFixture(root,'Start-Sleep -Seconds 3')
+  let approvals=0,checks=0,launches=0,allowed=true
+  const p=await prepare(root,{command:"Set-Content 'revoked-scope.txt' 'bad'",timeoutSeconds:8},async()=>{approvals++;return true})
+  const timer=setTimeout(()=>{allowed=false},250)
+  let r
+  try{r=await p.run(undefined,{beforeEffects:()=>{checks++;return allowed||{reasonCode:'scope-changed',detail:'审批范围已变化，未执行命令'}},onLaunched:()=>launches++})}finally{clearTimeout(timer)}
+  assert.equal(checks,2);assert.equal(approvals,1);assert.equal(launches,0);assert.equal(r.phase,'failed');assert.equal(r.reasonCode,'scope-changed');assert.equal(r.launched,false);assert.equal(r.treeSettled,true)
+  assert(!fs.existsSync(path.join(root,'revoked-scope.txt')));await assert.rejects(p.run(),/不会重新提交/)
+})
+test('synthetic unavailable OS kill and absent exit/close resolve unknown and never claim the global write lease is safe',{timeout:5000},async()=>{
+  const root=fixture(),dir=path.dirname(fileURLToPath(import.meta.url))
+  const spawnShim=path.join(root,'spawn-shim.mjs'),limits=path.join(root,'limits.mjs'),helper=path.join(root,'synthetic-host.mjs')
+  // Synthetic process state ONLY. No actual command is executed; simulate
+  // an OS refusing exact helper termination and never delivering exit/close.
+  fs.writeFileSync(spawnShim,`import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
+export const stats={writes:0,kills:0};
+export function spawn(){const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();
+p.stdin.on('data',()=>{stats.writes++;p.stderr.write('MANBO_JOB STARTED 4321\\n')});
+p.kill=()=>{stats.kills++;throw Object.assign(Error('synthetic kill denied'),{code:'EPERM'})};
+queueMicrotask(()=>{p.emit('spawn');p.stderr.write('MANBO_JOB READY\\n')});return p;}`)
+  fs.writeFileSync(limits,`export const managedTerminalMaximum=1800,managedTerminalPrepareMs=500,managedTerminalLaunchMs=500,managedTerminalStopMs=50,managedTerminalDrainMs=25`)
+  const source=fs.readFileSync(path.join(dir,'terminal-job.mjs'),'utf8')
+  assert.equal(source.split("from 'node:child_process'").length,2)
+  fs.writeFileSync(helper,source.replace("from 'node:child_process'","from './spawn-shim.mjs'").replace("from './terminal-turn-deadline.mjs'","from './limits.mjs'"))
+  const {runContainedTerminal}=await import(pathToFileURL(helper).href),{stats}=await import(pathToFileURL(spawnShim).href)
+  const ctrl=new AbortController()
+  const result=await runContainedTerminal(root,'synthetic-not-executed',8,ctrl.signal,{env:{},beforeSubmit:()=>true,onLaunched:()=>ctrl.abort()})
+  assert.equal(stats.writes,1);assert.equal(stats.kills,1);assert.equal(result.phase,'unknown');assert.equal(result.treeSettled,false);assert.equal(result.exitCode,null)
 })
 test('approval denial and replaced directory never start a child',async()=>{
   const root=fixture(),sub=path.join(root,'sub');fs.mkdirSync(sub)

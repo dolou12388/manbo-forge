@@ -1617,12 +1617,17 @@ function backgroundNotice(row){
 // lives outside conversation writers and is released only by OS-tree proof.
 async function runManagedTerminal(j,item,args,source,signal,depends=false,beforeEffects){
   const s=j.session,answer=j.answer,scope=safeBackgroundScope(s)
-  const now=()=>!!scope&&!signal.aborted&&jobs.owns(j)&&!j.finalizing&&!j.stopping&&db.active===s.id&&s.messages.includes(answer)&&scope===safeBackgroundScope(s)&&!deletionInProgress&&!retractionInProgress&&!quitting&&!installHandoff
+  const now=(requireActive=true)=>!!scope&&!signal.aborted&&jobs.owns(j)&&!j.finalizing&&!j.stopping&&(!requireActive||db.active===s.id)&&s.messages.includes(answer)&&scope===safeBackgroundScope(s)&&!deletionInProgress&&!retractionInProgress&&!quitting&&!installHandoff
   if(!now()||!s.root||!j.terminalCapable)throw Error('命令范围已变化，未执行')
   if(Object.keys(args).some(k=>!['command','cwd','timeoutSeconds'].includes(k))||JSON.stringify(args)!==JSON.stringify(redactValue(args,j.secrets)))throw Error('命令参数或凭证不适合后台执行，未启动')
-  const plan=await prepareTerminal(s.root,args,info=>askApproval(j,item,{...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'执行方式：前台；当前步骤等待实际结果。':'执行方式：前台；耗时较长时可建议移交后台。')+info.risk},signal),signal)
+  let approvedInfo
+  const plan=await prepareTerminal(s.root,args,info=>{
+    approvedInfo={...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'执行方式：前台；当前步骤等待实际结果。':'执行方式：前台；耗时较长时可建议移交后台。')+info.risk}
+    return askApproval(j,item,approvedInfo,signal)
+  },signal)
   if(!plan)return {text:'用户拒绝，未执行命令。不要重试。',phase:'not_executed',status:'已拒绝'}
-  if(!now()||item.decision!=='allowed')throw Error('审批范围已变化，未执行')
+  const approval=item.approvals?.at(-1),grant=permissionGrant,epoch=permissionEpoch
+  if(!now()||item.decision!=='allowed'||approval?.decision!=='allowed')throw Error('审批范围已变化，未执行')
   const release=jobs.holdTerminal(j)
   let row
   try{row=reserveBackground(db,s,{kind:'terminal',originTurnId:j.runId,toolCallId:item.callId,scope,model:j.answer.model,label:'运行终端',source})}catch(e){release();throw e}
@@ -1648,7 +1653,15 @@ async function runManagedTerminal(j,item,args,source,signal,depends=false,before
         try{sendRuntime(j.runtime,{type:'terminalWait',runId:j.runId,id:item.callId,seconds:args.timeoutSeconds})}catch{row.submitted=false;throw Error('原会话不可用，未执行')}
       }
       entered=true;treeSettled=false
-      outcome=await plan.run(ctrl.controller.signal,{beforeEffects,
+      outcome=await plan.run(ctrl.controller.signal,{beforeEffects:()=>{
+        // An explicitly backgrounded, manually approved command can stay
+        // valid when the user switches chats. Automatic full access must
+        // retain its original scoped grant and epoch through native READY.
+        if(!now(!source)||ctrl.controller.signal.aborted||!backgroundPass(entry)||item.approvals?.at(-1)!==approval||approval.decision!=='allowed'||
+          approval.method==='full'&&(permissionGrant!==grant||permissionEpoch!==epoch||!approvalPolicy(j,approvedInfo).auto))
+          return {reasonCode:'scope-changed',detail:'审批范围已变化，未执行命令'}
+        return beforeEffects?beforeEffects():true
+      },
         onLaunched:()=>{entry.launched=true;ctrl.startSuggestion();if(source)launched({detached:true});update()},
         onOutput:(text,cut=false)=>{
           if(ctrl.controller.signal.aborted||!backgroundPass(entry))return

@@ -159,13 +159,25 @@ export async function prepareTerminal(workspace,args,ask,signal){
     if(used)throw Error('已消费的命令审批，不会重新提交')
     used=true
     if(signal?.aborted)return {phase:'cancelled',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,detail:'已终止；命令未启动'}
-    try{
-    const currentRoot=workspaceRoot(workspace)
-    const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
-    const after=lstatSync(current.path,{bigint:true})
-    if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)throw Error('审批期间工作目录已变更，未执行命令')
-    if(options.beforeEffects&&options.beforeEffects()!==true)return {phase:'failed',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,reasonCode:'guidance-changed',detail:'项目说明已变化，未执行命令；请重新审查说明和审批。'}
-    return runContainedTerminal(current.path,command,timeoutSeconds,signal,{onOutput:options.onOutput,onLaunched:options.onLaunched,env:terminalEnvironment()})
-    }catch{return {phase:'failed',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,detail:'审批期间工作目录已变更，未执行命令'}}
+    const admit=()=>{
+      const pathRejected={reasonCode:'path-changed',detail:'审批期间工作目录已变更，未执行命令'}
+      try{
+        const currentRoot=workspaceRoot(workspace)
+        const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
+        const after=lstatSync(current.path,{bigint:true})
+        if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)return pathRejected
+      }catch{return pathRejected}
+      if(options.beforeEffects){
+        let check
+        try{check=options.beforeEffects()}catch{}
+        if(check!==true)return check?.reasonCode==='scope-changed'?check:{reasonCode:'guidance-changed',detail:'项目说明已变化，未执行命令；请重新审查说明和审批。'}
+      }
+      return true
+    }
+    const admitted=admit()
+    if(admitted!==true)return {phase:'failed',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,...admitted}
+    // READY may arrive long after the first check. Re-check the exact same
+    // authority and directory just before submitting any command bytes.
+    return runContainedTerminal(selected.path,command,timeoutSeconds,signal,{beforeSubmit:admit,onOutput:options.onOutput,onLaunched:options.onLaunched,env:terminalEnvironment()})
   }}
 }
