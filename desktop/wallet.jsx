@@ -1,5 +1,5 @@
-import React,{useEffect,useState} from 'react'
-import {ArrowUpRight,Gift,LogOut,RefreshCw,X} from 'lucide-react'
+import React,{useEffect,useRef,useState} from 'react'
+import {ArrowUpRight,Check,Copy,Gift,LogOut,RefreshCw,X} from 'lucide-react'
 import {UsageHeatmap} from './usage-heatmap.jsx'
 
 const date=ms=>Number.isFinite(ms)&&ms>0?new Date(ms).toLocaleString('zh-CN',{hour12:false}):'—'
@@ -14,6 +14,19 @@ function Rewards({data}){
       <progress aria-label="连续使用进度" value={s.progress} max={s.days}/>
       <small>{s.today?'今天已达标':'今天尚未达标'} · 按北京时间结算</small></>}
   </div>
+}
+
+function ReceiptReference({id}){
+  const input=useRef(null),[copied,mark]=useState(false)
+  async function copy(){
+    try{await navigator.clipboard.writeText(id);mark(true)}
+    catch{const field=input.current;field?.focus();field?.select()}
+  }
+  return <details className="wallet-receipt-ref"><summary>人工核对</summary>
+    <small>仍未查到结果？请将请求编号交给管理员，不要发送兑换码。</small>
+    <div className="wallet-row"><input ref={input} aria-label="原兑换请求编号" value={id} readOnly/>
+      <button aria-label={copied?'请求编号已复制':'复制请求编号'} title={copied?'已复制':'复制请求编号'} onClick={copy}>{copied?<Check/>:<Copy/>}</button></div>
+  </details>
 }
 
 function Ledger({bill,account}){
@@ -61,10 +74,7 @@ export function Wallet({state,run,close}){
             <input aria-label="兑换码" autoComplete="off" spellCheck={false} type="password" placeholder="粘贴兑换码" value={code} onChange={e=>edit(e.target.value)} disabled={pending}/>
             <button type="submit" className="primary" disabled={pending||!ready}>兑换额度</button>
           </form>:null}
-          {bill.checking&&bill.pendingReceipt&&<details className="wallet-receipt-ref"><summary>人工核对</summary>
-            <small>仍未查到结果？请将请求编号交给管理员，不要发送兑换码。</small>
-            <input aria-label="原兑换请求编号" value={bill.pendingReceipt} readOnly onFocus={e=>e.target.select()}/>
-          </details>}
+          {bill.checking&&bill.pendingReceipt&&<ReceiptReference key={bill.pendingReceipt} id={bill.pendingReceipt}/>}
           {!bill.checking&&w.allowed&&code&&!ready&&<small>请输入完整的 32 位兑换码</small>}
           {w.allowed===false&&<small>请退出并重新登录，在授权页勾选允许此设备兑换额度。</small>}
           {w.shop&&<button className="wallet-shop" disabled={pending} onClick={()=>act('shop')}>兑换码商城<ArrowUpRight/></button>}
