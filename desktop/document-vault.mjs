@@ -1,13 +1,17 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
+import {chooseReference,verifyReference,referenceLimits,referenceUnavailableNotice,referenceEncodingNotice} from './document-reference.mjs'
+import {referenceDocumentKind} from './attachments/document-limits.mjs'
+import {isLargeLocalImage} from './image-input.mjs'
+const largeImageNotice='文件超出直接视觉输入上限；仅提供本地路径，未验证图像内容、未解码或上传。可通过经批准的本地工具缩放、转换或分块处理。'
 
-export const DOCUMENT_LIMITS=Object.freeze({count:6,raw:16*1024*1024,turnRaw:32*1024*1024,chars:65536,sections:128,encoded:128*1024,wireChars:30000})
+export const DOCUMENT_LIMITS=Object.freeze({count:20,raw:16*1024*1024,referenceRaw:referenceLimits.bytes,chunk:referenceLimits.chunk,turnRaw:32*1024*1024,chars:65536,sections:128,encoded:128*1024,wireChars:30000})
 const L=DOCUMENT_LIMITS,idRE=/^[a-f0-9]{64}$/,kinds=new Set(['text','pdf','docx','xlsx','pptx'])
 const invalid='文件引用无效、已损坏或不属于当前会话'
 const storage='本机文件安全存储不可用，请检查磁盘空间与权限'
 class VaultError extends Error{}
-const fail=message=>{throw new VaultError(message)}
+const fail=(message,code)=>{const e=new VaultError(message);if(code==='DOCUMENT_PARSE_UNSUPPORTED')e.code=code;throw e}
 export const documentIdOk=id=>typeof id==='string'&&idRE.test(id)
 export function documentName(name){
   if(typeof name!=='string'||!name.length||name.length>160||name!==name.trim()||/[\\/:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(name)||name==='.'||name==='..'||/[. ]$/.test(name))fail('只接受文件名，不接受路径或控制字符')
@@ -25,15 +29,16 @@ function normalizeContent(p){
   return {kind:p.kind,sections,warnings:[...p.warnings],truncated:p.truncated}
 }
 export function validateDocumentTurn(refs,images=[]){
-  if(!Array.isArray(refs)||refs.length>L.count)fail('每条消息最多 6 个文件')
-  if(!Array.isArray(images))fail(invalid)
+  if(!Array.isArray(images)||images.length>8)fail(invalid)
+  if(!Array.isArray(refs)||refs.length+images.length>L.count)fail('每条消息最多 20 个附件（其中图片最多 8 张）')
   let raw=images.reduce((sum,r)=>sum+(r.rawBytes||0),0)
   const seen=new Set()
   for(const r of refs){
-    if(!r||!documentIdOk(r.id)||seen.has(r.id)||!kinds.has(r.kind)||documentName(r.name)!==r.name||
-      !Number.isSafeInteger(r.rawBytes)||r.rawBytes<1||r.rawBytes>L.raw||!Number.isSafeInteger(r.chars)||r.chars<0||r.chars>L.chars||
+    if(!r||!documentIdOk(r.id)||seen.has(r.id)||!(kinds.has(r.kind)||r.localReference===true&&r.kind==='file')||documentName(r.name)!==r.name||
+      !Number.isSafeInteger(r.rawBytes)||r.rawBytes<1||r.rawBytes>(r.localReference===true?L.referenceRaw:L.raw)||!Number.isSafeInteger(r.chars)||r.chars<0||r.chars>L.chars||
       !Number.isSafeInteger(r.sectionCount)||r.sectionCount<0||r.sectionCount>L.sections||!warningsOk(r.warnings)||typeof r.truncated!=='boolean')fail(invalid)
-    seen.add(r.id);raw+=r.rawBytes
+    if(r.localReference!==undefined&&(r.localReference!==true||r.chars!==0||r.sectionCount!==0||r.truncated!==true||referenceDocumentKind(r.name)!==r.kind))fail(invalid)
+    seen.add(r.id);if(!r.localReference)raw+=r.rawBytes
   }
   if(raw>L.turnRaw)fail('单条消息的原始文件和图片合计不能超过 32 MiB')
   return {rawBytes:raw,count:seen.size}
@@ -58,19 +63,20 @@ async function readCipher(p){
     return buf
   }finally{await f.close()}
 }
-const same=(a,b)=>['id','name','kind','rawBytes','chars','sectionCount','truncated'].every(k=>a?.[k]===b?.[k])&&JSON.stringify(a.warnings)===JSON.stringify(b.warnings)
-// Only bounded, locally extracted text is stored. Original binary data is
+const same=(a,b)=>['id','name','kind','rawBytes','chars','sectionCount','truncated','localReference'].every(k=>a?.[k]===b?.[k])&&JSON.stringify(a.warnings)===JSON.stringify(b.warnings)
+// Only bounded, locally extracted text or opaque encrypted reference metadata is stored. Original binary data is
 // deliberately discarded after extraction; it never appears in the corpus.
 export class DocumentVault{
-  #root;#ss;#parse;#tail=Promise.resolve();#queued=0;#held=0
-  constructor({directory:root,safeStorage,parse}){
+  #root;#ss;#parse;#protectedRoots;#tail=Promise.resolve();#queued=0;#held=0
+  constructor({directory:root,safeStorage,parse,protectedRoots=[]}){
     if(typeof root!=='string'||!path.isAbsolute(root)||!safeStorage||typeof parse!=='function')throw Error('无效的文件库配置')
-    this.#root=path.resolve(root);this.#ss=safeStorage;this.#parse=parse
+    this.#root=path.resolve(root);this.#ss=safeStorage;this.#parse=parse;this.#protectedRoots=typeof protectedRoots==='function'?protectedRoots:()=>protectedRoots
   }
+  #roots(){return [this.#root,...this.#protectedRoots()]}
   #run(op,reserve=0){
     if(this.#queued>=24||this.#held+reserve>L.turnRaw)return Promise.reject(Error('文件处理正忙，请稍后重试'))
     this.#queued++;this.#held+=reserve
-    const p=this.#tail.then(op).catch(e=>{throw Error(e instanceof VaultError?e.message:storage)}).finally(()=>{this.#queued--;this.#held-=reserve})
+    const p=this.#tail.then(op).catch(e=>{const result=Error(e instanceof VaultError?e.message:storage);if(e instanceof VaultError&&e.code==='DOCUMENT_PARSE_UNSUPPORTED')result.code=e.code;throw result}).finally(()=>{this.#queued--;this.#held-=reserve})
     // A settled queue must not keep the last decrypted payload alive.
     this.#tail=p.then(()=>{},()=>{});return p
   }
@@ -88,6 +94,12 @@ export class DocumentVault{
       const record=JSON.parse((await this.#ss.decryptStringAsync(await readCipher(path.join(parent,id+'.bin')))).result)
       if(record?.v!==1||record.scope!==tag||record.ref?.id!==id)fail(invalid)
       validateDocumentTurn([record.ref])
+      if(record.ref.localReference===true){
+        const r=record.reference
+        if(record.content!==undefined||!r||Object.keys(r).length!==2||typeof r.file!=='string'||path.basename(r.file)!==record.ref.name||!r.identity||r.identity.size!==record.ref.rawBytes||typeof r.identity.chain!=='string'||typeof r.identity.stamp!=='string')fail(invalid)
+        return {ref:record.ref,reference:r}
+      }
+      if(record.reference!==undefined)fail(invalid)
       const content=normalizeContent(record.content)
       if(content.kind!==record.ref.kind||countText(content.sections)!==record.ref.chars||content.sections.length!==record.ref.sectionCount||content.truncated!==record.ref.truncated||JSON.stringify(content.warnings)!==JSON.stringify(record.ref.warnings))fail(invalid)
       return {ref:record.ref,content}
@@ -105,7 +117,7 @@ export class DocumentVault{
         // Parser errors should be from its controlled vocabulary; never echo
         // input bytes, XML content, arbitrary subpaths or native stack traces.
         const msg=String(e?.message||'')
-        fail(msg.length<=180&&/^[\p{Script=Han}\p{Letter}\p{Number} ，。；：！、（）()/.%-]+$/u.test(msg)&&!/[\\/]|base64/i.test(msg)?msg:'文件解析失败，请检查文件格式、加密或大小限制')
+        fail(msg.length<=180&&/^[\p{Script=Han}\p{Letter}\p{Number} ，。；：！、（）()/.%-]+$/u.test(msg)&&!/[\\/]|base64/i.test(msg)?msg:'文件解析失败，请检查文件格式、加密或大小限制','DOCUMENT_PARSE_UNSUPPORTED')
       }
       const content=normalizeContent(parsed)
       const {tag,parent}=await this.#open(scope,true),id=randomBytes(32).toString('hex')
@@ -121,10 +133,67 @@ export class DocumentVault{
       return ref
     },raw.length)
   }
+  // Only a native, main-process file selection may reach this entry.
+  // The filesystem path/identity are encrypted at rest and never returned
+  // to the renderer. Only the verified, explicitly selected path enters the current model turn.
+  importReference(scope,input){
+    return this.#run(async()=>{
+      const {tag,parent}=await this.#open(scope,true)
+      let chosen
+      try{chosen=await chooseReference(input,this.#roots())}catch(e){fail('本地文件无法引用，请检查格式、UTF-8 编码、路径或 512 MiB 上限')}
+      const id=randomBytes(32).toString('hex'),name=documentName(chosen.name)
+      const warnings=[chosen.kind==='text'?'本地引用，按需尝试读取 UTF-8 文本。':isLargeLocalImage(name,chosen.size)?largeImageNotice:referenceUnavailableNotice]
+      const ref={id,name,kind:chosen.kind,rawBytes:chosen.size,chars:0,sectionCount:0,warnings,truncated:true,localReference:true}
+      validateDocumentTurn([ref])
+      const reference={file:chosen.file,identity:chosen.identity},tmp=path.join(parent,'.pending-'+randomUUID()),dest=path.join(parent,id+'.bin')
+      const cipher=await this.#ss.encryptStringAsync(JSON.stringify({v:1,scope:tag,ref,reference}))
+      const f=await fs.open(tmp,'wx',0o600)
+      try{
+        try{await f.writeFile(cipher);await f.sync()}finally{await f.close()}
+        await fs.rename(tmp,dest)
+      }finally{await fs.unlink(tmp).catch(()=>{})}
+      return ref
+    })
+  }
+  async #verifyReference(record,offset,limit){
+    try{return await verifyReference(record,this.#roots(),offset,limit)}
+    catch(e){const message=String(e?.message||'');fail(message===referenceUnavailableNotice||message===referenceEncodingNotice?message:invalid)}
+  }
+  readChunk(scope,ref,offset=0,limit=4096){
+    return this.#run(async()=>{
+      const {ref:actual,reference}=await this.#read(await this.#open(scope),ref?.id)
+      if(!same(ref,actual)||!reference)fail(invalid)
+      return this.#verifyReference(reference,offset,limit)
+    })
+  }
+  // For the trusted host's explicit show-in-folder gesture only.
+  locateReference(scope,ref){
+    return this.#run(async()=>{
+      const {ref:actual,reference}=await this.#read(await this.#open(scope),ref?.id)
+      if(!same(ref,actual)||!reference)fail(invalid)
+      await this.#verifyReference(reference)
+      return reference.file
+    })
+  }
   preview(scope,ref){
     return this.#run(async()=>{
-      const {ref:actual,content}=await this.#read(await this.#open(scope),ref?.id)
+      const {ref:actual,content,reference}=await this.#read(await this.#open(scope),ref?.id)
       if(!same(ref,actual))fail(invalid)
+      if(reference){
+        const result={kind:actual.kind,sections:[],warnings:[...actual.warnings],truncated:true}
+        if(actual.kind==='text'){
+          try{
+            const page=await this.#verifyReference(reference,0,4096)
+            result.sections.push({label:'UTF-8 文本预览',text:page.text,...(page.eof?{}:{truncated:true})})
+            result.truncated=!page.eof
+          }catch(e){
+            if(e.message!==referenceEncodingNotice)throw e
+            await this.#verifyReference(reference)
+            result.warnings.push('无法按 UTF-8 预览，可使用原文件路径。')
+          }
+        }else await this.#verifyReference(reference)
+        return result
+      }
       return content
     })
   }
@@ -132,15 +201,33 @@ export class DocumentVault{
     return this.#run(async()=>{
       validateDocumentTurn(refs,images)
       if(!refs.length)return []
-      const p=await this.#open(scope),out=[]
+      const p=await this.#open(scope),out=new Array(refs.length),inline=[]
       let remaining=L.wireChars-2-refs.length
-      // Distribute the extraction budget among selected files so a large
-      // first document cannot silently consume all later document material.
+      // Revalidate exact referenced paths and reserve their metadata first.
+      // The selected original path is deliberately supplied to the current
+      // principal model; no unrelated directory or local bytes are supplied.
       for(let i=0;i<refs.length;i++){
-        const r=refs[i],{ref,content}=await this.#read(p,r.id)
+        const r=refs[i],{ref,content,reference}=await this.#read(p,r.id)
         if(!same(r,ref))fail(invalid)
-        const budget=Math.min(remaining,Math.floor(remaining/(refs.length-i)))
-        const item={name:ref.name,kind:ref.kind,sections:[],warnings:content.warnings.slice(0,4).map(w=>w.slice(0,200)),truncated:content.truncated||content.warnings.length>4||content.warnings.some(w=>w.length>200)}
+        if(!reference){
+          const item={name:ref.name,kind:ref.kind,sections:[],warnings:content.warnings.slice(0,4).map(w=>w.slice(0,200)),truncated:content.truncated||content.warnings.length>4||content.warnings.some(w=>w.length>200)}
+          const base=JSON.stringify(item).length
+          remaining-=base;inline.push({i,item,content,base});continue
+        }
+        await this.#verifyReference(reference)
+        const warnings=ref.kind==='text'?['本地文件 '+ref.rawBytes+' 字节，未提取全文。可用 read_attached_document({id:"'+ref.id+'",offset:0,limit:8192}) 按需读取 UTF-8，使用 nextOffset 续读，其他编码可经批准本地工具读取。']:[(isLargeLocalImage(ref.name,ref.rawBytes)?largeImageNotice:referenceUnavailableNotice)+'（'+ref.rawBytes+' 字节）']
+        const item={name:ref.name,kind:ref.kind,sections:[],warnings,truncated:true,localPath:reference.file}
+        remaining-=JSON.stringify(item).length;out[i]=item
+      }
+      if(remaining<0)fail('文件引用信息超过模型输入上限，请减少附件')
+      // Current-turn text references consume tool results from the SAME
+      // total 30k JSON-character/90k byte allowance. Keep room for the
+      // on-demand chunks even when mixed with older extracted documents.
+      if(refs.some(r=>r.localReference===true&&r.kind==='text'))remaining=Math.max(0,remaining-12000)
+      // Share the remaining extraction budget fairly between old bounded
+      // inline attachments; references never read their original contents.
+      for(let n=0;n<inline.length;n++){
+        const {i,item,content,base}=inline[n],budget=base+Math.floor(remaining/(inline.length-n))
         for(const s of content.sections){
           const candidate={label:s.label,text:s.text,...(s.truncated?{truncated:true}:{})}
           item.sections.push(candidate)
@@ -157,10 +244,10 @@ export class DocumentVault{
           if(JSON.stringify(item).length>budget-16||!candidate.text&&s.text)item.sections.pop()
           break
         }
-        remaining-=JSON.stringify(item).length
-        out.push(item)
+        remaining-=Math.max(0,JSON.stringify(item).length-base)
+        out[i]=item
       }
-      if(JSON.stringify(out).length>L.wireChars)fail('文件上下文超过模型输入上限')
+      if(JSON.stringify(out).length>L.wireChars||Buffer.byteLength(JSON.stringify(out))>90000)fail('文件上下文超过模型输入上限')
       return out
     })
   }

@@ -21,7 +21,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
     const auth=opt.headers.Authorization
     if(u.pathname==='/v1/models'){
       assert.ok(auth==='Bearer '+key||auth==='Bearer '+account)
-      return Response.json({success:true,data:[{id:model},{id:other,input_modalities:['text','image']},{id:rejected,input_modalities:['text','image']},{id:unsupported,input_modalities:['text']}]})
+      return Response.json({success:true,data:[{id:model},{id:other,input_modalities:['text','image']},{id:rejected,input_modalities:['text','image']},{id:unsupported,input_modalities:['text']},{id:'fixture-doc-reference',input_modalities:['text']}]})
     }
     if(u.pathname==='/api/agent/device')return Response.json({device_code:'D'.repeat(52),user_code:'ABCDE23456',expires_in:600,interval:5})
     if(u.pathname==='/api/agent/exchange')return Response.json(issued)
@@ -49,6 +49,8 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   async function call(name,...args){return js('window.manbo.images['+JSON.stringify(name)+']('+args.map(a=>JSON.stringify(a)).join(',')+')')}
   async function ok(r){assert.ok(!r?.error,r?.error||'image action failed');return r}
   const draft=()=>state().imageDraft||[]
+  const docDraft=()=>state().documentDraft||[]
+  const dc=async(name,...args)=>js('window.manbo.documents['+JSON.stringify(name)+']('+args.map(a=>JSON.stringify(a)).join(',')+')')
   const ids=()=>draft().map(x=>x.id)
   async function submitText(text){
     const count=session().messages.length
@@ -78,6 +80,23 @@ module.exports=async({win,db,store,action,update,state,app})=>{
     assert.ok(!src.includes('WIRE-PIXEL-CONTENT')&&!src.includes('image_url')&&!src.includes('data:image/'),'no image in runtime checkpoint')
     const record=fs.readFileSync(path.join(store,'sessions.dat'));assert.ok(!record.includes(Buffer.from('P681_EDIT'))&&!record.includes(Buffer.from(key)),'encrypted sessions')
   }
+  if(phase==='p681-reopen'&&process.env.MANBO_P681_LARGE_IMAGE_FIXTURE==='1'){
+    const rec=JSON.parse(fs.readFileSync(path.join(evidence,'large-image-resume.json'),'utf8'))
+    assert.equal(db.active,rec.session)
+    assert.deepEqual(docDraft().map(r=>r.id),[rec.id]);assert.equal(draft().length,0)
+    assert.ok(session().messages.some(m=>m.role==='user'&&m.documents?.some(r=>r.id===rec.id)))
+    const p=await ok(await dc('preview',db.active,rec.id))
+    assert.equal(p.sections.length,0)
+    const serialized=JSON.stringify(session().native)
+    assert.ok(!serialized.includes('localPath')&&!serialized.includes('中文 路径')&&!serialized.includes('data:image/'))
+    assert.ok(!JSON.stringify(state()).includes('中文 路径'),'raw selected path absent from renderer')
+    await ok(await dc('draft',db.active,[]))
+    await submitText('FORGE_REFERENCE_FOLLOWUP');await settled('FORGE_REFERENCE_FOLLOWUP_OK')
+    const file=path.join(root,'中文 路径','测试图片.png')
+    assert.equal(sha(fs.readFileSync(file)),rec.checksum)
+    fs.unlinkSync(file) // only the fixture we generated and identified
+    console.log('P681 LARGE IMAGE REOPEN ACCEPTANCE OK');app.quit();return
+  }
   if(phase==='p681-reopen'){
     const rec=JSON.parse(fs.readFileSync(path.join(evidence,'resume.json'),'utf8'))
     // Main must restore the encrypted profile, history and pending attachments before this probe.
@@ -99,6 +118,142 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   const mod=await import(require('node:url').pathToFileURL(path.join(path.dirname(__dirname),'scripts/p681-fixture-image.mjs')).href)
   const pair=mod.syntheticPair()
   await until(()=>js('!!document.querySelector("#image-picker")'),'image picker')
+  // Disk-backed paths use Chromium's native File loader. No typing into or
+  // opening the system file picker; these are disposable fixtures only.
+  async function diskNames(pixels){
+    const dir=path.join(root,'回归 图片 🦊');fs.mkdirSync(dir,{recursive:true})
+    const dbg=win.webContents.debugger;dbg.attach('1.3')
+    const hashes=[]
+    try{
+      const doc=await dbg.sendCommand('DOM.getDocument')
+      const {nodeId}=await dbg.sendCommand('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#image-picker'})
+      assert.ok(nodeId)
+      for(const [name,method] of [['control.png','picker'],['验收图.png','picker'],['预算 表 🦊.PNG','drop']]){
+        const file=path.join(dir,name);fs.writeFileSync(file,pixels)
+        assert.equal(sha(fs.readFileSync(file)),sha(pixels))
+        if(method==='picker'){
+          await dbg.sendCommand('DOM.setFileInputFiles',{nodeId,files:[file]})
+        }else{
+          const pos=await js('(()=>{const e=document.querySelector("textarea");const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+          for(const type of ['dragEnter','dragOver','drop'])await dbg.sendCommand('Input.dispatchDragEvent',{type,...pos,data:{items:[],files:[file],dragOperationsMask:1}})
+        }
+        await until(()=>draft().length===1,'disk '+method+' import '+name,10000)
+        await until(()=>js('!!document.querySelector(".mf-draft-images .mf-local-image.ready canvas")'),'disk thumbnail '+name,10000)
+        hashes.push(sha(await bytesFor(ids()[0])))
+        await ok(await call('draft',db.active,[]))
+        await until(()=>js('!document.querySelector(".mf-draft-images .mf-thumb")'),'clear disk fixture')
+        pass('same PNG from disk: '+method+' '+name+' in Chinese path, draft + pixel preview verified')
+      }
+      assert.equal(new Set(hashes).size,1,'file names/paths do not change normalized pixels')
+      const file=path.join(dir,'确实已坏.png'),damaged=Buffer.from(pixels);damaged[damaged.length-1]^=1;fs.writeFileSync(file,damaged)
+      await dbg.sendCommand('DOM.setFileInputFiles',{nodeId,files:[file]})
+      await until(()=>js('document.body.innerText.includes("损坏")'),'genuine CRC failure is visible',10000)
+      assert.equal(draft().length,0);pass('corrupt Chinese-named file stays rejected')
+      const wrong=path.join(dir,'扩展名错了.jpg');fs.writeFileSync(wrong,pixels)
+      await dbg.sendCommand('DOM.setFileInputFiles',{nodeId,files:[wrong]})
+      await until(()=>js('document.body.innerText.includes("图片标为 JPEG，文件头为 PNG")'),'explicit type mismatch instead of generic corruption',10000)
+      assert.equal(draft().length,0);pass('incorrect extension produces distinct actionable rejection')
+    }finally{dbg.detach()}
+  }
+  if(process.env.MANBO_P681_LARGE_IMAGE_FIXTURE==='1'){
+    const {deflateSync,crc32}=require('node:zlib'),{nativeImage}=require('electron')
+    // Synthetic, genuinely decodable uncompressed RGB PNG (not an appended/padded
+    // file pretending to be an image). Decimal MB and binary MiB are distinct.
+    function makeLargePng(width,height){
+      const row=Buffer.alloc(1+width*3)
+      for(let x=0;x<width;x++){row[1+3*x]=x%256;row[2+3*x]=((x>>3)+99)%256;row[3+3*x]=137}
+      const raw=Buffer.alloc(row.length*height)
+      for(let i=0;i<height;i++)row.copy(raw,i*row.length)
+      const chunk=(kind,data)=>{
+        const k=Buffer.from(kind),n=Buffer.alloc(4),c=Buffer.alloc(4)
+        n.writeUInt32BE(data.length);c.writeUInt32BE(crc32(Buffer.concat([k,data])))
+        return Buffer.concat([n,k,data,c])
+      }
+      const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=2
+      const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(raw,{level:0})),chunk('IEND',Buffer.alloc(0))])
+      assert.deepEqual(nativeImage.createFromBuffer(png).getSize(),{width,height},'independent native decoder validates actual dimensions')
+      return png
+    }
+    const dbg=win.webContents.debugger;dbg.attach('1.3')
+    try{
+      const doc=await dbg.sendCommand('DOM.getDocument')
+      const {nodeId}=await dbg.sendCommand('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#image-picker'})
+      const paths=[['ascii','sample.png'],['中文 路径','测试图片.png']]
+      // Without a physical selected file (clipboard), oversized bytes must
+      // never get written into a temporary file or sent as a document.
+      await js('(()=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(20*1024*1024+1)],"粘贴图片.png",{type:"image/png"}));const ev=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(ev,"clipboardData",{value:dt});document.querySelector("textarea").dispatchEvent(ev)})()')
+      await until(()=>js('document.body.innerText.includes("超过单张 20 MiB，无法直接作为视觉输入")'),'oversize clipboard reports native file requirement',15000)
+      assert.equal(docDraft().length,0);assert.equal(draft().length,0)
+      await ui('.mf-document-note.warn button')
+      await until(()=>js('!document.querySelector(".mf-document-note.warn")'),'clipboard message dismissed')
+      let keep=null
+      for(const [width,height,shouldPass] of [[2800,2400,true],[3200,2400,false]]){
+        const pixels=makeLargePng(width,height)
+        assert.ok(pixels.length>20000000&&(pixels.length<=20*1024*1024)===shouldPass)
+        const checksum=sha(pixels),previews=[]
+        for(const [dirname,basename] of paths){
+          const dir=path.join(root,dirname);fs.mkdirSync(dir,{recursive:true})
+          const file=path.join(dir,basename);fs.writeFileSync(file,pixels)
+          const retain=!shouldPass&&dirname==='中文 路径'
+          try{
+            assert.equal(sha(fs.readFileSync(file)),checksum)
+            for(const method of ['picker','drop']){
+              if(await js('!!document.querySelector(".mf-image-note.warn button")')){
+                await ui('.mf-image-note.warn button')
+                await until(()=>js('!document.querySelector(".mf-image-note.warn")'),'previous error cleared')
+              }
+              assert.equal(await js('document.body.innerText.includes("超过单张 20 MiB")'),false)
+              if(method==='picker')await dbg.sendCommand('DOM.setFileInputFiles',{nodeId,files:[file]})
+              else{
+                const pos=await js('(()=>{const r=document.querySelector("textarea").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+                for(const type of ['dragEnter','dragOver','drop'])await dbg.sendCommand('Input.dispatchDragEvent',{type,...pos,data:{items:[],files:[file],dragOperationsMask:1}})
+              }
+              if(shouldPass){
+                await until(()=>draft().length===1,'large '+method+' imported '+basename,45000)
+                await until(()=>js('!!document.querySelector(".mf-draft-images .mf-local-image.ready canvas")'),'large thumbnail '+basename,20000)
+                const ref=draft()[0]
+                assert.equal(ref.rawBytes,pixels.length);assert.ok(Math.max(ref.width,ref.height)<=2048)
+                const preview=await bytesFor(ref.id);previews.push(sha(preview))
+                await ok(await call('draft',db.active,[]))
+                await until(()=>js('!document.querySelector(".mf-draft-images .mf-thumb")'),'large draft cleared')
+              }else{
+                await until(()=>docDraft().length===1,'large image native reference '+method+' '+basename,45000)
+                assert.equal(draft().length,0)
+                const ref=docDraft()[0];assert.equal(ref.name,basename);assert.equal(ref.rawBytes,pixels.length)
+                assert.equal(ref.kind,'file');assert.equal(ref.localReference,true);assert.equal(ref.chars,0)
+                await until(()=>js('document.body.innerText.includes("未作为视觉输入")'),'distinct native reference card')
+                const p=await ok(await dc('preview',db.active,ref.id))
+                assert.equal(p.sections.length,0);assert.ok(p.warnings.some(w=>w.includes('未验证图像内容、未解码或上传')))
+                assert.ok(!JSON.stringify(state()).includes('中文 路径'),'filename/size only in renderer, not selected path')
+                if(retain&&method==='drop'){keep={session:db.active,id:ref.id,checksum};}
+                else{await ok(await dc('draft',db.active,[]));await until(()=>js('!document.querySelector(".mf-draft-documents .mf-doc-card")'),'reference cleared')}
+                assert.equal(await js('document.body.innerText.includes("图片格式损坏")'),false)
+              }
+              console.log('P681 LARGE '+method+' '+(dirname==='ascii'?'ASCII':'Unicode')+' '+pixels.length+' B '+width+'x'+height+' sha256='+checksum+' -> '+(shouldPass?'thumbnail and normalized bytes OK':'metadata-only native reference (not visual input)'))
+            }
+          }finally{if(!retain||!keep)fs.unlinkSync(file)}
+        }
+        if(shouldPass)assert.equal(new Set(previews).size,1,'same original bytes, identical normalized preview')
+      }
+      assert.ok(keep&&docDraft().length===1)
+      await apply('model','fixture-doc-reference')
+      await submitText('FORGE_LARGE_IMAGE_REFERENCE_ACCEPT')
+      await settled('FORGE_LARGE_IMAGE_REFERENCE_OK')
+      const hist=session().messages.find(m=>m.role==='user'&&m.documents?.some(r=>r.id===keep.id))
+      assert.ok(hist&&!hist.attachments?.length);assert.ok(!JSON.stringify(session().native).includes('localPath'))
+      const owner=db.active;await fresh('fixture-doc-reference')
+      assert.ok((await dc('preview',db.active,keep.id)).error,'native reference inaccessible from another chat')
+      await apply('select',owner)
+      await ok(await dc('reuse',db.active,hist.turnId,keep.id))
+      assert.deepEqual(docDraft().map(r=>r.id),[keep.id])
+      fs.writeFileSync(path.join(evidence,'large-image-resume.json'),JSON.stringify(keep))
+      console.log('P681 PASS actual SDK metadata-only image reference, history reuse, no cross-chat leakage')
+    }finally{dbg.detach()}
+    console.log('P681 LARGE IMAGE ACCEPTANCE OK');app.quit();return
+  }
+
+  await diskNames(pair[0])
+
   const a=db.active
   await drops('paste',[pair[0]]);await until(()=>draft().length===1,'paste')
   await drops('picker',[pair[1]]);await until(()=>draft().length===2,'picker')

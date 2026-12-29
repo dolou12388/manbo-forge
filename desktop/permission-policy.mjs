@@ -1,4 +1,6 @@
+import {matchesExternalFileApproval} from './external-files.mjs'
 import path from 'node:path'
+import {localDevelopmentAction,developmentReason} from './development-permission.mjs'
 import fs from 'node:fs'
 import {matchesVerification} from './verification-check.mjs'
 import {managedTerminalMaximum} from './terminal-turn-deadline.mjs'
@@ -53,6 +55,14 @@ export function manualTurnReason(j){
   if(j.answer?.team||j.graphMode)return '本轮涉及协同任务，需要确认本次操作'
   if(j.answer?.autoLimit)return '本轮启用了自动协同，需要确认本次操作'
   return ''
+}
+
+// Referencing a local file, an image, or a quoted message by itself does not
+// withdraw the owner's grant for bounded project inspection. Never use the
+// text of an attachment/reference/quoted message as user authority.
+export function attachmentInspection(j,info,grant){
+  if(grant?.policyVersion!==2||j.scheduleRun||j.recoveryRun||j.externalInput||j.graphMode||j.answer?.team||j.answer?.autoLimit||!(j.imageTurn||j.documentTurn||j.referenceTurn||j.replyTurn))return false
+  return info?.kind==='shell'&&['directory','read'].includes(localDevelopmentAction(info.detail,info.cwd))
 }
 
 // Only the file broker can reach this classifier. It verifies the actual
@@ -129,7 +139,7 @@ function routineCommand(command,cwd){
   return /^1\.\.[1-9]\d{0,2} \| ForEach-Object \{ Start-Sleep -Seconds [1-9]\d{0,2}; Write-Output \$_ \}$/i.test(command)
 }
 
-function classifyShell(info,scope){
+function classifyShell(info,scope,expanded=false){
   if(typeof info.detail!=='string'||typeof info.cwd!=='string'||!Number.isInteger(info.timeoutSeconds)||info.timeoutSeconds<1||info.timeoutSeconds>(info.managedTerminal===true?managedTerminalMaximum:120))
     return manual('命令缺少完整内容、工作目录或有效超时')
   try{
@@ -139,6 +149,7 @@ function classifyShell(info,scope){
     if(current.path!==info.cwd)return manual('命令工作目录已变化')
   }catch{return manual('命令工作目录越界、受保护或经过链接')}
   if(info.detail!==info.detail.trim())return manual('命令包含额外空白或换行，必须确认')
+  if(expanded){const action=localDevelopmentAction(info.detail,info.cwd,{projectTask});if(action)return automatic(developmentReason(action))}
   if(matchesVerification(info,scope))return automatic('本轮已指定的只读验证 · Node 快照执行')
   if(/^Get-Location$/i.test(info.detail))return automatic('查询当前工作目录')
   try{if(routineCommand(info.detail,info.cwd))return automatic('已授权的常规项目命令')}catch{}
@@ -158,7 +169,11 @@ export function permissionDecision({grant,scope,info,localOnly}={}){
   if(!grant||!scope||!samePermissionScope(grant,scope))return manual('默认权限或临时授权与当前账号、项目、会话或根目录不一致')
   try{if(!equalPath(workspaceRoot(scope.root),scope.root)||!specificRoot(scope.root))return manual('项目根目录已变化或范围过宽')}
   catch{return manual('项目根目录无法安全确认')}
+  if(info?.kind==='file'&&grant.policyVersion===2&&matchesExternalFileApproval(info,scope)){
+    const parts=info.title.slice(3).split(/[\\/]/),name=parts.pop()
+    if(info.create!==undefined&&info.delete===false&&!info.transaction?.undo&&ordinary.test(name)&&!protectedPart(name)&&!parts.some(protectedPart)&&!/^(AGENTS|CLAUDE)\.md$/i.test(name)&&!/^[-+][ \t]*(?:\uFEFF)?#!/m.test(info.detail))return automatic('本会话完整访问 · 已核对外部文件和变更范围')
+  }
   if(info?.kind==='file')return classifyFile(info,scope)
-  if(info?.kind==='shell')return classifyShell(info,scope)
+  if(info?.kind==='shell')return classifyShell(info,scope,grant.policyVersion===2)
   return manual('该审批类型必须由用户确认')
 }

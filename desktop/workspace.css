@@ -326,3 +326,13 @@ dialog.release-log[open]{display:flex;flex-direction:column}
 .edition-body li+li{margin-top:4px}.release-log .release-empty{padding:0 4px 12px;margin:0;font-size:13px;color:var(--muted)}
 .release-log button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 @media (forced-colors:active){dialog.release-log,.release-edition+.release-edition{border-color:CanvasText}}
+
+/* Tool-backed local deliverables; wrap on narrow panes and reserve no space when empty. */
+.delivery-files{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:.5rem 0;max-width:100%}
+.delivery-item{position:relative;max-width:100%}
+.delivery-file{display:inline-flex;gap:.45rem;align-items:baseline;max-width:100%;padding:.28rem .45rem;border:0;background:transparent;color:var(--accent,#497267);text-align:left;font:inherit;cursor:pointer}
+.delivery-file svg{align-self:center;flex:none}.delivery-file span{overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}
+.delivery-file:hover,.delivery-file:focus-visible{background:var(--hover,rgba(127,127,127,.12));border-radius:.4rem}
+.delivery-options{position:fixed;z-index:1100;display:flex;flex-direction:column;align-items:stretch;box-sizing:border-box;width:11rem;max-width:calc(100vw - 12px);padding:4px;border:1px solid var(--line,#aaa6);border-radius:.55rem;background:var(--panel,var(--bg,Canvas));box-shadow:0 4px 16px #0002}
+.delivery-options button{display:flex;justify-content:flex-start;width:100%;font:inherit;font-size:13px;text-align:left;background:transparent;border:0;padding:7px 10px;color:inherit;border-radius:5px}.delivery-options button:disabled{opacity:.45}.delivery-options button:hover,.delivery-options button:focus-visible{background:var(--hover,#8882)}
+.delivery-files small{color:var(--muted,#777)}

@@ -12,7 +12,7 @@ const changed=()=>fail('成果或会话已变化，请重新选择')
 const safeId=id=>typeof id==='string'&&id.length>0&&id.length<=160
 const explicit=new Set(['open','pick','export'])
 const previewOps=new Set(['preview','compare','open','export'])
-export function createArtifactBroker({current,host,dialog,app,BrowserWindow,electronSession,Menu,workerPath,protectedRoots}){
+export function createArtifactBroker({current,host,dialog,app,BrowserWindow,electronSession,Menu,workerPath,protectedRoots,onExport}){
   let binding=null,epoch=0,picked=[],controller=new AbortController(),inFlight=0,busy=false,view=null
   function dismiss(){if(view){const v=view;view=null;clearInterval(v.timer);if(!v.win.isDestroyed())v.win.destroy()}}
   function reset(next){epoch++;controller.abort();controller=new AbortController();binding=next;picked=[];dismiss()}
@@ -148,6 +148,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
         }
         throw error
       }
+      if(onExport&&verified.turnId)await onExport(live(ctx),{path:out.filePath,source:verified.source,turnId:verified.turnId,versionId:verified.versionId,sha256:verified.sha256,bytes:verified.bytes.length})
       return {ok:true}
     }finally{if(isExplicit)busy=false;if(usesPreview)inFlight--}
   }

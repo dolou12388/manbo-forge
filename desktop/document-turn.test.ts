@@ -21,3 +21,28 @@ test('same-round prompt suffix exact, native history only removes raw user extra
   expect(stripHistoricalDocuments(userText)).toEqual(userText)
   expect(()=>stripCurrentDocument({...fixture,messages:[{...fixture.messages[0],text:'malformed '+suffix+' suffix'}]},suffix)).toThrow()
 })
+
+test('reference path shape supports Unicode spaces, metadata only and 20 attachments',()=>{
+  const name='中文 文件.txt',localPath='D:\\fixture\\'+name
+  const ref={name,localPath,kind:'text',sections:[],warnings:['id '+('a'.repeat(64))],truncated:true}
+  const refs=Array.from({length:20},()=>ref)
+  const suffix=documentSuffix(refs,id)
+  expect(suffix).toContain(JSON.stringify(localPath))
+  expect(()=>documentSuffix([...refs,ref],id)).toThrow()
+  expect(()=>documentSuffix([ref],id,true)).toThrow()
+  for(const bad of [{...ref,localPath:'https://example.test/'+name},{...ref,localPath:'\\\\server\\share\\'+name},{...ref,localPath:'D:\\fixture\\..\\'+name},{...ref,localPath:'D:\\other.txt'},{...ref,sections:docs[0].sections},{...ref,truncated:false}]){
+    expect(()=>documentSuffix([bad],id)).toThrow()
+  }
+  expect(()=>documentSuffix([{...ref,kind:'file'}],id)).not.toThrow()
+  expect(()=>documentSuffix([{...docs[0],kind:'file'}],id)).toThrow()
+  const fixture:any={info:{id:'native'},messages:[{type:'user',id:'user',text:'request'+documentInstruction+suffix},{type:'assistant',id:'reply',content:[
+    {type:'tool',id:'call',name:'read_attached_document',time:{created:1},native:{opaque:'PRIVATE_OPAQUE'},state:{status:'completed',input:{path:localPath},content:[{type:'text',text:'PRIVATE_RAW_CHUNK'}],metadata:{raw:'PRIVATE_META'}}},
+    {type:'tool',id:'other',name:'read_file',state:{status:'completed',content:[{type:'text',text:'keep unrelated output'}]}},
+    {type:'text',text:'keep visible answer'}]}]}
+  const clean=stripHistoricalDocuments(fixture),serialized=JSON.stringify(clean)
+  expect(serialized).not.toContain('PRIVATE_RAW_CHUNK');expect(serialized).not.toContain('PRIVATE_OPAQUE')
+  expect(serialized).not.toContain('PRIVATE_META');expect(serialized).not.toContain(JSON.stringify(localPath))
+  expect(serialized).not.toContain('localPath');expect(serialized).toContain('keep visible answer')
+  expect(serialized).toContain('keep unrelated output')
+  expect(clean.messages).toEqual(stripHistoricalDocuments(clean).messages)
+})

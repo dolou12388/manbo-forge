@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {AlertCircle,ChevronDown,FileText,FileSpreadsheet,Presentation,LoaderCircle,Paperclip,RotateCcw,X} from 'lucide-react'
-import {DOCUMENT_ACCEPT,documentBudget,documentLabel,planDocuments} from './document-input.mjs'
+import {attachmentSize,documentBudget,documentLabel,planDocuments} from './document-input.mjs'
+import {isLargeLocalImage} from './image-input.mjs'
 import {pruneSessionMap} from './session-delete-ui.mjs'
 
 const api=()=>window.manbo.documents
@@ -9,6 +10,7 @@ const failure=(result, fallback)=>result?.error?String(result.error).slice(0,160
 const warnings=ref=>Array.isArray(ref?.warnings)?ref.warnings.filter(x=>typeof x==='string').slice(0,128):[]
 const icon=ref=>ref.kind==='xlsx'?FileSpreadsheet:ref.kind==='pptx'?Presentation:FileText
 const cardIssue=ref=>{
+  if(ref.localReference)return ''
   if(ref.truncated)return '已截断'
   if(!ref.chars)return ref.kind==='pdf'?'无文字 · 未执行 OCR':'无可用文字'
   if(ref.kind==='pdf'&&warnings(ref).some(w=>/第\s*\d+\s*页未提取|页面无可提取文字/.test(w)))return '部分页无文字 · 未执行 OCR'
@@ -17,6 +19,7 @@ const cardIssue=ref=>{
   return ''
 }
 const cardMeta=ref=>{
+  if(ref.localReference)return documentLabel(ref)+' · '+attachmentSize(ref.rawBytes)
   const units={pdf:'页',xlsx:'张工作表',pptx:'张幻灯片'}
   const sections=units[ref.kind]&&Number(ref.sectionCount)>0?ref.sectionCount+' '+units[ref.kind]:''
   const chars=Number(ref.chars)>0?Number(ref.chars).toLocaleString('zh-CN')+' 字符':''
@@ -34,19 +37,35 @@ export function useDocumentComposer(sessionId,refs,validSessions){
   function prune(ids){setLocal(prev=>pruneSessionMap(prev,ids));for(const id of busy.current)if(!ids.has(id))busy.current.delete(id)}
   async function run(fn,{id=sessionId,importing=false}={}){
     if(!id||busy.current.has(id))return false
-    busy.current.add(id);tell(id,{working:true,note:importing?'正在提取文件文字…':'',failed:false})
+    busy.current.add(id);tell(id,{working:true,note:importing?'正在添加文件…':'',failed:false})
     try{await fn();tell(id,{working:false,note:'',failed:false});return true}
     catch(e){tell(id,{working:false,note:e.userMessage||'无法处理文件，请重试。',failed:importing});return false}
     finally{busy.current.delete(id)}
   }
-  const ingest=files=>{
+  const ingest=(files,localFiles)=>{
     const id=sessionId,count=refs.length
     return run(async()=>{
       let plan
       try{plan=planDocuments(files,count)}catch(e){throw Object.assign(new Error(),{userMessage:e.message})}
-      for(const {file,name} of plan){
+      for(const [index,{file,name,reference}] of plan.entries()){
+        if(plan.length>1)tell(id,{working:true,note:'正在添加 '+(index+1)+'/'+plan.length+'…',failed:false})
+        if(reference||localFiles?.has(file)){
+          const result=await api().reference(id,file)
+          if(result?.requiresLocalFile===true&&isLargeLocalImage(name,file.size))
+            throw Object.assign(new Error(),{userMessage:'图片超过单张 20 MiB，无法直接作为视觉输入。请选择磁盘原文件或从资源管理器拖入，建立本地引用。'})
+          checked(result,'无法添加本地引用。')
+          continue
+        }
         const bytes=new Uint8Array(await file.arrayBuffer())
-        try{checked(await api().import(id,{name,bytes}),'文件导入失败。')}finally{bytes.fill(0)}
+        let result
+        try{result=await api().import(id,{name,bytes})}finally{bytes.fill(0)}
+        // A parser refusal alone may fall back to an OS-backed reference.
+        // Never repeat on storage/commit, permission or session errors.
+        if(result?.canReference===true&&result?.error){
+          const fallback=await api().reference(id,file)
+          if(!fallback?.error){checked(fallback,'文件引用失败。');continue}
+        }
+        checked(result,'文件导入失败。')
       }
     },{id,importing:true})
   }
@@ -57,7 +76,7 @@ export function useDocumentComposer(sessionId,refs,validSessions){
 }
 
 export function DocumentPicker({documents,blocked,intake,showLabel=false}){
-  return <><input ref={documents.picker} id="document-picker" type="file" hidden tabIndex={-1} multiple accept={DOCUMENT_ACCEPT} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
+  return <><input ref={documents.picker} id="document-picker" type="file" hidden tabIndex={-1} multiple onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
     <button type="button" className="mf-add-document" aria-label="添加文件" title="添加文件（也可粘贴或拖入）" disabled={blocked||documents.view.working} onClick={()=>documents.picker.current?.click()}><Paperclip/>{showLabel&&<span>添加文件</span>}</button></>
 }
 
@@ -94,7 +113,7 @@ export function AttachmentNotice({images,documents,capability,command,team}){
     if(documents.length&&documentBudget(documents))notes.push('文件文字超过 30,000 字符，发送时截断。')
   }
   const routing=command?'':team?'仅主模型接收附件 · 助手仅接收文字任务':'附件仅发给当前模型'
-  const extract=command||!documents.length?'':'文件仅发送提取文字（≤30,000 字符）'
+  const extract=command||!documents.length?'':documents.some(r=>r.localReference)?'本地引用只发送路径，不上传原文件':'文件仅发送提取文字（≤30,000 字符）'
   return <div className="attachment-notice" aria-live="polite">
     {!!notes.length&&<span className="attachment-warning" role="status"><AlertCircle/>{notes.join(' ')}</span>}
     {routing&&<span className="attachment-route" title="只有主动发送才会将该轮附件提供给模型；后续轮次不会自动附上原图和文件提取区。图片能力未知时不会自动发探测请求。">{[routing,extract].filter(Boolean).join(' · ')}</span>}
@@ -115,11 +134,22 @@ export function HistoryDocuments({refs=[],sessionId,turnId,reuse,preview,blocked
 // session. Render untrusted text as React text, never HTML, Markdown, scripts, URLs,
 // file paths, embedded PDF/Office contents, formulas or external links.
 export function DocumentPreview({sessionId,item,close}){
-  const dialog=useRef(null),[view,setView]=useState(null)
+  const dialog=useRef(null),[view,setView]=useState(null),[pages,setPages]=useState([0]),[locateError,setLocateError]=useState('')
+  const r=item.ref,isRef=r.localReference===true,isPaged=isRef&&r.kind==='text',offset=pages[pages.length-1]
   useEffect(()=>{const el=dialog.current;el.showModal();return()=>el.close()},[])
   useEffect(()=>{
     let live=true;setView(null)
     ;(async()=>{
+      if(isPaged){
+        const page=await api().chunk(sessionId,r.id,offset)
+        if(!live)return
+        if(page?.error){
+          if(/UTF-8/.test(page.error)){setView({encoding:true});return}
+          throw Error()
+        }
+        if(typeof page?.text!=='string'||page.offset!==offset||!(page.nextOffset>offset)||page.nextOffset>r.rawBytes)throw Error()
+        setView({page});return
+      }
       const result=await api().preview(sessionId,item.ref.id)
       if(!live)return
       if(result?.error||!Array.isArray(result?.sections))throw Error()
@@ -132,17 +162,17 @@ export function DocumentPreview({sessionId,item,close}){
       setView({sections,warnings:warnings(result),truncated:result.truncated||result.sections.length>128||chars>=65536})
     })().catch(()=>{if(live)setView({missing:true})})
     return()=>{live=false}
-  },[sessionId,item.ref.id])
-  const r=item.ref
+  },[sessionId,r.id,offset,isPaged])
   return <dialog className="mf-document-preview" aria-label="文件预览" ref={dialog} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===dialog.current)close()}}>
-    <header><FileText/><div><strong>{r.name}</strong><small>{documentLabel(r)} · 本地文字预览</small></div><button type="button" autoFocus aria-label="关闭文件预览" title="关闭预览" onClick={close}><X/></button></header>
-    <p className="mf-doc-safety">仅提取文字，不执行内容或外链。每轮发送上限 30,000 字符。</p>
+    <header><FileText/><div><strong>{r.name}</strong><small>{documentLabel(r)}{!isRef&&' · 本地文字预览'}</small></div><button type="button" autoFocus aria-label="关闭文件预览" title="关闭预览" onClick={close}><X/></button></header>
+    {!isRef&&<p className="mf-doc-safety">仅提取文字，不执行内容或外链。每轮发送上限 30,000 字符。</p>}
     <div className="mf-doc-sections">
-      {!view?<p role="status"><LoaderCircle className="spin"/>正在读取本地文字…</p>:view.missing?<p role="status"><AlertCircle/>本地文件不可用，仍可查看历史消息文字。</p>:<>
+      {!view?<p role="status"><LoaderCircle className="spin"/>正在读取本地文字…</p>:view.missing?<p role="status"><AlertCircle/>{isRef?'文件不可用或已变化，请重新选择原文件。':'本地文件不可用，仍可查看历史消息文字。'}</p>:view.encoding?<p role="status">无法按 UTF-8 预览此段。仍可发送本地路径，由模型按现有权限处理。</p>:isPaged?<section><div className="mf-ref-paging"><button type="button" aria-label="上一段" disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>上一段</button><small>{offset.toLocaleString('zh-CN')}–{view.page.nextOffset.toLocaleString('zh-CN')} 字节</small><button type="button" aria-label="下一段" disabled={view.page.eof} onClick={()=>setPages(p=>p[p.length-1]===offset?[...p,view.page.nextOffset]:p)}>下一段</button></div><pre>{view.page.text}</pre></section>:isRef?<section><p>未提取正文。发送后，本轮主模型会收到所选文件的本机路径，可按现有权限尝试读取。</p></section>:<>
         {(view.truncated||warnings(view).some(w=>!w.startsWith('内容按纯文字读取：')))&&<div className="mf-doc-warnings" role="status">{view.truncated&&<p><AlertCircle/>提取文字已截断。</p>}{warnings(view).filter(w=>!w.startsWith('内容按纯文字读取：')&&!(view.truncated&&w.startsWith('提取内容已按本地预算截断'))).map((w,i)=><p key={i}>{w}</p>)}</div>}
         {!view.sections.length&&<p>未提取到可用文字。</p>}
         {view.sections.map((s,i)=><section key={i}><h3>{s.label}{s.truncated&&' · 已截断'}</h3><pre>{s.text||'（本节未提取到文字）'}</pre></section>)}
       </>}
     </div>
+    {isRef&&<footer><button type="button" disabled={!view||view.missing} onClick={async()=>{try{const x=await api().locate(sessionId,r.id);if(x?.error)throw Error();setLocateError('')}catch{setLocateError('文件不可用或已变化，请重新选择。')}}}>在文件夹中显示</button>{locateError&&<small role="status">{locateError}</small>}</footer>}
   </dialog>
 }

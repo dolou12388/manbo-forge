@@ -18,6 +18,20 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   return say('P743_SUMMARY_OK')
  }
  if(!line.startsWith('P743_'))return
+ if(line.startsWith('P743_EXTERNAL_')){
+  // Harness-only absolute paths; do not derive a target from unrelated app data.
+  const fields=/^P743_EXTERNAL_(WRITE|BLOCK) (D:\\Manbo-Test-Archive\\p74-temp\\manbo-p3-test-[a-f0-9]{32}-workspace-B\\外部 验收\.md)$/i.exec(line)
+  if(!fields)throw Error('Invalid isolated external-file fixture scope')
+  const p=fields[2],out=messages.slice(latest+1).filter(m=>m.role==='tool').map(m=>text(m.content))
+  if(!calls.length)return tool(fields[1]==='BLOCK'?'write_file':'read_file',fields[1]==='BLOCK'?{path:p,content:'must not write'}:{path:p})
+  if(fields[1]==='BLOCK'){check(out.some(s=>s.includes('完整访问权限')),'missing host refusal');return say('P743_EXTERNAL_BLOCKED')}
+  if(calls.length===1){check(out.some(s=>s.includes('EXTERNAL_BEFORE')),'did not read external file');return tool('edit_file',{path:p,oldText:'EXTERNAL_BEFORE',newText:'EXTERNAL_AFTER'})}
+  check(out.some(s=>s.includes('已编辑')),'external edit not completed');return say('P743_EXTERNAL_WRITTEN')
+ }
+ if(line==='P743_DELIVER_OUTPUT'){
+  if(calls.length){check(messages.slice(latest+1).some(m=>m.role==='tool'&&text(m.content).includes('本次已核验的输出地址')&&text(m.content).includes('终端 交付.txt')),'no checked terminal file');return say('P743_DELIVERY_FINISHED')}
+  return tool('run_terminal',{command:"Set-Content -LiteralPath '终端 交付.txt' -Value 'Offline fixture output'",cwd:'.',timeoutSeconds:121,dependsOnResult:true,outputFiles:['终端 交付.txt','package.json']})
+ }
  if(line==='P743_CREATE_PAIR'){
   if(calls.length)return say('P743_PAIR_CREATED')
   return tool('apply_patch',{edits:[
@@ -26,6 +40,9 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   ]})
  }
  if(line==='P743_TEST_PAIR')return calls.length?say('P743_TEST_FINISHED'):tool('run_terminal',{command:'npm.cmd test',cwd:'.',timeoutSeconds:65,dependsOnResult:true})
+ if(line==='P743_OWNER_WORKFLOW')return calls.length?say('P743_OWNER_WORKFLOW_OK'):tool('run_terminal',{command:'node --check test.cjs; npm.cmd run our-offline-gate',cwd:'.',timeoutSeconds:35,dependsOnResult:true})
+ const health=/^P743_OWNER_HEALTH_(\d{4,5})$/.exec(line)
+ if(health)return calls.length?say('P743_OWNER_HEALTH_OK'):tool('run_terminal',{command:'Invoke-WebRequest -UseBasicParsing -Method Head -MaximumRedirection 0 -TimeoutSec 3 -Uri http://127.0.0.1:'+health[1]+'/health',cwd:'.',timeoutSeconds:10,dependsOnResult:true})
  if(line==='P743_AFTER_DOWNGRADE')return calls.length?say('P743_DEFAULT_OK'):tool('write_file',{path:'later.txt',content:'manual'})
  if(line==='P743_DANGER')return calls.length?say('P743_DENIED_OK'):tool('run_terminal',{command:"Write-Output 'manual' | Out-Null",cwd:'.',timeoutSeconds:10,background:true})
  if(line.startsWith('P743_COLD_')){

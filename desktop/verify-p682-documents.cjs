@@ -148,11 +148,11 @@ module.exports=async({win,db,store,action,update,state,app})=>{
   assert.ok((await js('window.manbo.documents.import('+JSON.stringify(a)+',{name:"too-big.md",bytes:new Uint8Array(16*1024*1024+1)})')).error,'raw item cap before parsing')
   assert.ok((await importDoc({name:'../outside.txt',bytes:Buffer.from('fixture')})).error,'only filename, never traversal')
   await drops('picker',[md,code,json,csv,note,docx]);await until(()=>di().length===6,'exact six documents')
-  await until(()=>js('!document.querySelector(\'[aria-label="添加文件"]\').disabled'),'six-document import finished');const over=await importDoc(pdf);assert.match(over?.error||'',/6 个文件/,'seventh document count refused');assert.equal(di().length,6)
+  await until(()=>js('!document.querySelector(\'[aria-label="添加文件"]\').disabled'),'six-document import finished');for(let i=6;i<20;i++)ok(await importDoc({name:'count-'+i+'.txt',bytes:Buffer.from('count fixture')}));await until(()=>di().length===20,'twenty documents');const over=await importDoc(pdf);assert.match(over?.error||'',/20 个附件/,'twenty-first attachment refused');assert.equal(di().length,20)
   await clear()
   await drops('picker',[large]);await until(()=>di().length===1,'bounded long input')
   await preview(di()[0],/P682_BUDGET_START/);await submit('P682_BUDGET');await settled('P682_BUDGET_OK')
-  pass('malformed and disguised-macro files refused, external targets not consumed, six-document limit and exact bounded text extraction with truncation warning')
+  pass('malformed and disguised-macro files refused, external targets not consumed, twenty-attachment limit and exact bounded text extraction with truncation warning')
 
   await drops('drop',[md,picture],'.feed');await until(()=>di().length===1&&ii().length===1,'mixed drag into conversation feed')
   const histDoc=di(),histImage=ii(),imageHash=sha(await bytesFor(histImage[0]))

@@ -1,4 +1,5 @@
 import {p74Transport} from './verify-p74-transport'
+import path from 'node:path'
 import {guidancePagesTransport} from './verify-guidance-pages-transport'
 // A deterministic transport used ONLY by the isolated development UI test.
 // The real SDK still creates prompts, tool-call messages and SSE responses.
@@ -43,6 +44,49 @@ export function fixtureTransport(){
         return new Response(stream,{status:200,headers:{'content-type':'text/event-stream'}})
       }
       return new Response(out+'data: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
+    }
+    if(model==='fixture-manbo-prompt-policy'){
+      const current=messages.findLast(m=>m.role==='user'),system=messages.filter(m=>m.role==='system').map(m=>typeof m.content==='string'?m.content:JSON.stringify(m.content)).join('\n')
+      const tools=new Set(body.tools?.map(t=>t.function?.name))
+      const say=(content:string)=>emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      const mode=JSON.stringify(current?.content)
+      expect(request.url==='https://api.manbo.cloud/v1/chat/completions','prompt fixture pinned gateway')
+      expect(system.includes('Manbo execution and local guidance boundary')&&system.includes('You are the assistant in Manbo Forge.'),'stable application identity and trust')
+      expect(!system.includes('PROMPT_FIXTURE_UNTRUSTED_CONTEXT'),'reference not elevated to system')
+      const action=system.includes('continue through applicable verification')
+      const scoped=system.includes('MANBO_CURRENT_TURN_SOURCE_SCOPE:')
+      const code=system.includes('smallest complete change')
+      const delivery=system.includes('trusted clickable delivery entries')
+      const step=count++
+      if(system.includes('This host-produced completion event is not a user request.')){
+        expect(!action&&!code&&!delivery&&!tools.size&&!scoped,'background summary is isolated and cannot act')
+        return say('PROMPT_BACKGROUND_OK')
+      }
+      if(mode.includes('PROMPT_FIXTURE_MEMBER')){
+        expect(!action&&!code&&!delivery&&!scoped&&!tools.has('web_search')&&!tools.has('run_terminal')&&!tools.has('write_file')&&tools.has('read_file'),'member read-only policy/tool scope')
+        return say('PROMPT_MEMBER_OK')
+      }
+      if(mode.includes('PROMPT_FIXTURE_SCHEDULED')){
+        expect(!action&&!code&&!delivery&&scoped&&system.includes('MANBO_SCHEDULED_TURN')&&!tools.has('load_skill')&&!tools.has('browser_open'),'scheduled limits')
+        return say('PROMPT_SCHEDULED_OK')
+      }
+      if(mode.includes('PROMPT_FIXTURE_ATTACHED')){
+        expect(action&&system.includes('A localPath identifies an original selected local file')&&tools.has('read_attached_document')&&mode.includes('PROMPT_ATTACHMENT_UNREAD'),'current attachment policy and tool')
+        expect(!system.includes('PROMPT_ATTACHMENT_UNREAD'),'selected absolute path never elevated to system')
+        if(step===0)return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'prompt-attachment',type:'function',function:{name:'read_attached_document',arguments:JSON.stringify({path:'D:\\Prompt test\\PROMPT_ATTACHMENT_UNREAD.txt',offset:0,limit:4096})}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
+        expect(all.includes('PROMPT_FIXTURE_ATTACHED_RESULT'),'actual tool return received')
+        return say('PROMPT_ATTACHED_OK')
+      }
+      if(mode.includes('PROMPT_FIXTURE_ROOTLESS')||mode.includes('PROMPT_FIXTURE_NEXT')){
+        expect(action&&!code&&!delivery&&scoped&&!tools.has('run_terminal')&&!tools.has('read_file')&&!tools.has('read_attached_document'),'rootless has no workspace or attachment tool')
+        if(mode.includes('PROMPT_FIXTURE_NEXT'))expect(!all.includes('PROMPT_ATTACHMENT_UNREAD')&&!all.includes('PROMPT_FIXTURE_ATTACHED_RESULT'),'attachment not replayed')
+        return say('PROMPT_ROOTLESS_OK')
+      }
+      expect(mode.includes('PROMPT_FIXTURE_PROJECT')&&action&&code&&delivery&&scoped&&tools.has('project_instructions')&&tools.has('run_terminal')&&tools.has('load_skill'),'workspace capabilities and stable behavior')
+      expect(system.indexOf('You are the assistant in Manbo Forge.')<system.indexOf('MANBO_CURRENT_TURN_SOURCE_SCOPE:'),'static before dynamic')
+      if(step===0)return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'prompt-terminal',type:'function',function:{name:'run_terminal',arguments:JSON.stringify({command:'synthetic generation',outputFiles:['out/report.md']})}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
+      expect(messages.filter(m=>m.role==='tool').map(m=>JSON.stringify(m.content)).join(' ').replace(/\\+/g,'/').includes('D:/Prompt test/out/report.md')&&step===1,'verified native delivery receipt and no repeated tool call')
+      return say('PROMPT_PROJECT_OK')
     }
     if(model.startsWith('fixture-context-p69-reactive-')){
       const variant=model.slice('fixture-context-p69-reactive-'.length),step=count++
@@ -117,6 +161,40 @@ export function fixtureTransport(){
       return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'call_fixture_'+sequence,type:'function',function:{name,arguments:JSON.stringify(args)}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
     }
     count++
+    if(model==='fixture-doc-reference'){
+      const read=body.tools?.find(t=>t.function?.name==='read_attached_document') as any
+      if(last.includes('FORGE_LARGE_IMAGE_REFERENCE_ACCEPT')){
+        expect(!read,'oversize binary reference must not expose the UTF-8 chunk tool')
+        const m=messages.findLast(m=>m.role==='user'&&JSON.stringify(m.content).includes('FORGE_LARGE_IMAGE_REFERENCE_ACCEPT'))
+        const content=typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+        const start=content.match(/\[MANBO_USER_DOCUMENTS_V1:[a-f0-9-]{36}\]\n/)
+        if(!start||start.index===undefined)throw Error('large image fixture manifest missing')
+        const docs=JSON.parse(content.slice(start.index+start[0].length)),ref=docs[0]
+        expect(docs.length===1&&ref.kind==='file'&&ref.sections.length===0&&ref.truncated&&
+          path.win32.isAbsolute(ref.localPath)&&path.win32.basename(ref.localPath)==='测试图片.png'&&ref.localPath.includes('中文 路径')&&
+          ref.warnings.some((w:string)=>w.includes('未验证图像内容、未解码或上传'))&&!/data:image\/|image_url/.test(all),'large binary reference model receives exact Unicode path but no image bytes or claimed decoded content')
+        return say('FORGE_LARGE_IMAGE_REFERENCE_OK')
+      }
+      if(last.includes('FORGE_REFERENCE_ACCEPT')){
+        expect(!!read,'explicitly attached file read tool')
+        const ids=read.function?.parameters?.properties?.id?.enum||[]
+        expect(ids.length>0&&/^[a-f0-9]{64}$/.test(ids[0])&&all.includes(ids[0]),'opaque ID in model manifest')
+        if(count===1){
+          const m=messages.findLast(m=>m.role==='user'&&JSON.stringify(m.content).includes('FORGE_REFERENCE_ACCEPT'))
+          const content=typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
+          const start=content.match(/\[MANBO_USER_DOCUMENTS_V1:[a-f0-9-]{36}\]\n/)
+          if(!start||start.index===undefined)throw Error('fixture reference manifest missing')
+          const docs=JSON.parse(content.slice(start.index+start[0].length))
+          const ref=docs.find((d:any)=>d.kind==='text'&&typeof d.localPath==='string')
+          expect(!!ref&&path.win32.isAbsolute(ref.localPath)&&path.win32.basename(ref.localPath)===ref.name&&/\p{Script=Han}/u.test(ref.name)&&ref.name.includes(' ')&&ref.sections.length===0&&!all.includes('FORGE_REFERENCE_BODY_PRIVATE'),'real Chinese/space local path and metadata-only request')
+          return tool('read_attached_document',{path:ref.localPath,offset:0,limit:4096})
+        }
+        expect(count===2&&all.includes('FORGE_REFERENCE_BODY_PRIVATE'),'real broker returned selected text chunk')
+        return say('FORGE_REFERENCE_OK')
+      }
+      expect(last.includes('FORGE_REFERENCE_FOLLOWUP')&&!read&&!all.includes('FORGE_REFERENCE_BODY_PRIVATE')&&!all.includes('localPath'),'cold follow-up has no attachment capability, private path metadata or raw chunk')
+      return say('FORGE_REFERENCE_FOLLOWUP_OK')
+    }
     if(model==='fixture-guidance-pages')return await guidancePagesTransport({request,messages,all,say,tool,expect})
     if(model==='fixture-p74-background')return p74Transport({body,say,tool,fixtureCredential:request.headers.get('authorization')==='Bearer mba_'+('71'.repeat(26))?'device-A':request.headers.get('authorization')==='Bearer mba_'+('72'.repeat(26))?'device-B':'other-fixture'})
 

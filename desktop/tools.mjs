@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import {absoluteFileName} from './external-files.mjs'
 import {workspaceRoot,safePath,isProtectedSegment} from './workspace-paths.mjs'
 import {searchWorkspace} from './workspace-search.mjs'
 import {applyFileChanges,readTextFile} from './file-changes.mjs'
@@ -30,7 +31,12 @@ export function workspaceFact(item,changes,terminalExit){
 export async function execute(workspace,name,args,ask,signal,hooks={}){
   signal.throwIfAborted()
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数无效')
-  const root=workspaceRoot(workspace)
+  let root=workspaceRoot(workspace)
+  const access=hooks.fileAccess
+  if(access){access.validate();if(access.root!==root)throw Error('本次文件访问授权与当前工作区不匹配')}
+  if(access&&absoluteFileName(args.path)&&['list_files','search_files'].includes(name)){
+    const route=access.route(args.path);root=route.drive;args={...args,path:route.path}
+  }
   if(name==='list_files'){
     const dir=safePath(root,args.path||'.',{kind:'directory',allowRoot:true})
     const results=[]
@@ -50,8 +56,8 @@ export async function execute(workspace,name,args,ask,signal,hooks={}){
     }finally{handle.closeSync()}
     return (results.join('\n')||'(empty)')+(truncated?'\n[目录列表已截断]':'')
   }
-  if(name==='read_file')return readTextFile(root,args.path,args.startLine,args.endLine,hooks.observedFiles)
-  if(name==='search_files')return searchWorkspace(root,args,signal)
+  if(name==='read_file')return readTextFile(root,args.path,args.startLine,args.endLine,hooks.observedFiles,access)
+  if(name==='search_files'){const value=await searchWorkspace(root,args,signal,access?()=>access.validate():undefined);access?.validate();return value}
   if(name==='git_diff')return gitInspect(root,args,signal)
   if(['write_file','edit_file','apply_patch'].includes(name)){
     const result=await applyFileChanges(root,name,args,ask,signal,hooks)

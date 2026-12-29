@@ -96,7 +96,7 @@ function LocalImage({sessionId,id,full=false,label}){
 }
 
 export function ImagePicker({images,blocked,intake=images.ingest,showLabel=false}){
-  return <><input ref={images.picker} id="image-picker" type="file" tabIndex={-1} hidden multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
+  return <><input ref={images.picker} id="image-picker" type="file" tabIndex={-1} hidden multiple accept="image/*" onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
     <button type="button" className="mf-add-image" title="添加图片（也可粘贴或拖入）" aria-label="添加图片" disabled={blocked||images.view.working} onClick={()=>images.picker.current?.click()}><ImagePlus/>{showLabel&&<span>添加图片</span>}</button></>
 }
 export function ImageDraft({refs,sessionId,images,preview,blocked}){

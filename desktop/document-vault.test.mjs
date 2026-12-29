@@ -99,3 +99,14 @@ test('failed mixed turn never adds prior attachments to a newer draft of either 
   recoverAttachmentDrafts(later,b,[oldImage],[oldDoc])
   expect(later).toEqual({})
 })
+
+test('native reference fallback code is reserved for controlled parser failures, not storage/validation failures',async()=>{
+  await fixture(async(v)=>{
+    await expect(v.import(scope,{name:'fixture.md',bytes})).rejects.toMatchObject({code:'DOCUMENT_PARSE_UNSUPPORTED'})
+  },async()=>{throw Error('unsupported format')})
+  await fixture(async(v)=>{
+    for(const run of [()=>v.import(scope,{name:'fixture.md',bytes}),()=>v.import(scope,{name:'../bad.md',bytes})]){
+      try{await run();throw Error('must reject')}catch(e){expect(e.code).not.toBe('DOCUMENT_PARSE_UNSUPPORTED')}
+    }
+  },async()=>({...one,sections:[{label:'invalid\nlabel',text:'x'}]}))
+})

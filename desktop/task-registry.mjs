@@ -49,7 +49,7 @@ export class TaskRegistry extends Map {
     // project can affect any other workspace. MCP has the same broad scope.
     // Keep an acquired global lease until the whole task settles; later
     // project-file approvals must never narrow it.
-    const root=(j.writeScope===''||['mcp','shell','browser','computer'].includes(info.kind))?'':j.session.root
+    const root=(j.writeScope===''||info.kind==='file'&&info.external===true||['mcp','shell','browser','computer'].includes(info.kind))?'':j.session.root
     for(const task of this.values()){
       if(task!==j&&task.writeScope!==undefined&&overlaps(task.writeScope,root))return false
     }

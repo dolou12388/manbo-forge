@@ -1,6 +1,11 @@
 // File clipboard representations only. Never evaluate clipboard HTML, follow URLs,
 // or pass user filesystem paths to preload. The main process independently validates bytes.
 export const MAX_IMAGE_COUNT=8, RAW_IMAGE_BYTES=20*1024*1024, RAW_BATCH_BYTES=32*1024*1024
+// A filename cannot establish valid pixels. This describes an unparsed
+// native reference candidate only; the 20 MiB image-byte gate never changes.
+export function isLargeLocalImage(name,size){
+  return typeof name==='string'&&/\.(png|jpe?g|webp)$/i.test(name)&&Number.isSafeInteger(size)&&size>RAW_IMAGE_BYTES
+}
 const accepted=new Set(['image/png','image/jpeg','image/webp'])
 export function transferFiles(transfer){
   if(!transfer)return []

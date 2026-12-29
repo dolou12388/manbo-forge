@@ -17,7 +17,7 @@ const exact=(x,fields)=>record(x)&&Object.keys(x).length===fields.length&&Object
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[0-9a-f]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x)
 const terminal=new Set(['succeeded','failed','interrupted','stopped'])
 const fileTools=new Set(['write_file','edit_file','apply_patch'])
-const readonly=new Set(['list_files','read_file','search_files','git_diff','project_instructions','list_skills','load_skill','read_skill_resource','list_mcp_tools','web_search','github_lookup','delegate_tasks'])
+const readonly=new Set(['list_files','read_file','read_attached_document','search_files','git_diff','project_instructions','list_skills','load_skill','read_skill_resource','list_mcp_tools','web_search','github_lookup','delegate_tasks'])
 const noEffect=new Set(['rejected','conflict','rolled_back','interrupted'])
 const contextFields=['contextUsage','contextLastAttempt','contextHistory','contextCompaction','contextAutoHold']
 const warning='仅撤回本机会话末轮及可证明的本轮项目文件变更；已经发送到模型或联网服务的数据、已产生的费用和外部副作用不能撤回。不会删除项目文件以外的数据或回退其它会话。'
@@ -181,21 +181,22 @@ function validateTurn(db,s,workspaceAllowed){
   return {cp,p,receipts:[...original,...after].filter(r=>['applied','undone'].includes(r.state)),alreadyUndone:original.filter(r=>r.state==='undone').length}
 }
 const tokenOK=uuid
-export function buildRetractionPreview(db,s,value,{workspaceAllowed=true,secrets=[]}={}){
+export function buildRetractionPreview(db,s,value,{workspaceAllowed=true,secrets=[],externalAlive}={}){
   check(exact(value,['turnId'])&&uuid(value.turnId)&&pair(s)?.u.turnId===value.turnId,'请选择最新可撤回消息')
   const validated=validateTurn(db,s,workspaceAllowed),j=s.retractJournal
   let prepared,files,mode='normal'
   if(j){
     check(j.receipt?.state==='applied'&&sameScope(j.scope,scope(db,s,workspaceAllowed))&&j.turnId===value.turnId,'撤回结果未知，请核对工作区后保留原消息')
     check(j.base===hash([validated.cp.seal,validated.receipts]),'撤回记录与原始变更不匹配')
-    verifyTurnRollback(s.root,j.receipt,j.unchangedChecks)
+    verifyTurnRollback(s.root,j.receipt,j.unchangedChecks,externalAlive)
     mode='finalize';files=j.receipt.files.map(f=>({path:f.path,operation:f.after===null?'remove':f.before===null?'recreate':'restore',diff:'',stats:f.stats}))
   }else{
-    prepared=validated.receipts.length?prepareTurnRollback(s.root,validated.receipts):{root:s.root,plans:[],files:[],unchanged:[],fingerprint:hash([])}
+    prepared=validated.receipts.length?prepareTurnRollback(s.root,validated.receipts,externalAlive):{root:s.root,plans:[],files:[],unchanged:[],fingerprint:hash([])}
     files=prepared.files
   }
   const rev=revision(s),token=randomUUID(),base=hash([validated.cp.seal,validated.receipts])
-  const internal={scope:scope(db,s,workspaceAllowed),turnId:value.turnId,revision:rev,token,createdAt:Date.now(),mode,base,fingerprint:prepared?.fingerprint||hash(j?.receipt)}
+  const external=validated.receipts.some(r=>r.files.some(f=>typeof f.externalParent==='string'))
+  const internal={...(external?{external:true}:{}),scope:scope(db,s,workspaceAllowed),turnId:value.turnId,revision:rev,token,createdAt:Date.now(),mode,base,fingerprint:prepared?.fingerprint||hash(j?.receipt)}
   const view={turnId:value.turnId,revision:rev,token,files:redactValue(files,secrets),alreadyUndone:validated.alreadyUndone,warning,
     recovery:mode==='finalize'?'finalize':null}
   return {internal,view}
@@ -212,7 +213,7 @@ function finalizedSession(s,validated){
   return next
 }
 function candidateDB(db,s,next){return {...db,sessions:db.sessions.map(x=>x===s?next:x)}}
-export async function confirmRetraction({db,s,value,preview,save,workspaceAllowed=true,stillValid=()=>true,signal=new AbortController().signal,replacement=null}){
+export async function confirmRetraction({db,s,value,preview,save,workspaceAllowed=true,stillValid=()=>true,externalAlive,signal=new AbortController().signal,replacement=null}){
   check(exact(value,['turnId','revision','token'])&&tokenOK(value.token)&&preview&&value.token===preview.token&&value.revision===preview.revision&&value.turnId===preview.turnId&&Date.now()-preview.createdAt<=120000&&Date.now()>=preview.createdAt,'撤回确认已过期，请重新预览')
   check(sameScope(preview.scope,scope(db,s,workspaceAllowed))&&revision(s)===value.revision&&stillValid())
   const validated=validateTurn(db,s,workspaceAllowed),base=hash([validated.cp.seal,validated.receipts])
@@ -220,10 +221,10 @@ export async function confirmRetraction({db,s,value,preview,save,workspaceAllowe
   let journal=s.retractJournal,prepared
   if(preview.mode==='finalize'){
     check(journal?.receipt?.state==='applied'&&journal.base===base&&hash(journal.receipt)===preview.fingerprint)
-    verifyTurnRollback(s.root,journal.receipt,journal.unchangedChecks)
+    verifyTurnRollback(s.root,journal.receipt,journal.unchangedChecks,externalAlive)
   }else{
     check(!journal)
-    prepared=validated.receipts.length?prepareTurnRollback(s.root,validated.receipts):{root:s.root,plans:[],files:[],unchanged:[],fingerprint:hash([])}
+    prepared=validated.receipts.length?prepareTurnRollback(s.root,validated.receipts,externalAlive):{root:s.root,plans:[],files:[],unchanged:[],fingerprint:hash([])}
     check(prepared.fingerprint===preview.fingerprint,'文件自预览后已变化，撤回取消；未修改任何文件')
     if(prepared.plans.length){
       journal={v:1,scope:preview.scope,turnId:preview.turnId,base,state:'running',receipt:null,unchangedChecks:prepared.unchangedChecks||[]}
@@ -242,7 +243,7 @@ export async function confirmRetraction({db,s,value,preview,save,workspaceAllowe
           }
           throw Error(result.text||'文件撤回未完成，原消息已保留')
         }
-        verifyTurnRollback(s.root,result.receipt,journal.unchangedChecks)
+        verifyTurnRollback(s.root,result.receipt,journal.unchangedChecks,externalAlive)
       }catch(e){
         // Initial prepared journal failure is before any write. Any later
         // uncertainty retains the original message and the durable journal.
@@ -255,7 +256,7 @@ export async function confirmRetraction({db,s,value,preview,save,workspaceAllowe
   check(stillValid()&&!signal.aborted,'撤回已中止；消息保留，请核对工作区')
   // For completed file transaction, confirm the exact post-image again just
   // before committing the detached message/checkpoint update.
-  if(s.retractJournal?.receipt?.state==='applied')verifyTurnRollback(s.root,s.retractJournal.receipt,s.retractJournal.unchangedChecks)
+  if(s.retractJournal?.receipt?.state==='applied')verifyTurnRollback(s.root,s.retractJournal.receipt,s.retractJournal.unchangedChecks,externalAlive)
   const next=finalizedSession(s,validated)
   if(replacement)next.pendingMessageEdit={...replacement,scope:pendingEditScope(next)}
   const candidate=candidateDB(db,s,next)

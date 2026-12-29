@@ -4,7 +4,7 @@ export const DOCUMENT_ONLY_PROMPT='[仅文件，默认请求] 请根据本轮文
 export function attachmentTurn(kind,value,images,documents,capability){
   const obj=value&&typeof value==='object'&&!Array.isArray(value)?value:null
   const ids=obj&&Object.hasOwn(obj,'documentIds')?obj.documentIds:[]
-  if(!Array.isArray(ids)||ids.length>6||ids.some(id=>!documentIdOk(id))||new Set(ids).size!==ids.length)throw Error('文件列表无效')
+  if(!Array.isArray(ids)||ids.length>20||ids.some(id=>!documentIdOk(id))||new Set(ids).size!==ids.length)throw Error('文件列表无效')
   if(documents.length!==ids.length||ids.some((id,i)=>id!==documents[i]?.id))throw Error('文件草稿已变化，请确认当前文件后再发送')
   validateDocumentTurn(documents,images)
   if(ids.length&&/^\/(github|search|bing|baidu|ddg)(?:\s|$)/i.test(String(obj?.text||'').trim()))throw Error('搜索命令不能发送文件，请移除附件或改为普通对话')

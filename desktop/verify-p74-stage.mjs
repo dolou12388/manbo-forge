@@ -23,3 +23,11 @@ const receipt=JSON.stringify(hooks+'/'),gate=`if(input.model==='fixture-p74-back
       snapshot=native
     }else `+anchor
 fs.writeFileSync(wp,s.replace(anchor,gate))
+
+// Intercept only the final native OS shell/clipboard adapter in the disposable
+// stage. All gestures, main IPC checks, receipts, SDK and actual file IO stay real.
+const mp=path.join(stage,'desktop','main.mjs'),main=fs.readFileSync(mp,'utf8').replaceAll('\r\n','\n')
+const routes="open:file=>shell.openPath(file),copy:file=>clipboard.writeText(file),reveal:file=>shell.showItemInFolder(file),\n      openWith:file=>{const b=win.getNativeWindowHandle(),hwnd=b.length>=8?b.readBigUInt64LE(0):BigInt(b.readUInt32LE(0));return windowsOpenWith(file,String(hwnd))}"
+assert.equal(main.split(routes).length,2,'ambiguous native delivery-test routes')
+const spy=(op,ret)=>"file=>{if(process.env.MANBO_V6_TEST_PHASE!=='p74-e2e-shell-full'||file!==store+'-workspace-B\\\\外部 验收.md')throw Error('outside delivery fixture');fs.appendFileSync(path.join(store+'-evidence','delivery-actions.jsonl'),JSON.stringify(["+JSON.stringify(op)+",file])+'\\n');return "+ret+"}"
+fs.writeFileSync(mp,main.replace(routes,['open:'+spy('open',"''"),'openWith:'+spy('openWith','{cancelled:true}'),"copy:()=>{throw Error('not fixture clipboard')}","reveal:()=>{throw Error('not fixture folder')}"].join(',')))

@@ -1,5 +1,6 @@
 import {describe,test,expect} from 'bun:test'
-import {documentBudget,documentLabel,documentSendIssue,isImageFile,planAttachments,planDocuments,MAX_DOCUMENT_BYTES,MAX_DOCUMENT_COUNT} from './document-input.mjs'
+import {RAW_IMAGE_BYTES} from './image-input.mjs'
+import {documentBudget,documentLabel,documentSendIssue,isImageFile,planAttachments,planDocuments,MAX_DOCUMENT_BYTES,MAX_DOCUMENT_COUNT,MAX_REFERENCE_BYTES} from './document-input.mjs'
 const file=(name='example.pdf',size=10,type='')=>({name,size,type})
 describe('file attachment renderer preflight',()=>{
   test('mixed file selection keeps relative order; no HTML/URL or filesystem paths',()=>{
@@ -8,18 +9,40 @@ describe('file attachment renderer preflight',()=>{
     expect(isImageFile(file('hi.txt',10,'image/jpeg'))).toBeTrue()
     expect(isImageFile(file('data.webp'))).toBeTrue()
     expect(isImageFile(file('scan.pdf',10,'application/pdf'))).toBeFalse()
+    for(const name of ['a','a.exe','a.zip','成绩.doc','a.ppt','a.xls'])expect(planDocuments([file(name)])[0].reference).toBeTrue()
     expect(planDocuments([file('table.csv'),file('slides.pptx'),file('contract.docx'),file('run.ps1')])).toHaveLength(4)
-    for(const name of ['https://example.com/a.pdf','C:\\Users\\private\\a.txt','/etc/private.txt','bad\u0000.txt','a.exe','a.zip','a.doc','a.ppt','a.xls','a.webp'])expect(()=>planDocuments([file(name)])).toThrow()
+    for(const name of ['https://example.com/a.pdf','C:\\Users\\private\\a.txt','/etc/private.txt','bad\u0000.txt','a.webp'])expect(()=>planDocuments([file(name)])).toThrow()
   })
   test('counts and combined raw-byte budget include previously selected files and images',()=>{
-    expect(()=>planDocuments([file()],MAX_DOCUMENT_COUNT)).toThrow(/6/)
+    expect(()=>planDocuments([file()],MAX_DOCUMENT_COUNT)).toThrow(/20/)
     expect(()=>planDocuments([file('a.txt',0)])).toThrow()
-    expect(()=>planDocuments([file('a.txt',MAX_DOCUMENT_BYTES+1)])).toThrow(/16/)
-    expect(()=>planDocuments([file('a.txt',MAX_DOCUMENT_BYTES),file('b.txt',MAX_DOCUMENT_BYTES),file('c.txt',1)])).toThrow(/32/)
+    expect(planDocuments([file('a.txt',MAX_DOCUMENT_BYTES+1)])[0].reference).toBeTrue()
+    expect(()=>planDocuments([file('a.txt',MAX_REFERENCE_BYTES+1)])).toThrow(/512/)
+    expect(planDocuments([file('a.txt',MAX_DOCUMENT_BYTES),file('b.txt',MAX_DOCUMENT_BYTES),file('c.txt',1)]).map(x=>x.reference)).toEqual([false,false,true])
     expect(planAttachments([file('a.txt',MAX_DOCUMENT_BYTES),file('b.png',MAX_DOCUMENT_BYTES,'image/png')])).toHaveProperty('documents')
     expect(()=>planAttachments([file('b.png',MAX_DOCUMENT_BYTES,'image/png')],[],[{rawBytes:MAX_DOCUMENT_BYTES+1}])).toThrow(/32/)
-    expect(()=>planAttachments([file('a.txt',MAX_DOCUMENT_BYTES)],[{rawBytes:MAX_DOCUMENT_BYTES+1}])).toThrow(/32/)
-    expect(()=>planAttachments([file('a.txt',1),file('bad.gif',1,'image/gif')])).toThrow(/PNG/)
+    const f=file('a.txt',MAX_DOCUMENT_BYTES)
+    expect(planAttachments([f],[{rawBytes:MAX_DOCUMENT_BYTES+1}]).localFiles.has(f)).toBeTrue()
+    expect(planAttachments([f],[],[{localReference:true,rawBytes:MAX_REFERENCE_BYTES}]).localFiles).toBeUndefined()
+    expect(()=>planAttachments([file()],[{},{}],Array(18).fill({}))).toThrow(/20/)
+    for(const [name,type] of [['预览.svg','image/svg+xml'],['图片.heic','image/heic'],['a.gif','image/gif']]){
+      const unknown=file(name,100,type),plan=planAttachments([unknown])
+      expect(plan.images.length).toBe(0);expect(plan.localFiles.has(unknown)).toBeTrue()
+    }
+    expect(()=>planAttachments([file('错配.png',1,'image/gif')])).toThrow(/PNG/)
+  })
+  test('oversize image extension uses only a bounded native reference, not visual bytes',()=>{
+    for(const name of ['图片.png','报告 1.JPG','手机.jpeg','示例.webp']){
+      const image=file(name,RAW_IMAGE_BYTES,'')
+      const inline=planAttachments([image]);expect(inline.images).toEqual([image]);expect(inline.documents).toEqual([])
+      for(const size of [RAW_IMAGE_BYTES+1,MAX_REFERENCE_BYTES]){
+        const large=file(name,size,'');const plan=planAttachments([large])
+        expect(plan.images).toEqual([]);expect(plan.documents).toEqual([large]);expect(plan.localFiles.has(large)).toBeTrue()
+      }
+      expect(()=>planAttachments([file(name,MAX_REFERENCE_BYTES+1)])).toThrow(/512/)
+    }
+    expect(()=>planAttachments([file('图片.png',RAW_IMAGE_BYTES,'image/gif')])).toThrow(/PNG/)
+    expect(documentLabel({localReference:true,kind:'file',name:'图片.png',rawBytes:RAW_IMAGE_BYTES+1})).toContain('未作为视觉输入')
   })
   test('search blocked for all file turns; no implicit loss of files while importing',()=>{
     for(const command of ['/github','/search','/bing','/baidu','/ddg'])expect(documentSendIssue({count:1,command})).toMatch(/搜索引擎/)

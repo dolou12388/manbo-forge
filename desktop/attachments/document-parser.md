@@ -45,6 +45,52 @@ calls a renderer, Gemini/vision/OCR, PDF page renderer, shell, or browser.
   written into temporary parser files. Source/metadata cleanup and encrypted
   references are the main process's responsibilities.
 
+## Windows local references (0.32.0 candidate)
+
+A real file selected in the document/image picker or dropped from Explorer can
+also be **referenced**, without importing the original bytes or uploading the
+file. Chromium's isolated preload obtains its OS-backed path via
+`webUtils.getPathForFile`. JavaScript-created blobs, arbitrary path strings,
+directories, links, protected locations, special files and network paths do
+not establish that authority.
+
+- **20 attachments per turn in total**, including up to **8 direct images**.
+  A direct static PNG/JPEG/WebP is still at most 20 MiB; 16 megapixels,
+  the existing 32 MiB inline input budget and 4 MiB image wire budget stay.
+  A damaged supported image is rejected, not silently converted to a path.
+- Documents within 16 MiB use the existing bounded extractor when the 32 MiB
+  inline budget allows. Larger documents (up to **512 MiB** each), files that
+  don't fit the remaining inline budget, unknown formats (including SVG, HEIC,
+  GIF, DOC or BIN) and **known formats rejected by the bounded parser** are
+  retained as local references when native selection and identity checks pass.
+  A clipboard blob with no local backing cannot use this fallback. Storage
+  errors, account changes and failed commits are not retried as references.
+- Only the encrypted, scope-bound file identity and path are stored for a
+  reference. Sending a reference gives the current principal model its **actual
+  absolute path** and metadata, not a copy of the file or access to nearby
+  files. Windows file identity, path components, protected roots and version
+  are checked on selection and checked again before preview, send or chunk read.
+  A moved, replaced or edited file must be selected again. Removing the reference
+  never deletes the original file. Native chat history does not replay the
+  original injected path or dedicated attachment-tool chunk on later turns.
+- The current principal model can call `read_attached_document` on a selected
+  UTF-8 text/code/CSV reference by opaque ID or exact verified path, byte offset
+  and length (4–8192 bytes). Follow its `nextOffset` for subsequent chunks.
+  Its cumulative reply budget is limited to 24 KiB and eight attempts, shared
+  with the original document turn's 30,000-character / 90,000-byte ceiling.
+  Referenced PDF/Office and unknown binaries are **not automatically parsed**;
+  the model may use preexisting separately authorized local tools to parse
+  the file. Attachment selection itself never grants shell execution or writes.
+  SVG and unknown media are neither rendered nor run. Non-UTF-8 selected text
+  remains a reference even when its builtin chunk preview cannot decode it.
+- Do not confuse these private local-document controls with a model provider's
+  own upload limits or an unrestricted disk-access grant.
+
+For offline end-to-end validation, `desktop/verify-large-file-refs.ps1` uses
+a real Chromium file picker input, Electron safeStorage, generated sparse
+files on D:, an isolated profile and the native SDK with a synthetic model
+transport. No production account or paid model request is used.
+
 ## Build and test
 
 `bun desktop/attachments/build-document-worker.mjs` bundles exactly one isolated

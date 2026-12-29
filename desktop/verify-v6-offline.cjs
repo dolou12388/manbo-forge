@@ -162,26 +162,36 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await menu('project',gamma.id,'archive');await until(()=>gamma.archived===true&&session().projectId!==gamma.id,'archive project')
     await openArchive()
     await click('[data-restore-row="'+gamma.id+'"]');await closeArchive();await until(()=>gamma.archived===false,'restore project')
-    await click('#new-chat');await until(()=>session().projectId===null&&session().root===''&&db.active!==chatId,'rootless chat')
-    // Independent new chat can select a full preference. It must not receive
-    // a workspace grant until its first explicit valid folder assignment.
-    const independent=session().id
-    await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(independent)),'rendered rootless conversation')
-    dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.detail,/本次只保存对话权限配置/);return {response:0}}
-    await click('#permission');await until(()=>js('!!document.querySelector("#permission-full")'),'rootless permission menu')
+    await click('#new-chat');await until(()=>session().pendingDirectory===true&&!!session().projectId&&!!session().root&&db.active!==chatId,'unmaterialized independent chat')
+    // Current Forge automatically plans a distinct default directory. Until
+    // an explicit grant request there is no disk directory or tool grant.
+    const independent=session().id,plannedRoot=session().root,plannedProject=session().projectId
+    assert.ok(!fs.existsSync(plannedRoot));assert.equal(state().permission.available,false);assert.equal(state().permission.mode,'default')
+    await until(()=>js('document.querySelector(".conversation-stage")?.dataset.dropSession==='+JSON.stringify(independent)),'rendered planned conversation')
+    dialog.showMessageBox=async(_win,opts)=>{
+      assert.match(opts.message,/为当前会话设为完整访问权限/);assert.equal(opts.defaultId,1)
+      assert.ok(opts.detail.includes(plannedRoot));assert.ok(fs.statSync(plannedRoot).isDirectory())
+      return {response:0}
+    }
+    await click('#permission');await until(()=>js('!!document.querySelector("#permission-full")'),'planned permission menu')
     assert.equal(await js('document.querySelectorAll(".permission-menu [role=menuitemradio]").length'),2)
     assert.equal(await js('document.querySelector("#permission-default").getAttribute("aria-checked")'),'true')
     assert.equal(await js('!!document.querySelector("#permission-inherit")'),false)
     await click('#permission-full')
-    await until(()=>state().permission.configuredMode==='full','rootless full preference')
-    assert.equal(state().permission.mode,'default')
-    assert.equal(state().permission.available,false);assert.equal(state().permission.configAvailable,true)
-    assert.equal(session().permissionOverride.pending,true)
+    await until(()=>state().permission.mode==='full'&&state().permission.configuredMode==='full','materialized independent full preference')
+    assert.equal(session().permissionOverride.policyVersion,2);assert.equal(session().permissionOverride.root,plannedRoot)
+    assert.equal(session().permissionOverride.projectId,plannedProject);assert.equal(session().pendingDirectory,undefined)
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root('Gamma')]})
     await action('folder');update()
-    assert.equal(session().id,independent);assert.equal(state().permission.mode,'full')
-    assert.equal(session().permissionOverride.pending,undefined)
-    console.log('V6 ROOTLESS CHAT PREF, FIRST EXPLICIT WORKSPACE BIND OK')
+    assert.equal(session().id,independent);assert.equal(session().root,fs.realpathSync.native(root('Gamma')))
+    assert.equal(state().permission.mode,'default');assert.equal(state().permission.configuredMode,'default')
+    assert.ok(fs.statSync(plannedRoot).isDirectory(),'existing independent directory retained on folder change')
+    dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.message,/为当前会话设为完整访问权限/);assert.equal(opts.defaultId,1);assert.ok(opts.detail.includes(session().root));return {response:0}}
+    await click('#permission');await click('#permission-full')
+    await until(()=>state().permission.mode==='full','separately confirm new directory')
+    assert.equal(session().permissionOverride.root,session().root);assert.notEqual(session().permissionOverride.projectId,plannedProject)
+    fs.writeFileSync(path.join(store,'planned-v6-fixture.json'),JSON.stringify({independent,plannedRoot,plannedProject}))
+    console.log('V6 PLANNED INDEPENDENT CHAT, FIRST MATERIALIZATION, SCOPE-BOUND FULL, FOLDER CHANGE REQUIRES FRESH CONFIRMATION OK')
     await select(oldId);assert.equal(session().messages[0].text,prior[0].text)
     console.log('V6 PROJECT MIGRATION, SIDEBAR, NEW/RENAME/ARCHIVE/RESTORE, GENERAL CHAT OK')
     await send('V6_DEFAULT_EDIT');const def=await approval();assert.equal(def.permissionMode,'default')
@@ -210,7 +220,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.ok(answer().tools[0].approvals.some(a=>a.method==='full'&&a.decision==='allowed'))
     await until(()=>js('document.querySelector("#permission").textContent.includes("完整访问权限")'),'full permission visible');await shot('full-permission',1240,820)
     await send('V6_FULL_ESCAPE');await settled('V6_FULL_ESCAPE_OK');assert.equal(fs.readFileSync(path.join(base,'outside.txt'),'utf8'),'OUTSIDE')
-    await send('V6_FULL_RISK');const risk=await approval();assert.equal(risk.permissionMode,'full');assert.match(risk.policyReason,/白名单|确认/)
+    await send('V6_FULL_RISK');const risk=await approval();assert.equal(risk.permissionMode,'full');assert.equal(risk.policyReason,'此命令或参数未列入完整访问的自动执行范围，请核对工作目录和操作内容。')
     await shot('approval-narrow',760,560,false);win.setSize(1240,820)
     await click('#deny');await settled('V6_FULL_RISK_OK');assert.ok(!exists('Alpha','danger.txt'))
     await send('V6_FULL_DELETE');await approve(false);await settled('V6_FULL_DELETE_OK');assert.equal(read('Alpha','delete-me.txt'),'KEEP_ME')
@@ -287,14 +297,22 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await select(betaId);assert.equal(state().permission.mode,'full')
     const persisted=await require('./read-fixture-session.cjs')(store,safeStorage)
     assert.equal(persisted.permissionGrant,undefined);assert.equal(persisted.permission,undefined)
-    assert.equal(persisted.permissionDefaults[profile(key)],'full');assert.equal(persisted.sessions.find(x=>x.id===oldId).permissionOverride.mode,'default')
+    assert.equal(persisted.permissionDefaults[profile(key)],'full-v2');assert.equal(persisted.sessions.find(x=>x.id===oldId).permissionOverride.mode,'default')
     console.log('V6 GLOBAL/SESSION CONFIG, ACCOUNT ISOLATION, ENCRYPTED PREFERENCE PERSISTENCE OK')
     console.log('V6 PROJECT/SESSION/KEY SWITCH RESETS GRANT, ENCRYPTED PROJECT PERSISTENCE OK')
 
     app.quit();return
   }
   if(phase==='run2'){
-    assert.equal(state().permission.mode,'full');assert.equal(state().permission.globalMode,'full');assert.equal(db.projects.length,3)
+    assert.equal(state().permission.mode,'full');assert.equal(state().permission.globalMode,'full')
+    // Three explicitly named projects and the exact retained automatic
+    // workspace materialized by this fixture. It must not become a visible
+    // project, silently move the independent conversation or lose its files.
+    assert.equal(db.projects.filter(p=>!p.automatic).length,3)
+    const plan=JSON.parse(fs.readFileSync(path.join(store,'planned-v6-fixture.json'),'utf8')),automatic=db.projects.filter(p=>p.automatic)
+    assert.equal(automatic.length,1);assert.equal(automatic[0].id,plan.plannedProject);assert.equal(automatic[0].root,plan.plannedRoot)
+    assert.ok(!state().projects.some(p=>p.id===plan.plannedProject));assert.ok(fs.statSync(plan.plannedRoot).isDirectory())
+    assert.equal(db.sessions.find(s=>s.id===plan.independent).root,fs.realpathSync.native(root('Gamma')))
     assert.equal(project('Gamma').name,'示例工具项目')
     assert.ok(db.sessions.some(x=>x.title==='预先命名的会话'&&x.messages.some(m=>m.text==='V6_TITLE_OK')))
     assert.equal(db.sessions.find(x=>x.id===oldId).messages[0].text,prior[0].text)

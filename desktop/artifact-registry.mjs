@@ -146,7 +146,7 @@ export function captureAppliedArtifact(db,s,receipt,{secrets=[]}={}){
     }
     const deadline=Date.now()+L.deadline
     for(const file of receipt.files){
-      if(!file.after||own(file,'artifactCapture'))continue
+      if(!file.after||file.externalParent||own(file,'artifactCapture'))continue
       file.artifactCapture={v:1,blocked:true}
       try{
         const f=classified(file.path,known)
@@ -349,7 +349,7 @@ export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
     const sc=studioScope(db,s,true),known=knownSecrets(db,secrets)
     const studio=studioHit(s,sc,request)
-    if(studio){const {g,r}=studio,bytes=mediaBytes(db,r);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
+    if(studio){const {g,r}=studio,bytes=mediaBytes(db,r);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',turnId:r.turnId,versionId:r.versionId,bytes,sha256:r.sha256}}
     must(s.root&&!s.recovery?.length)
     for(const h of pickedList(picked)){
       if(h?.id!==request.id)continue
@@ -381,7 +381,7 @@ export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
     checkContent(bytes,group,known)
     const {path,name,format,kind,id,source}=group
     rememberVerified(s,v.id,known)
-    return {path,name,format,kind,id,source,versionId:v.id,bytes,sha256:file.after.sha256}
+    return {path,name,format,kind,id,source,turnId:v.turnId,versionId:v.id,bytes,sha256:file.after.sha256}
   }catch{denied()}
 }
 

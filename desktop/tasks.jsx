@@ -1,3 +1,4 @@
+import {useRouteMotion} from './route-motion.mjs'
 import {memberPreview} from './thread-index.mjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {Activity,ShieldCheck,ChevronRight,X,Clock3,CheckCircle2,CircleAlert,LoaderCircle,GitBranch,Square,CalendarClock} from 'lucide-react'
@@ -23,7 +24,7 @@ export function TaskLinks({state,open}){
   </div>
 }
 export function TaskCenter({state,tab,choose,close,visit,run,renderBackground}){
-  const ref=useRef()
+  const ref=useRouteMotion('tasks:'+tab,{enter:true})
   useEffect(()=>{const d=ref.current;d.showModal();return()=>d.close()},[])
   const pending=state.tasks.filter(t=>t.approvalId)
   const lists={active:state.tasks,pending,recent:state.recentTasks,scheduled:state.schedules||[]}

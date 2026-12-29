@@ -1,3 +1,4 @@
+import {useRouteMotion} from './route-motion.mjs'
 import {UpdateSettings} from './update-settings.jsx'
 import {ContextMemorySettings} from './context-ui.jsx'
 import {ArchiveSettings} from './library.jsx'
@@ -35,7 +36,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
   const studioMissing=studio?.preferred&&!studio.models.some(m=>m.id===studio.preferred)
   const studioHint=studioBusy?'任务结束后可切换':studioLoading&&!studio?.models.length?'正在获取可用模型…':studio?.status==='legacy'?'当前设备尚未授权生图，可使用有权限的 API Key。':studio?.status==='error'?'获取模型失败，请刷新。':studio?.status==='ready'&&!studio.models.length?'当前凭证无可用生图模型。':studio?.status==='ready'&&studioMissing?'指定模型不可用，请重新选择。':studio?.status==='idle'&&!studio.models.length?'尚未获取可用模型，请刷新。':''
   const matches=pages.filter(([id,label,,group,tags])=>[id,label,group,tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  const ref=useRef()
+  const ref=useRef(),surface=useRouteMotion('setting:'+page,{enter:true,offset:2})
   React.useLayoutEffect(()=>{
     const dialog=ref.current
     dialog.showModal()
@@ -56,7 +57,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
           <button id={id+'-open'} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)} title={label}><Icon/><span>{label}</span></button></React.Fragment>)}
       </div>
     </nav>
-    <div className={"pref-scroll"+(page==="skills"?" skills-page":"")} key={page}><div className="pref-content">
+    <div className={"pref-scroll"+(page==="skills"?" skills-page":"")} key={page}><div ref={surface} className="pref-content">
       {page==='profile'&&<section className="pref-profile">
         <Avatar name={state.account}/><h1>{state.account||'API Key'}</h1>
         <p>{state.account?'ManboAPI 账户':'密钥登录'}</p>

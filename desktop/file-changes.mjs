@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {createTwoFilesPatch} from 'diff'
+import {absoluteFileName,receiptAccess} from './external-files.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 
 export const maxFileBytes=96*1024
@@ -12,8 +13,14 @@ const check=(ok,message)=>{if(!ok)throw Error(message)}
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true})
 function identity(s){return {dev:s.dev,ino:s.ino,mtimeMs:s.mtimeMs,ctimeMs:s.ctimeMs,mode:s.mode}}
 function equalIdentity(a,b){return !!a&&!!b&&a.dev===b.dev&&a.ino===b.ino&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs&&a.mode===b.mode}
+const ownerRoot=root=>typeof root==='string'?root:root.owner
+function bound(root,access){return access?{owner:root,access}:root}
+function resolveFile(root,name,opts){
+  if(typeof root!=='string'){root.access.assertLive();if(absoluteFileName(name))return root.access.resolve(name,opts)}
+  return safePath(ownerRoot(root),name,opts)
+}
 function snapshot(root,name,allowMissing=true){
-  const target=safePath(root,name,{kind:'file',allowMissing})
+  const target=resolveFile(root,name,{kind:'file',allowMissing})
   if(!target.stat)return {relative:target.relative,path:target.path,bytes:null,info:null}
   check(target.stat.size<=maxFileBytes,'只支持 96 KiB 以内的 UTF-8 文本文件')
   // Use an open handle and compare its identity with path checks before/after
@@ -21,7 +28,7 @@ function snapshot(root,name,allowMissing=true){
   const fd=fs.openSync(target.path,'r')
   try{
     const a=fs.fstatSync(fd), bytes=fs.readFileSync(fd), b=fs.fstatSync(fd)
-    const current=safePath(root,name,{kind:'file'})
+    const current=resolveFile(root,name,{kind:'file'})
     check(a.isFile()&&a.nlink===1&&bytes.length<=maxFileBytes&&equalIdentity(identity(target.stat),identity(a))&&
       equalIdentity(identity(a),identity(b))&&equalIdentity(identity(b),identity(current.stat)),
       '文件在读取期间已变化，请重新读取')
@@ -72,8 +79,8 @@ export function discardBackups(receipt){
   for(const file of receipt.files||[])if(file.before)delete file.before.data
 }
 function makeReceipt(root,plans,kind,sourceId){
-  return {version:changeVersion,id:randomUUID(),root,kind,sourceId,createdAt:Date.now(),state:'prepared',
-    files:plans.map(p=>({path:p.relative,before:withData(p.before),after:info(p.after),state:'planned'}))}
+  return {version:changeVersion,id:randomUUID(),root:ownerRoot(root),kind,sourceId,createdAt:Date.now(),state:'prepared',
+    files:plans.map(p=>({path:p.relative,...(absoluteFileName(p.relative)?root.access.proof(p.relative):{}),before:withData(p.before),after:info(p.after),state:'planned'}))}
 }
 // A numbered read uses LF between displayed lines. In a uniform CRLF
 // file only, translate LF fragments back before exact matching and diffing.
@@ -130,7 +137,7 @@ function buildPlan(root,tool,args,observedFiles){
 }
 function prepareUndo(root,original){
   validateReceipt(original)
-  check(original.root===root&&original.state==='applied'&&original.kind!=='undo'&&!original.undoPending,'该变更当前不能撤销')
+  check(original.root===ownerRoot(root)&&original.state==='applied'&&original.kind!=='undo'&&!original.undoPending,'该变更当前不能撤销')
   return original.files.map(file=>{
     const current=snapshot(root,file.path,true)
     if(!same(file.after,current.info,true))throw new Conflict('撤销冲突：文件已在其他操作中改变或被替换：'+file.path+'，未修改任何文件')
@@ -180,8 +187,9 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
   receipt.state='approving';await durable()
   for(let i=0;i<plans.length;i++){
     const p=plans[i],f=receipt.files[i]
-    if(signal.aborted||!await ask({kind:'file',title:p.relative,detail:diffs[i],create:p.before.bytes===null,delete:p.after===null,
-      transaction:{id:receipt.id,index:i+1,total:plans.length,undo:kind==='undo'}})){
+    const approval={kind:'file',...(absoluteFileName(p.relative)?{external:true}:{}),title:p.relative,detail:diffs[i],create:p.before.bytes===null,delete:p.after===null,
+      transaction:{id:receipt.id,index:i+1,total:plans.length,undo:kind==='undo'}}
+    if(signal.aborted||!await ask(typeof root==='string'?approval:root.access.approval(approval))){
       receipt.state='rejected'
       for(const file of receipt.files)file.state='not_applied'
       discardBackups(receipt);await durable()
@@ -213,6 +221,7 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
       // The host can revoke stale project-guidance consent before the
       // first physical side effect, after all awaited approval/journal
       // writes. Once applying, the original transaction settles normally.
+      if(typeof root!=='string'&&i>0&&hooks.beforeEffects&&hooks.beforeEffects()!==true)throw new Conflict('完整访问授权或项目说明已变化，未继续写入')
       if(i===0&&hooks.beforeEffects&&hooks.beforeEffects()!==true){
         receipt.state='conflict'
         for(const file of receipt.files)file.state='not_applied'
@@ -279,7 +288,7 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
 }
 export async function applyFileChanges(workspace,tool,args,ask,signal,hooks){
   signal.throwIfAborted()
-  const root=workspaceRoot(workspace),plans=buildPlan(root,tool,args,hooks?.observedFiles)
+  const root=bound(workspaceRoot(workspace),hooks?.fileAccess),plans=buildPlan(root,tool,args,hooks?.observedFiles)
   const result=await transact(root,plans,tool,ask,signal,hooks)
   if(result.receipt?.state==='applied'&&hooks?.observedFiles){
     // Don't silently bless unrelated manual changes after a narrow edit.
@@ -296,7 +305,7 @@ export async function applyFileChanges(workspace,tool,args,ask,signal,hooks){
 }
 export async function undoFileChange(workspace,original,ask,signal,hooks){
   signal.throwIfAborted()
-  const root=workspaceRoot(workspace),plans=prepareUndo(root,original)
+  const owner=workspaceRoot(workspace),root=bound(owner,receiptAccess(owner,[original],hooks?.externalAlive)),plans=prepareUndo(root,original)
   const result=await transact(root,plans,'undo',ask,signal,hooks,original.id)
   if(result.receipt?.state==='applied')result.text='已撤销变更：'+plans.map(p=>p.relative).join('、')
   return result
@@ -306,12 +315,13 @@ export async function undoFileChange(workspace,original,ask,signal,hooks){
 // file identity and contents; the newest post-image must still be on disk.
 // An already manually undone change may appear as a later, proven undo receipt.
 export const maxRetractionFiles=32
-export function prepareTurnRollback(workspace,receipts){
-  const root=workspaceRoot(workspace),chains=new Map()
+export function prepareTurnRollback(workspace,receipts,externalAlive){
+  const owner=workspaceRoot(workspace),chains=new Map()
   check(Array.isArray(receipts)&&receipts.length<=128,'本轮变更记录超过安全回撤上限')
+  const access=receiptAccess(owner,receipts,externalAlive),root=bound(owner,access)
   for(const r of receipts){
     validateReceipt(r)
-    check(r.root===root&&['applied','undone'].includes(r.state),'本轮变更记录不完整')
+    check(r.root===owner&&['applied','undone'].includes(r.state),'本轮变更记录不完整')
     const found=new Set()
     for(const f of r.files){
       check(f.state==='applied'&&typeof f.path==='string','本轮存在未确认的文件变更')
@@ -330,7 +340,7 @@ export function prepareTurnRollback(workspace,receipts){
     if(!same(chain.latest,current.info,true))throw new Conflict('撤回冲突：文件已在本轮之后改变或被替换：'+chain.relative+'，不会修改任何文件')
     // Even net-zero chains are validated, so an already-undone file is not
     // silently accepted if an external editor changed it after that undo.
-    if(sameBytes(current.bytes,chain.original)){unchanged.push(chain.relative);unchangedChecks.push({path:chain.relative,after:current.info})}
+    if(sameBytes(current.bytes,chain.original)){unchanged.push(chain.relative);unchangedChecks.push({path:chain.relative,...(absoluteFileName(chain.relative)?access.proof(chain.relative):{}),after:current.info})}
     else plans.push({relative:chain.relative,before:current,after:chain.original,operations:['turn_retract']})
   }
   const files=plans.map(p=>{
@@ -338,18 +348,19 @@ export function prepareTurnRollback(workspace,receipts){
     return {path:p.relative,operation:p.after===null?'remove':p.before.bytes===null?'recreate':'restore',diff,stats:{added:(body.match(/^\+/gm)||[]).length,removed:(body.match(/^-/gm)||[]).length}}
   })
   check(Buffer.byteLength(JSON.stringify(files))<=768*1024,'本轮撤回差异过大，不能完整安全预览')
-  const fingerprint=sha(JSON.stringify({root,chains:[...chains.values()].map(c=>[c.relative,c.latest,info(c.original)]),files}))
-  return {root,plans,files,unchanged,unchangedChecks,fingerprint}
+  const fingerprint=sha(JSON.stringify({root:owner,chains:[...chains.values()].map(c=>[c.relative,c.latest,info(c.original)]),files}))
+  return {root:owner,plans,files,unchanged,unchangedChecks,fingerprint,...(access?{access}:{})}
 }
 export async function applyTurnRollback(prepared,ask,signal,hooks){
   signal.throwIfAborted()
   const root=workspaceRoot(prepared.root)
   check(root===prepared.root&&Array.isArray(prepared.plans)&&prepared.plans.length<=maxRetractionFiles,'撤回范围无效')
-  return transact(root,prepared.plans,'turn_retract',ask,signal,hooks)
+  return transact(bound(root,prepared.access),prepared.plans,'turn_retract',ask,signal,hooks)
 }
-export function verifyTurnRollback(workspace,receipt,unchanged=[]){
-  const root=workspaceRoot(workspace)
-  check(receipt?.version===changeVersion&&receipt.kind==='turn_retract'&&receipt.state==='applied'&&receipt.root===root&&Array.isArray(receipt.files)&&receipt.files.length>0&&receipt.files.length<=maxRetractionFiles,'撤回记录未能确认全部恢复')
+export function verifyTurnRollback(workspace,receipt,unchanged=[],externalAlive){
+  const owner=workspaceRoot(workspace)
+  check(receipt?.version===changeVersion&&receipt.kind==='turn_retract'&&receipt.state==='applied'&&receipt.root===owner&&Array.isArray(receipt.files)&&receipt.files.length>0&&receipt.files.length<=maxRetractionFiles,'撤回记录未能确认全部恢复')
+  const root=bound(owner,receiptAccess(owner,[receipt,{files:unchanged}],externalAlive))
   const seen=new Set()
   for(const f of receipt.files){
     const now=snapshot(root,f.path,true),key=now.relative.toLowerCase()
@@ -364,8 +375,8 @@ export function verifyTurnRollback(workspace,receipt,unchanged=[]){
   }
   return true
 }
-export function readTextFile(workspace,name,startLine,endLine,observedFiles){
-  const root=workspaceRoot(workspace),s=snapshot(root,name,false)
+export function readTextFile(workspace,name,startLine,endLine,observedFiles,fileAccess){
+  const root=bound(workspaceRoot(workspace),fileAccess),s=snapshot(root,name,false)
   const text=utf8.decode(s.bytes)
   const key=s.relative.toLowerCase()
   if(startLine===undefined&&endLine===undefined){

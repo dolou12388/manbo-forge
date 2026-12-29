@@ -54,7 +54,8 @@ export function createImageBroker({db:readDB,vault,save,notify,unavailable}){
     try{
       if(op==='import'){
         if(before.length>=8)throw Error('每条消息最多 8 张图片')
-        if(!payload||Object.keys(payload).some(k=>!['bytes','mime'].includes(k))||!(payload.bytes instanceof Uint8Array)||!payload.bytes.byteLength||payload.bytes.byteLength>20*1024*1024||[...before,...(s.documentDraft||[])].reduce((a,r)=>a+(r.rawBytes||0),0)+payload.bytes.byteLength>32*1024*1024)throw Error('单图最多 20 MiB，每轮原始文件和图片合计最多 32 MiB；只接受本地图片字节')
+        if(before.length+(s.documentDraft?.length||0)>=20)throw Error('每条消息最多 20 个附件')
+        if(!payload||Object.keys(payload).some(k=>!['bytes','mime'].includes(k))||!(payload.bytes instanceof Uint8Array)||!payload.bytes.byteLength||payload.bytes.byteLength>20*1024*1024||[...before,...(s.documentDraft||[])].reduce((a,r)=>a+(r.localReference?0:(r.rawBytes||0)),0)+payload.bytes.byteLength>32*1024*1024)throw Error('单图最多 20 MiB，每轮原始文件和图片合计最多 32 MiB；只接受本地图片字节')
         created=await vault.import(scope,payload)
         if(!stillValid())throw Error('原图片会话已失效，已取消导入')
         before=s.imageDraft||[] // an in-flight task may have restored its draft

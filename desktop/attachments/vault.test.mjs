@@ -44,7 +44,10 @@ test('format gate admits static pixels only and removes metadata before normaliz
 test('oversize, alias MIME, animated containers, inconsistent dimensions, CRC and trailing garbage are refused',()=>{
   for(const x of [null,'file:///private',{},new Uint8Array(0),new Uint8Array(limits.raw+1)])expect(()=>inspectImage(x,'image/png')).toThrow()
   for(const t of ['image/svg+xml','image/jpg','application/octet-stream','toString','__proto__'])expect(()=>inspectImage(p1,t)).toThrow()
-  expect(()=>inspectImage(p1,'image/jpeg')).toThrow()
+  expect(()=>inspectImage(p1,'image/jpeg')).toThrow('图片标为 JPEG，文件头为 PNG')
+  // Matching header is not enough; CRC and the full stream still need validation.
+  const different=Buffer.from(p1);different[different.length-1]^=1
+  expect(()=>inspectImage(different,'image/png')).toThrow(/损坏/)
   expect(()=>inspectImage(p1,'image/webp')).toThrow()
   expect(()=>inspectImage(inject(p1,pngChunk('acTL',Buffer.alloc(8))),'image/png')).toThrow('仅支持静态')
   const huge=Buffer.from(p1);huge.writeUInt32BE(65535,16);huge.writeUInt32BE(crc32(huge.subarray(12,29)),29);expect(()=>inspectImage(huge,'image/png')).toThrow('尺寸')

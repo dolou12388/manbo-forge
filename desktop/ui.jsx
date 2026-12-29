@@ -1,3 +1,4 @@
+import {useRouteMotion} from './route-motion.mjs'
 import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
@@ -17,6 +18,7 @@ import {useReferenceDraft,usePromptPicker,PromptPicker,ReferenceDraftChips,Histo
 import {directCommand,referenceSendIssue} from './prompt-references.mjs'
 import {editMode} from './message-edit.mjs'
 import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,RetractionDialog,MessageEditor,PendingMessageEdit} from './reply-ui.jsx'
+import {DeliveryFiles} from './delivery-ui.jsx'
 import {AnswerMarkdown} from './answer-markdown.jsx'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
@@ -39,7 +41,7 @@ import {Settings,Users,Pin,Monitor,Globe2,GitBranch,PanelRight} from 'lucide-rea
 import {McpPanel} from './mcp-panel.jsx'
 import {MediaLibrary} from './media-ui.jsx'
 import {Images as GalleryIcon} from 'lucide-react'
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Plus,MessageSquare,FolderOpen,ExternalLink,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
   X,ShieldCheck,RefreshCw,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
@@ -130,7 +132,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
   </article></div>
 }
 const interactionLabels={browser_open:'打开网页',browser_read:'读取网页',browser_follow:'访问链接',browser_screenshot:'截取网页画面',browser_click_at:'按坐标点击网页',browser_request_takeover:'请求手动接管',browser_click:'点击网页控件',browser_type:'向网页输入',browser_select:'选择网页选项',browser_scroll:'滚动网页',browser_key:'网页按键',browser_back:'网页后退',browser_forward:'网页前进',browser_reload:'刷新网页',browser_tab:'管理浏览器标签页',browser_tabs:'列出浏览器标签页',browser_new_tab:'新建浏览器标签页',browser_switch_tab:'切换浏览器标签页',browser_close_tab:'关闭浏览器标签页',computer_observe:'读取窗口控件',computer_click:'点击窗口控件',computer_type:'向窗口输入',computer_scroll:'滚动窗口'}
-const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
+const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',read_attached_document:'读取附件',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
 
 function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false,onExpand,verbose=false}){
   const change=changes.find(c=>c.id===t.changeId)
@@ -242,7 +244,7 @@ function useThreadActions(sessionId,handlers){
     if(current?.sessionId===sessionId)return current?.handlers[key]?.(...args)
   }])),[sessionId])
 }
-function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked,backgroundItems=[],suggestions=[]}){
+function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked,deliveryState,backgroundItems=[],suggestions=[]}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -272,6 +274,7 @@ function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView
     {!m.plain&&m.text&&<div className="message-text"><AnswerMarkdown text={m.text} sources={sources} showCitation={showCitation} onBrowserLink={onBrowserLink} browserLinkAllowed={browserLinkAllowed}/></div>}
     {backgroundItems.map(t=><BackgroundCard key={t.id} task={t} run={run}/>)}
     {!!backgroundItems.length&&!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
+    {!working&&m.runState==='succeeded'&&(items.some(t=>t.changeId||t.hasDeliveryOutputs)||deliveryState?.exported||studioImages?.length>0)&&<DeliveryFiles sessionId={sessionId} turnId={m.turnId} revision={deliveryState?.rev} permission={deliveryState?.perm}/>}
     <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} onCandidate={onCandidate} draftLength={draftLength}/>
     <MemoryRefs refs={m.memoryRefs}/>
     {!locked&&<ChangeSummary mode={mode} items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
@@ -620,6 +623,7 @@ function Desktop({state,run}){
   const locked=!!state.busy
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
+  const surface=useRouteMotion(page||taskTab?null:view?'view:'+view:s?'chat:'+s.id:null)
   const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
   const mediaScope=s?JSON.stringify([state.rendererScope,s.id,s.projectId||'',s.root||'',s.model||'',state.mediaRevision||0]):''
   const mediaRef=useRef(mediaScope);mediaRef.current=mediaScope
@@ -643,7 +647,7 @@ function Desktop({state,run}){
       // Both categories have passed preflight before reading any bytes. A parser
       // failure leaves already accepted refs and a visible note, never auto-sends.
       if(plan.images.length&&!await images.ingest(plan.images))return false
-      if(plan.documents.length&&!await documents.ingest(plan.documents))return false
+      if(plan.documents.length&&!await documents.ingest(plan.documents,plan.localFiles))return false
       return true
     }finally{intakeLocks.current.delete(id);if(validSessionsRef.current.has(id))setIntaking(prev=>({...prev,[id]:false}))}
   }
@@ -936,6 +940,7 @@ function Desktop({state,run}){
     }finally{sendLocks.current.delete(id)}
   }
   const threadActions=useThreadActions(s?.id,{onEditStudio:editStudioImage,run,setView,onCandidate:candidateDraft,reuseImage:images.reuse,previewImage,reuseDocument:documents.reuse,previewDocument,restoreImageText,onReply:selectReply,jumpReply,onRetract:requestRetraction,onEdit:selectEdit,onBrowserLink:browserLink})
+  const fallbackDelivery=useMemo(()=>({perm:state.permission?.mode,rev:state.deliveryRevision}),[state.permission?.mode,state.deliveryRevision]);const deliveryMaps=useMemo(()=>new Map((state.deliveryExports||[]).map(id=>[id,{...fallbackDelivery,exported:true}])),[fallbackDelivery,state.deliveryExports?.join(',')])
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
   const localDeleteBusy=attachmentWorking||Object.values(intaking).some(Boolean)||sendLocks.current.size>0
@@ -952,7 +957,7 @@ function Desktop({state,run}){
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')+(showArtifacts?' af-docked':'')}>
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
-    <main className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
+    <main ref={surface} className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
@@ -981,7 +986,7 @@ function Desktop({state,run}){
           const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
           const candidate=Array.isArray(m.sources)&&m.sources.some(source=>source?.kind==='candidate')
           const draftLength=candidate?text.length:(failed||i===messages.length-1&&m.team)?Number(!!text):0
-          return <Message key={s.id+':'+(m.id||i)} {...threadActions} backgroundItems={m.role==='assistant'?receiptsByTurn.get(m.turnId)||emptyRows:emptyRows} suggestions={m.role==='assistant'?suggestionsByTurn.get(m.turnId)||emptyRows:emptyRows} m={m} studioImages={m.role==='assistant'?imagesByTurn.get(m.turnId)||emptyRows:emptyRows} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||emptyRows} locked={locked} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} onBrowserLink={browser?.embedded?threadActions.onBrowserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} draftLength={draftLength} attachmentBlocked={attachmentWorking} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+          return <Message key={s.id+':'+(m.id||i)} {...threadActions} deliveryState={deliveryMaps.get(m.turnId)||fallbackDelivery} backgroundItems={m.role==='assistant'?receiptsByTurn.get(m.turnId)||emptyRows:emptyRows} suggestions={m.role==='assistant'?suggestionsByTurn.get(m.turnId)||emptyRows:emptyRows} m={m} studioImages={m.role==='assistant'?imagesByTurn.get(m.turnId)||emptyRows:emptyRows} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||emptyRows} locked={locked} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} onBrowserLink={browser?.embedded?threadActions.onBrowserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} draftLength={draftLength} attachmentBlocked={attachmentWorking} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
         })}</div>}
       </section>
       <div className="bottom">

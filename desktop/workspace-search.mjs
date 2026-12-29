@@ -258,7 +258,7 @@ function emit(out,b,line,max){
   if(b.outputBytes+bytes>limits.outputBytes-1024)throw new SearchLimit('达到输出字节上限')
   out.push(line);b.outputBytes+=bytes
 }
-export async function searchWorkspace(workspace,args={},signal){
+export async function searchWorkspace(workspace,args={},signal,assertScope){
   abortError(signal)
   const root=workspaceRoot(workspace)
   const {mode='text',query,path:scope='.',caseSensitive=false,maxResults=80}=args
@@ -276,11 +276,11 @@ export async function searchWorkspace(workspace,args={},signal){
   const needle=caseSensitive?query:fold(query)
   const add=(line)=>emit(out,b,line,maxResults)
   const intervalYield=async()=>{
-    if(b.entries%32===0)await new Promise(resolve=>setImmediate(resolve))
+    if(b.entries%32===0){await new Promise(resolve=>setImmediate(resolve));assertScope?.()}
     bound(b,signal)
   }
   async function inspectFile(target){
-    bound(b,signal);b.files++
+    assertScope?.();bound(b,signal);b.files++
     if(mode==='name'){
       const file=target.relative.split('/').at(-1)
       if((caseSensitive?file:fold(file)).includes(needle))add(target.relative)
@@ -324,7 +324,7 @@ export async function searchWorkspace(workspace,args={},signal){
   async function walk(dirRel,parents,depth){
     bound(b,signal)
     if(depth>limits.depth)throw new SearchLimit('达到目录深度上限')
-    if(++b.dirs>limits.dirs)throw new SearchLimit('达到目录数量上限')
+    assertScope?.();if(++b.dirs>limits.dirs)throw new SearchLimit('达到目录数量上限')
     let rules,target,dir
     try{
       target=safePath(root,dirRel,{kind:'directory',allowRoot:true})

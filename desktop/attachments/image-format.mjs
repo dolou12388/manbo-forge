@@ -131,5 +131,15 @@ export function inspectImage(raw,mime){
   if(!Object.hasOwn(read,mime))throw Error('仅支持静态 PNG、JPEG、WebP 图片')
   // Cross the ownership boundary once. Shared memory may change during validation.
   if(typeof SharedArrayBuffer!=='undefined'&&raw.buffer instanceof SharedArrayBuffer)throw Error('不支持共享图片缓冲区')
-  return read[mime](Buffer.from(raw))
+  const bytes=Buffer.from(raw)
+  // Diagnostics only. A signature must never override the declared type, bypass
+  // structural checks, or cause the bytes to be tried with a different decoder.
+  const actual=bytes.subarray(0,8).equals(sig)?'image/png'
+    :bytes[0]===255&&bytes[1]===216&&bytes[2]===255?'image/jpeg'
+    :bytes.subarray(0,4).equals(Buffer.from('RIFF'))&&bytes.subarray(8,12).equals(Buffer.from('WEBP'))?'image/webp':null
+  if(actual&&actual!==mime){
+    const labels={'image/png':'PNG','image/jpeg':'JPEG','image/webp':'WebP'}
+    throw Error('图片标为 '+labels[mime]+'，文件头为 '+labels[actual]+'。请按实际格式重新导出并添加。')
+  }
+  return read[mime](bytes)
 }

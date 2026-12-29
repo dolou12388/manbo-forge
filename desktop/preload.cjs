@@ -1,4 +1,4 @@
-const {contextBridge,ipcRenderer}=require('electron')
+const {contextBridge,ipcRenderer,webUtils}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
   skillFiles:(sid,mode,scope,draft)=>ipcRenderer.invoke('skill-files',sid,mode,scope,draft),
@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('manbo',{
   },
   // Main owns paths, trusted versions, native dialogs and export bytes.
   media:(op,s,payload)=>ipcRenderer.invoke('forge-media',op,s,payload),
+  deliveries:{list:(s,turnId)=>ipcRenderer.invoke('delivery-files','list',s,{turnId}),act:(s,turnId,id,op)=>ipcRenderer.invoke('delivery-files',op,s,{turnId,id})},
   artifacts:{
     list:s=>ipcRenderer.invoke('forge-artifacts','list',s,{}),
     pick:s=>ipcRenderer.invoke('forge-artifacts','pick',s,{}),
@@ -34,9 +35,20 @@ contextBridge.exposeInMainWorld('manbo',{
     draft:(s,ids)=>ipcRenderer.invoke('user-images','draft',s,ids),
     reuse:(s,turnId,id)=>ipcRenderer.invoke('user-images','reuse',s,{turnId,id})
   },
-  // Byte-only document intake and scoped encrypted extracts. Never accept a
-  // renderer-supplied filesystem path, URL, script or unbounded buffer.
+  // The renderer can pass a real, OS-backed File, never a path. Chromium
+  // withholds paths from JS-created Blobs. Only this isolated bridge forwards
+  // the browser-attested path; no path or handle is returned to the renderer.
   documents:{
+    reference:(s,file)=>{
+      try{
+        const p=webUtils.getPathForFile(file)
+        if(!p)return Promise.resolve({error:'此附件需要本地原文件，请用文件选择器或从资源管理器拖入。',requiresLocalFile:true})
+        if(typeof file.name!=='string'||file.name.length>160||!Number.isSafeInteger(file.size)||file.size<1||file.size>512*1024*1024)throw Error()
+        return ipcRenderer.invoke('user-document-reference',s,{path:p,name:file.name,size:file.size,lastModified:file.lastModified})
+      }catch{return Promise.resolve({error:'此附件需要本地原文件，请用文件选择器或从资源管理器拖入。'})}
+    },
+    locate:(s,id)=>ipcRenderer.invoke('user-documents','locate',s,{id}),
+    chunk:(s,id,offset)=>ipcRenderer.invoke('user-documents','chunk',s,{id,offset}),
     import:(s,v)=>v?.bytes instanceof Uint8Array&&v.bytes.byteLength>0&&v.bytes.byteLength<=16*1024*1024&&typeof v.name==='string'&&v.name.length<=160&&Object.keys(v).every(k=>k==='bytes'||k==='name')?
       ipcRenderer.invoke('user-documents','import',s,{name:v.name,bytes:v.bytes}):Promise.resolve({error:'文件格式或大小不支持'}),
     preview:(s,id)=>ipcRenderer.invoke('user-documents','preview',s,{id}),

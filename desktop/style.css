@@ -1474,3 +1474,5 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .wallet-tabs button[aria-pressed=true]{border-color:var(--accent);color:inherit;font-weight:600}
 .wallet .ledger td:last-child,.wallet .ledger th:last-child{text-align:right}
 @container (max-width:495px){.wallet section{gap:8px}.wallet section div{padding:12px}.wallet b{font-size:20px}.wallet .ledger th,.wallet .ledger td{font-size:12px;padding-inline:3px}}
+
+.mf-ref-paging,.mf-document-preview>footer{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}.mf-ref-paging{justify-content:space-between}.mf-document-preview>footer{padding:.8rem 1rem;justify-content:flex-end;border-top:1px solid var(--line)}
