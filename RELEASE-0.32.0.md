@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.0 · 账户奖励与额度兑换
 
-本地候选，尚未公开发布。活动是否开放及实际额度以账号所在网关为准。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/8af84c8a624a8a6c8a462e3bbc525c88a8acab81/release-keys/v0.32.0-bootstrap.json)。活动是否开放及实际额度以账号所在网关为准。
 
 <!-- client-notes -->
 - 在「设置 → 使用情况和计费」查看当前账号的首次登录、连续使用和 QQbot 绑定赠送，与模型消费分开显示。
