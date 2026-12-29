@@ -16,7 +16,7 @@ export function dayFolder(now){
 // A blank conversation does not touch the filesystem.
 export function planChat(db,s,documents,now=new Date()){
   if(!db.key||!s||s.archived||s.root||s.projectId||s.recovery?.length||s.retractJournal||s.pendingMessageEdit||
-    s.changes?.length||s.backgroundRuns?.length||s.imageDraft?.length||s.documentDraft?.length||
+    s.studioImages?.length||s.changes?.length||s.backgroundRuns?.length||s.imageDraft?.length||s.documentDraft?.length||
     s.messages.some(m=>m.attachments?.length||m.documents?.length))return false
   // Only a validated, previously folderless transcript can make this transition.
   if(s.native){try{snapshotFor(db,s)}catch{return false}}

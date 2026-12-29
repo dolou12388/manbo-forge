@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {MODEL_REQUEST_TIMEOUT_MS} from '../src/model-request.mjs'
 import type { OpenCode } from '@opencode/sdk'
 
 export type UserImage = { mime: 'image/png' | 'image/jpeg'; base64: string }
@@ -71,7 +72,7 @@ function sseTerminal(){
     complete(){return finished&&!invalidAfter&&!overflow&&!otherData&&!doneData&&line===''}
   }
 }
-export function guardUserImageTransport(send:(request:Request)=>Promise<Response>,onBlocked:(reason:ImageBlockReason)=>void=()=>{},stopSignal?:AbortSignal) {
+export function guardUserImageTransport(send:(request:Request,parsed:Record<string,unknown>)=>Promise<Response>,onBlocked:(reason:ImageBlockReason)=>void=()=>{},stopSignal?:AbortSignal,allowProvenRejection?:(response:Response)=>boolean,transportOwnsDeadline=false) {
   const seen=new Set<string>()
   let failed=false,settling:Promise<void>|undefined
   const blocked=(reason:ImageBlockReason)=>{onBlocked(reason);return new Response(JSON.stringify({error:{message:'Local image request blocked. Explicit user retry required.'}}),{status:400,headers:{'content-type':'application/json'}})}
@@ -97,7 +98,7 @@ export function guardUserImageTransport(send:(request:Request)=>Promise<Response
     // even during an otherwise normal tool continuation. Its abort still
     // governs the request before streaming starts; once a response exists,
     // allow at most a 3-second tail window. The independent explicit user
-    // stop and original 60-second wire ceiling always abort immediately.
+    // stop and the physical transport deadline still abort immediately.
     const upstream=new AbortController(),cancelSignal=stopSignal||request.signal
     let streaming=false,abortTimer:ReturnType<typeof setTimeout>|undefined
     const sdkAbort=()=>{
@@ -110,9 +111,14 @@ export function guardUserImageTransport(send:(request:Request)=>Promise<Response
       if(request.signal.aborted)sdkAbort()
     }
     try{
-      const actual=stopSignal?new Request(request,{signal:AbortSignal.any([upstream.signal,stopSignal,AbortSignal.timeout(60000)])}):request
-      const response=await send(actual)
-      if(!response.ok){failed=true;cleanup();return response}
+      const actual=stopSignal?new Request(request,{signal:AbortSignal.any([upstream.signal,stopSignal,...(transportOwnsDeadline?[]:[AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS)])])}):request
+      const response=await send(actual,body)
+      if(!response.ok){
+        // The ordinary context turn broker alone may authorize one verified
+        // provider rejection; attachments never receive this exemption.
+        if(!allowProvenRejection?.(response))failed=true
+        cleanup();return response
+      }
       if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){cleanup();return response}
       streaming=true
       const reader=response.body.getReader(),terminal=sseTerminal()

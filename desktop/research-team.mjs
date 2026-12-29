@@ -1,3 +1,4 @@
+import {evidenceFields} from './research-citations.mjs'
 import {checkedSourceFields,explicitlyNamesRepository} from './research-sources.mjs'
 
 // Conservative task-intent check for the existing optional delegation gate.
@@ -55,6 +56,7 @@ export function makeResearchPack(answer,sessionId,secrets=[],requested=false){
   let chars=0
   for(const {sessionId:_session,turnId:_turn,...source} of fields.sources||[]){
     if(source.url?.length>512)delete source.url
+    Object.assign(source,evidenceFields(source))
     const size=JSON.stringify(source).length
     if(chars+size>maxPack){limited=true;continue}
     chars+=size;materials.push(source)

@@ -1,4 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
+import {ReleaseLog} from './changelog-ui.jsx'
+import {updateBadge} from './update-badge.mjs'
 import {FORGE_NAME} from './forge-brand.jsx'
 import {RefreshCw,Download,CheckCircle2,Clock3,AlertCircle,LoaderCircle} from 'lucide-react'
 
@@ -22,6 +24,7 @@ export function UpdateSettings({state,run}){
   const version=readableVersion(u.version),current=readableVersion(u.currentVersion)
   const blocked=!!(state.busy||state.awaiting||state.approval||state.tasks?.length)
   const [pending,setPending]=useState(false),[confirm,setConfirm]=useState(false),inFlight=useRef(false)
+  const [logTrigger,setLogTrigger]=useState(null),currentLogTrigger=useRef(null)
   const canInstall=status==='ready'&&u.installAllowed===true&&!blocked
   useEffect(()=>{setConfirm(false)},[status,version,canInstall,u.trustMode,u.targetTrustMode])
   const check=()=>perform('updateCheck',u.checkingAllowed===true&&status!=='disabled')
@@ -40,7 +43,7 @@ export function UpdateSettings({state,run}){
   const progress=typeof u.progress==='number'&&Number.isFinite(u.progress)?Math.max(0,Math.min(100,Math.round(u.progress))):null
   return <section className="update-settings" aria-label="版本与更新">
     <h1>版本与更新</h1>
-    <div className="update-current"><div><strong>{FORGE_NAME}</strong><small>当前版本</small></div><span className="update-version" id="current-version">{current}</span></div>
+    <div className="update-current"><div><strong>{FORGE_NAME}</strong><small>当前版本</small></div><span className="update-version" id="current-version">{current}</span><button type="button" className="log-link" ref={currentLogTrigger} id="release-log-open" aria-haspopup="dialog" onClick={e=>setLogTrigger(e.currentTarget)}>更新日志</button></div>
     {migrating&&<div className="update-status" role="note">
       <p id="update-trust-migration">安装包须通过 Ed25519 签名、完整性与可信 Authenticode 验证。升级后使用双重签名，失败不会回退到临时模式。</p>
     </div>}
@@ -52,6 +55,8 @@ export function UpdateSettings({state,run}){
       {message&&<p>{message}</p>}
       {status==='downloading'&&<div className="update-progress"><progress max="100" {...(progress!==null?{value:progress}:{})} aria-label="更新下载进度"/>{progress!==null&&<span>{progress}%</span>}</div>}
     </div>
+    {updateBadge(u)&&<button id="update-notes-open" type="button" className="log-link incoming-notes" aria-haspopup="dialog" onClick={e=>setLogTrigger(e.currentTarget)}>新版变化</button>}
+    {logTrigger&&<ReleaseLog updates={u} currentTrigger={currentLogTrigger} openedFrom={logTrigger} close={()=>setLogTrigger(null)}/>}
     {status!=='disabled'&&<div className="update-actions">
       <button type="button" id="update-check" disabled={pending||!u.checkingAllowed} onClick={check}><RefreshCw aria-hidden="true"/>检查更新</button>
       {status==='available'&&<button type="button" id="update-download" className="primary" disabled={pending||!u.downloadAllowed} onClick={download}><Download aria-hidden="true"/>下载更新</button>}

@@ -3,6 +3,7 @@ import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 // must not shadow the browser's File constructor used by paste/drop.
 import {ArrowLeft,ChevronRight,FileText,Folder,LoaderCircle,Paperclip,Plug,Puzzle,Search,X,AlertCircle} from 'lucide-react'
 import {addReference,applyPromptSelection,localCommands,promptTrigger,referenceBinding,safeReferenceCandidate} from './prompt-references.mjs'
+import {compositionKey} from './composition-key.mjs'
 
 const icon={file:FileText,folder:Folder,skill:Puzzle,mcp:Plug,command:Search}
 const kinds={file:'文件',folder:'目录',skill:'技能',mcp:'MCP 工具',command:'搜索命令'}
@@ -49,7 +50,7 @@ export function usePromptPicker({state,session,text,input,draft,referenceDraft,e
   const binding=referenceDraft.binding
   const [cursor,setCursor]=useState({start:0,end:0}),[composing,setComposing]=useState(false),[focused,setFocused]=useState(false)
   const [dismissed,setDismissed]=useState(null),[navigation,setNavigation]=useState(null),[result,setResult]=useState(emptyResult),[activeKey,setActiveKey]=useState(null)
-  const wrapper=useRef(null),list=useRef(null),scope=useRef(binding),triggerRef=useRef(null),serial=useRef(0),pendingCaret=useRef(null)
+  const wrapper=useRef(null),list=useRef(null),scope=useRef(binding),triggerRef=useRef(null),serial=useRef(0),pendingCaret=useRef(null),compositionField=useRef(null)
   scope.current=binding
   const trigger=enabled&&focused&&!composing?promptTrigger(text,cursor.start,cursor.end):null
   triggerRef.current=trigger
@@ -152,7 +153,11 @@ export function usePromptPicker({state,session,text,input,draft,referenceDraft,e
   }
   function upFolder(){if(stack.length&&replace('@')){setNavigation({key:navKey,stack:stack.slice(0,-1)});setDismissed(null);setActiveKey(null)}}
   function key(e){
-    if(!open||e.nativeEvent?.isComposing||e.isComposing||e.keyCode===229||composing)return false
+    // Returning true skips both picker shortcuts and the outer send handler;
+    // composing keys still reach Chromium/IME unchanged, even with no picker.
+    if(compositionKey(e,compositionField.current===e.currentTarget))return true
+    if(e.key==='Enter'&&!e.shiftKey&&e.repeat){e.preventDefault();return true}
+    if(!open)return false
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();return true}
     if(['ArrowDown','ArrowUp'].includes(e.key)&&!e.shiftKey&&!e.ctrlKey&&!e.altKey){
       e.preventDefault()
@@ -173,9 +178,9 @@ export function usePromptPicker({state,session,text,input,draft,referenceDraft,e
     onChange:e=>{pendingCaret.current=null;readCursor(e.currentTarget);setFocused(true);setDismissed(null);draft(e.currentTarget.value)},
     onSelect:e=>readCursor(e.currentTarget),
     onFocus:e=>{setFocused(true);readCursor(e.currentTarget)},
-    onBlur:()=>setFocused(false),
-    onCompositionStart:()=>{setComposing(true);setNavigation(null)},
-    onCompositionEnd:e=>{setComposing(false);setFocused(true);readCursor(e.currentTarget);setDismissed(null)}
+    onBlur:()=>{compositionField.current=null;setComposing(false);setFocused(false)},
+    onCompositionStart:e=>{compositionField.current=e.currentTarget;setComposing(true);setNavigation(null)},
+    onCompositionEnd:e=>{compositionField.current=null;setComposing(false);setFocused(true);readCursor(e.currentTarget);setDismissed(null)}
   }
   return {open,trigger,parent,stack,rows,activeIndex,loading:result.key===queryKey&&result.loading,truncated:result.key===queryKey&&result.truncated,error:result.key===queryKey?result.error:'',
     noWorkspace:trigger?.kind==='workspace'&&!canWorkspace,fieldProps,wrapper,list,key,choose,enterFolder,upFolder,dismiss,setActive:r=>setActiveKey(rowKey(r))}

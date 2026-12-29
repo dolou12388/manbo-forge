@@ -220,6 +220,8 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.equal(exact.sources[0].repo.stars,0);assert.equal(exact.sources[0].readmeNote,'README HTTP 404')
     assert.equal(exact.sources[0].sessionId,a.id);assert.equal(exact.sources[0].turnId,exact.turnId)
     assert.ok(!a.messages[1].sources,'legacy message acquires no source from prose')
+    const web=a.messages.find(m=>m.text?.startsWith('P67_WEB_LOG'))
+    assert.ok(web.sources[0].citeAs&&web.text.includes('['+web.sources[0].citeAs+']'))
     const model=a.messages.find(m=>m.text==='LOOKUP_VERIFIED')
     assert.equal(model.sources[0].id,'S1');assert.equal(model.sources[0].sessionId,aid)
     assert.notEqual(model.turnId,exact.turnId);assert.ok(!b.messages.find(m=>m.text==='NO_EVIDENCE')?.sources)
@@ -250,6 +252,15 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
       assert.equal(opt.headers.Authorization,undefined)
       assert.equal(opt.redirect,'error')
       hits++
+      if(new URL(url).hostname==='export.arxiv.org'){
+        assert.equal(new URL(url).searchParams.get('search_query'),'ti:"synthetic academic entry"')
+        return new Response('<feed xmlns="http://www.w3.org/2005/Atom"><opensearch:totalResults>0</opensearch:totalResults></feed>')
+      }
+      if(new URL(url).hostname==='api.crossref.org'){
+        assert.equal(new URL(url).searchParams.get('query.title'),'synthetic academic entry')
+        return Response.json({status:'ok','message-type':'work-list',message:{items:[{type:'journal-article',title:['Synthetic academic entry'],author:[{given:'Fixture',family:'Author'}],DOI:'10.1234/academic-fixture',abstract:'<jats:p>A simulated abstract, not a published paper.</jats:p>'}]}})
+      }
+      if(new URL(url).hostname==='cn.bing.com'&&new URL(url).searchParams.get('q')==='synthetic-study')return new Response('<li class="b_algo"><h2><a href="https://doi.org/10.1234/demo.a">Synthetic study</a></h2><p>Only 15% of participants returned.</p></li>')
       if(new URL(url).hostname==='cn.bing.com')return new Response('<li class="b_algo"><h2><a href="https://example.org/">Example</a></h2><p>sample text</p></li>')
       if(new URL(url).hostname==='www.baidu.com')return new Response('<div class="c-container"><h3><a href="https://example.org/">Baidu fixture</a></h3></div>')
       if(new URL(url).hostname==='html.duckduckgo.com')return new Response('<div class="result"><a class="result__a" href="https://example.org/">Example link</a><a class="result__snippet">sample text</a></div>')
@@ -295,6 +306,26 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.deepEqual(answer().sources.map(x=>[x.id,x.kind,x.sessionId,x.turnId]),[['S1','candidate',aid,answer().turnId],['S2','candidate',aid,answer().turnId]])
     assert.equal(answer().team,undefined)
     assert.ok(session().native,'real SDK native checkpoint, fake transport only')
+    await send('P67_WEB_EVIDENCE 检索公开研究材料')
+    assert.equal((await approval()).kind,'research');await click('#allow')
+    await until(()=>!state().busy,'web citations settled',90000)
+    assert.equal(answer().runState,'succeeded',answer().error)
+    const web=answer().sources[0],section='[data-run="'+answer().turnId+'"]'
+    assert.match(web.citeAs,/^S1-[a-f0-9]{10}$/)
+    await until(()=>js('document.querySelectorAll('+JSON.stringify(section+' .source-citation')+').length===2'),'scoped web links')
+    assert.equal(await js('document.querySelectorAll('+JSON.stringify(section+' .citation-unbound')+').length'),1)
+    assert.match(await js('document.querySelector('+JSON.stringify(section+' .citation-note')+').textContent'),/比例/)
+    assert.equal(hits,6)
+    console.log('Scoped web token reached SDK and renderer; stale S1 unbound, unsupported percentage flagged')
+    await send('P67_ACADEMIC_RECORD 检索论文《Synthetic academic entry》')
+    const scholarlyApproval=await approval()
+    assert.equal(scholarlyApproval.kind,'research');assert.match(scholarlyApproval.detail,/arXiv.*synthetic academic entry[\s\S]*Crossref/)
+    assert.equal(hits,6,'no outbound request until user approves the whole bounded plan')
+    await click('#allow');await until(()=>!state().busy,'academic sources settled',90000)
+    const paper=answer().sources[0],selector='[data-run="'+answer().turnId+'"] .source-citation'
+    assert.deepEqual(paper.paper.authors,['Fixture Author']);assert.equal(paper.paper.match,'title-match')
+    assert.equal(hits,8,'one approved fallback, only two fixed origins')
+    await until(()=>js('document.querySelector('+JSON.stringify(selector)+')?.textContent.includes("论文摘要")'),'abstract chip')
     const exactBefore=hits
     await send('P67_EXACT 调研 sample/zero')
     assert.equal((await approval()).kind,'research');await click('#allow')
@@ -654,7 +685,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     await manager();await choose('project:unused',true);await closeManager()
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:manual'&&x.method==='manual')))
     assert.ok(session().messages.some(m=>m.skillUses?.some(x=>x.id==='project:helper'&&x.method==='model')))
-    const persisted=JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(record))).result)
+    const persisted=await require('./read-fixture-session.cjs')(store,safeStorage)
     const saved=persisted.sessions.find(x=>x.id===aid)
     assert.ok(saved.skillPrefs.disabled.includes('global:off-skill'))
     assert.deepEqual(saved.skillPrefs.selected,['project:unused'])

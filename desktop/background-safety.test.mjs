@@ -43,6 +43,9 @@ test('encoded 24 MiB/session, 64 MiB/global and 64 version slots reserved synchr
  finishBackground(row,'cancelled','fixture');expect(()=>studioCapacity(db,b)).not.toThrow()
  delete db.profiles.old;db.active=s.id;s.studioImages=Array.from({length:63},()=>({data:''}))
  studioCapacity(db,s);reserve(db,s);expect(()=>studioCapacity(db,s)).toThrow()
+ const empty=valid()
+ empty.s.studioImages=Array.from({length:64},()=>({data:''}))
+ expect(()=>studioCapacity(empty.db,empty.s)).toThrow()
 })
 test('a crash during summary never creates a fake turn or replay; unrelated user recovery survives',()=>{
  const {s,db}=valid(),{row}=reserve(db,s);finishBackground(row,'completed','ok',{version:'saved'})

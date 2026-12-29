@@ -7,6 +7,43 @@ export async function p74Transport({say,tool,body,fixtureCredential}:F):Promise<
  const messages=body.messages, text=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
  const latest=messages.findLastIndex(m=>m.role==='user'), last=text(messages[latest]?.content), all=JSON.stringify(messages), seen=(s:string)=>all.includes(s)
  const expect=(b:unknown,n:string)=>{if(!b)throw Error('P74 fixture: '+n)}
+ if(seen('P745_BUDGET_LOOP')){
+  expect(seen('你的唯一分工：'),'missing assignment')
+  const reads=messages.filter(m=>m.role==='tool').length
+  if(body.tools?.length){
+   expect(reads<3,'fourth request still offering tools')
+   return tool('read_file',{path:'fact'+reads+'.txt'})
+  }
+  expect(last.includes('现在直接提交')&&reads>0&&seen('P745_READ_FACT'),'no evidence or no final instruction')
+  return say('P745_BUDGET_REPORT')
+ }
+ const projectTask='请全面分析当前项目，各自独立完成分工，不要修改任何文件。'
+ const languageTask='请告诉我 JavaScript 和 TypeScript 的区别。'
+ if(last.includes('你的唯一分工：')&&(last.includes(projectTask)||last.includes(languageTask))){
+  expect(seen(projectTask)!==seen(languageTask),'sibling question leaked into manual worker')
+  if(last.includes(projectTask)){
+   if(!messages.some(m=>m.role==='tool'))return tool('read_file',{path:'public.txt'})
+   expect(seen('P745_WORKSPACE_FACT'),'missing project evidence')
+   return say('P745_PROJECT_REPORT')
+  }
+  expect(!seen('P745_WORKSPACE_FACT'),'project evidence leaked into language task')
+  return say('P745_LANGUAGE_REPORT')
+ }
+ if(last.includes(languageTask)&&!last.includes('你的唯一分工：')){
+  expect(seen('P745_PROJECT_REPORT')&&seen('P745_LANGUAGE_REPORT')&&seen('分别汇总'),'missing separate manual reports')
+  return say('P745_SEPARATE_SUMMARY')
+ }
+ if(last.includes('P745_TEAM_REQUEST')&&last.includes('只读分析')){
+  expect(!seen('P74_OTHER_B'),'assistant received unrelated conversation')
+  expect((body.tools||[]).every(t=>['list_files','read_file','search_files','git_diff'].includes(t.function?.name||'')),'unexpected assistant tool '+JSON.stringify(body.tools?.map(t=>t.function?.name)))
+  expect(seen('P745_FIRST')!==seen('P745_SECOND'),'other assignment leaked')
+  if(last.includes('P745_FIRST')){
+   if(!messages.some(m=>m.role==='tool'))return tool('read_file',{path:'public.txt'})
+   expect(seen('P745_WORKSPACE_FACT'),'missing read-only evidence')
+  }else expect(!seen('P745_WORKSPACE_FACT'),'other worker evidence leaked')
+  await new Promise(resolve=>setTimeout(resolve,5000))
+  return say(last.includes('P745_FIRST')?'P745_REPORT_ONE':'P745_REPORT_TWO')
+ }
  function studioStatus(){
   const marker='MANBO_STUDIO_STATUS_V1\n',payloads=messages.filter(m=>m.role==='system'&&text(m.content).includes(marker)).map(m=>text(m.content));
   const rows=payloads.flatMap(body=>{const raw=(body.split(marker).at(-1)||'').trimStart().split('\n')[0];try{return JSON.parse(raw)}catch{throw Error('P74 malformed host status marker '+raw.slice(0,500))}}).filter(Boolean);
@@ -27,6 +64,11 @@ export async function p74Transport({say,tool,body,fixtureCredential}:F):Promise<
    if(seen('P74_IMAGE_PRIORITY'))expect(seen('P74_FOLLOW_A_2')&&seen('P74_REPLY_A_2'),'summary overtook queued explicit user')
    if(seen('P74_IMAGE_BUSY'))expect(seen('P74_BUSY_A_COMPLETED'),'summary during foreground')
    if(seen('P74_IMAGE_SUMMARY503')&&!seen('P74_FOLLOW_A_2'))return Response.json({error:{message:'P74 offline summary unavailable'}},{status:503})
+   if(seen('P74_IMAGE_CHANGE_PROJECT')){
+     const response=say('P74_SUMMARY_COMPLETED'),raw=await response.text()
+     const receipt={id:'p74-project-summary-usage',object:'chat.completion.chunk',created:1700000000,model:'fixture-p74-background',choices:[],usage:{prompt_tokens:765,completion_tokens:17,total_tokens:782,prompt_tokens_details:{cached_tokens:125}}}
+     return new Response(raw.replace('data: [DONE]','data: '+JSON.stringify(receipt)+'\n\ndata: [DONE]'),{status:response.status,headers:response.headers})
+   }
    return say('P74_SUMMARY_COMPLETED')
  }
  const line=last.split('Current request:').at(-1)?.trim()||'',calls=messages.slice(latest+1).flatMap(m=>m.tool_calls||[])

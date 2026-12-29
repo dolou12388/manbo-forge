@@ -1,8 +1,8 @@
 import React,{useEffect,useRef} from 'react'
 import {CheckCircle2,Clock3,CircleAlert,OctagonPause,ShieldAlert,ArrowRight,X} from 'lucide-react'
 
-const icons={started:Clock3,progress:Clock3,milestone:Clock3,approval:ShieldAlert,succeeded:CheckCircle2,failed:CircleAlert,interrupted:CircleAlert,stopped:OctagonPause}
-export function TaskProgressNotices({state,run,visit}){
+const icons={started:Clock3,progress:Clock3,milestone:Clock3,approval:ShieldAlert,succeeded:CheckCircle2,verifiedEdit:CheckCircle2,failed:CircleAlert,interrupted:CircleAlert,stopped:OctagonPause}
+export function TaskProgressNotices({state,run,visit,visibleApproval}){
   const handled=useRef(null)
   const target=state.taskNoticeNavigation
   useEffect(()=>{
@@ -12,7 +12,7 @@ export function TaskProgressNotices({state,run,visit}){
     // regular task navigation; this never clicks/executes an approval.
     void visit({id:target.id,runId:target.runId,approvalId:target.approvalId})
   },[state.taskNotifications,state.active,target?.nonce])
-  const rows=state.taskNotifications===true&&Array.isArray(state.taskNotices)?state.taskNotices.slice(-3):[]
+  const rows=state.taskNotifications===true&&Array.isArray(state.taskNotices)?state.taskNotices.filter(n=>!visibleApproval||!n.currentApproval).slice(-3):[]
   const studio=state.taskNotifications===true&&Array.isArray(state.studioNotices)?state.studioNotices.filter(n=>['completed','failed','unknown','cancelled'].includes(n.phase)).slice(-3):[]
   // Background jobs have their own terminal receipts. Keep one popup stack, no focus
   // or session selection, and avoid duplicate progress indicators.
@@ -27,7 +27,7 @@ export function TaskProgressNotices({state,run,visit}){
       </div>
     })}
     {rows.map(item=>{
-      const Icon=icons[item.kind]||Clock3
+      const Icon=icons[item.kind]||CircleAlert
       return <div key={item.id} data-task-notice={item.kind} className={'task-progress-notice '+item.kind}>
         <Icon aria-hidden="true"/>
         <div role="status" aria-live="polite" className="task-progress-note">{item.text}</div>

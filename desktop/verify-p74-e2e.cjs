@@ -18,8 +18,15 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
  const capture=async name=>fs.writeFileSync(path.join(evidence,name+'.png'),(await win.webContents.capturePage()).toPNG())
  let forceRestricted=false,catalogUnavailable=false,notBefore=0,deviceGrants=0
  const dKey=n=>'mba_'+String(n).repeat(26),grantKey=()=>phase==='device-allow'?dKey(72):dKey(71)
+ let releaseSearch,searchCount=0
  global.fetch=async(input,o={})=>{
-  const u=new URL(input?.url||input);assert.equal(u.origin,'https://api.manbo.cloud')
+  const u=new URL(input?.url||input)
+  if(phase.startsWith('research')&&u.origin==='https://api.github.com'){
+   searchCount++
+   await new Promise((resolve,reject)=>{releaseSearch=resolve;o.signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true})})
+   return Response.json({items:[{full_name:'example/public-repo',private:false,description:'synthetic source'}],incomplete_results:false,total_count:1})
+  }
+  assert.equal(u.origin,'https://api.manbo.cloud')
   if(u.pathname==='/api/agent/device'){assert.ok(phase.startsWith('device-'));return Response.json({device_code:'D'.repeat(52),user_code:'ABCDE23456',expires_in:600,interval:5})}
   if(u.pathname==='/api/agent/exchange'){assert.ok(phase.startsWith('device-'));assert.equal(JSON.parse(o.body).device,'D'.repeat(52));deviceGrants++;return Response.json({access_token:grantKey(),refresh_token:'F'.repeat(52),expires_in:1800,user_id:128,username:'Offline Fixture'})}
   if(u.pathname==='/api/pricing'&&catalogUnavailable)return new Response('',{status:503})
@@ -40,7 +47,7 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
   return Response.json({data:[{b64_json:png.toString('base64')}]})
  }
  dialog.showMessageBox=async()=>({response:0});dialog.showOpenDialog=async()=>({filePaths:[dir],canceled:false})
- async function send(prompt){const id=db.active,n=s().messages.length;await until(()=>js('(()=>{const e=document.querySelector(".composer textarea");if(!e||e.disabled||document.querySelector(".conversation-stage")?.dataset.dropSession!=='+J(id)+')return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+J(prompt)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'input '+prompt);await click('#send');await until(()=>s().messages.slice(n).some(m=>m.role==='user'&&m.text===prompt),'user message '+prompt)}
+ async function send(prompt,button='#send'){const id=db.active,n=s().messages.length;await until(()=>js('(()=>{const e=document.querySelector(".composer textarea");if(!e||e.disabled||document.querySelector(".conversation-stage")?.dataset.dropSession!=='+J(id)+')return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+J(prompt)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'input '+prompt);await click(button);await until(()=>s().messages.slice(n).some(m=>m.role==='user'&&m.text===prompt),'user message '+prompt)}
  const reply=(session,text)=>until(()=>session.messages.find(m=>m.role==='assistant'&&m.text===text&&m.runState==='succeeded')&&!state().tasks.some(x=>x.id===session.id),'finished '+text)
  async function grant(yes=true){await until(()=>state().approval?.kind==='image_studio','real image approval');assert.match(state().approval.detail,/gpt-image-2/);await click(yes?'#allow':'#deny')}
  const item=id=>all().find(r=>r.id===id)
@@ -50,6 +57,26 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
   const r=JSON.parse(fs.readFileSync(recFile,'utf8'));assert.equal(db.active,r.id);const owner=s();assert.equal(owner.native.data.info.id,r.native);assert.equal(calls.length,0)
   const row=owner.backgroundRuns.find(x=>x.id===r.task);assert.equal(row.phase,r.phase);if(r.event)assert.equal(row.eventState,r.event)
   const before=owner.messages.length;await delay(1800);assert.equal(owner.messages.length,before);assert.equal(calls.length,0);assert.equal((owner.studioImages||[]).length,r.artifactN);mark('Cold encrypted reopen: state stable, no image POST or model summary replay')
+  if(phase==='team-reopen'){
+   assert.equal(row.phase,'completed')
+   assert.equal(owner.messages[1].team[0].result,'P745_REPORT_ONE')
+   assert.equal(owner.messages[1].team[1].result,'P745_REPORT_TWO')
+   assert.equal(owner.backgroundRuns[1].phase,'cancelled')
+  }
+  if(phase==='research-reopen'){
+   assert.equal(row.phase,'completed');assert.equal(owner.backgroundRuns[1].phase,'cancelled')
+   assert.ok(owner.messages[1].sources.length);assert.equal(searchCount,0)
+   assert.ok(await js('!!document.querySelector(\'[data-bg-kind="research"][data-bg-phase="completed"]\')'))
+  }
+  if(phase==='realistic-rgba-reopen'){
+   assert.equal(owner.studioImages[0].favorite,true)
+   await click('#media-open');await click('.mg-tile')
+   await until(()=>js('!!document.querySelector(".mg-detail img")?.naturalWidth'),'reopened gallery')
+   await click('.mg-primary + button')
+   await until(()=>s()!==owner&&s().imageDraft?.length===1,'media new chat draft')
+   assert.equal(s().messages.length,0);assert.equal(calls.length,0)
+   mark('Persisted favorite and new conversation draft without sending')
+  }
   if(phase.startsWith('terminal-')){
    assert.ok(Array.isArray(studioNoticeRecords));assert.equal(studioNoticeRecords.length,0,'cold start falsely toasted prior receipt')
    assert.ok(state().studioTaskReceipts?.some(x=>x.id===row.id&&x.phase===row.phase),'cold projection missing persisted receipt')
@@ -60,13 +87,129 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
   await apply('login',key);await apply('folder');await apply('model',model);await apply('autoSessionTitles',false);await apply('imageStudioEnabled',true);await apply('imageStudioRefresh');await apply('imageStudioPreference','gpt-image-2');await apply('permission','full');assert.equal(state().permission.mode,'full')
   const owner=s(),originSid=owner.id
   const saveCold=(row,exp)=>fs.writeFileSync(recFile,J({id:owner.id,native:owner.native.data.info.id,task:row.id,phase:exp||row.phase,event:row.eventState,artifactN:(owner.studioImages||[]).length}))
-  if(phase==='slow'||phase==='switch'||phase==='realistic-rgb'||phase==='realistic-rgba'){
+  if(phase==='team-budget'){
+   for(let i=0;i<3;i++)fs.writeFileSync(path.join(dir,'fact'+i+'.txt'),'P745_READ_FACT '+i+'\n'+('已有证据，请核对。\n'.repeat(220)),{encoding:'utf8',flag:'wx'})
+   await apply('backgroundTeam',{text:'P745_BUDGET_LOOP',tasks:[{model,task:'Review facts'},{model,task:'Check boundaries'}]})
+   await until(()=>all()[0]?.phase!=='running','reports before quota')
+   const reports=owner.messages[1].team
+   assert.equal(all()[0].phase,'completed',J(reports))
+   for(const r of reports){
+    assert.equal(r.result,'P745_BUDGET_REPORT')
+    assert.ok(r.reads.length>=1&&r.budget.requests===r.reads.length+1&&r.budget.requests<=4&&r.budget.reserved<=64000)
+   }
+   mark('Repeated reads end with a tool-free report inside original limits',reports.map(r=>r.budget))
+  }else if(phase==='team'||phase==='team-routing'){
+   fs.writeFileSync(path.join(dir,'public.txt'),'P745_WORKSPACE_FACT',{encoding:'utf8',flag:'wx'})
+   const payload={text:'P745_TEAM_REQUEST',tasks:[{model,task:'P745_FIRST'},{model,task:'P745_SECOND'}]}
+   if(phase==='team-routing'){
+     payload.text='请告诉我 JavaScript 和 TypeScript 的区别。'
+     payload.tasks[0].task='请全面分析当前项目，各自独立完成分工，不要修改任何文件。'
+     payload.tasks[1].task=payload.text
+   }
+   await click('#team-mode');await click('#team-quick-manual');await click('#team-config-go')
+   for(const [i,t] of payload.tasks.entries()){
+     const sel='textarea[aria-label="助手 '+(i+1)+' 分工"]'
+     await until(()=>js('(()=>{const e=document.querySelector('+J(sel)+');if(!e)return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+J(t.task)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()'),'manual task input')
+   }
+   if(await js('!!document.querySelector("#team-config-apply")'))await click('#team-config-apply')
+   if(await js('!!document.querySelector("dialog.preferences[open]")'))await click('#settings-back')
+   await until(()=>js('document.querySelector(".manual-dispatch #send")?.innerText.includes("前台分工")&&document.querySelector("#background-team")?.innerText.includes("后台分工")'),'explicit choices')
+   await until(()=>js('document.querySelectorAll(".manual-assignments span").length===2&&[...document.querySelectorAll(".manual-options button")].every(e=>{const r=e.getBoundingClientRect();return r.width>60&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})'),'visible manual send options')
+   await delay(1200);await capture('manual-dispatch')
+   if(phase==='team-routing'){
+     await send(payload.text)
+     await reply(owner,'P745_SEPARATE_SUMMARY')
+     assert.equal(all().length,0)
+     assert.deepEqual(owner.messages[1].team.map(m=>m.result),['P745_PROJECT_REPORT','P745_LANGUAGE_REPORT'])
+     assert.deepEqual(owner.messages[1].team.map(m=>m.reads.length),[1,0])
+     await click('#team-mode');await click('#team-quick-manual')
+     await send(payload.text,'#background-team')
+     await until(()=>all()[0]?.phase==='completed','isolated background assignments')
+     assert.deepEqual(owner.messages[3].team.map(m=>m.result),['P745_PROJECT_REPORT','P745_LANGUAGE_REPORT'])
+     assert.deepEqual(owner.messages[3].team.map(m=>m.reads.length),[1,0])
+     mark('Duplicate main question excluded from sibling; both manual send paths verified')
+   }else{
+   await send(payload.text,'#background-team')
+   await until(()=>all()[0]?.kind==='team','team started')
+   const first=owner.backgroundRuns[0],answer=owner.messages[1]
+   assert.equal(first.kind,'team');assert.equal(first.phase,'running')
+   await assert.rejects(()=>apply('backgroundTeam',payload),/已有后台分工/)
+   await send('P74_OTHER_B');await reply(owner,'P74_REPLY_B')
+   assert.equal(first.phase,'running')
+   await apply('newChat');const other=s()
+   await until(()=>first.phase!=='running','background reports')
+   assert.equal(first.phase,'completed',J(answer.team))
+   assert.equal(other.messages.length,0);assert.equal(db.active,other.id)
+   assert.equal(answer.team[0].result,'P745_REPORT_ONE');assert.equal(answer.team[1].result,'P745_REPORT_TWO')
+   assert.deepEqual(answer.team.map(m=>m.budget?.requests),[2,1]);assert.deepEqual(answer.team.map(m=>m.reads.length),[1,0]);assert.equal(owner.messages.length,4)
+   await apply('select',originSid)
+   await until(()=>js("['P745_REPORT_ONE','P745_REPORT_TWO'].every(s=>document.querySelector('.tw-preview')?.innerText.includes(s))"),'saved report excerpts before expansion')
+   await click('.answer .tw-launch')
+   await until(()=>js('document.querySelector(".tw-report")?.innerText.includes("P745_REPORT_ONE")'),'assistant report shown')
+   await capture('team-report')
+   await apply('backgroundTeam',payload)
+   const second=owner.backgroundRuns[1]
+   await apply('stopAssistant',{turnId:second.originTurnId,index:0})
+   assert.equal(owner.messages.at(-1).team[0].status,'已停止')
+   assert.equal(owner.messages.at(-1).team[1].status,'分析中')
+   await click('[data-bg-kind="team"] [data-bg-stop]')
+   await until(()=>all()[1]?.phase==='cancelled','background team stop')
+   saveCold(first);mark('Two bounded read-only workers, concurrent foreground chat, origin delivery, member and batch stop')
+   }
+  }else if(phase==='research'){
+   await apply('imageStudioEnabled',false)
+   await send('/github sample','.research-send')
+   await until(()=>searchCount===1&&all()[0]?.kind==='research','background search')
+   const first=all()[0]
+   await send('P74_OTHER_B');await reply(owner,'P74_REPLY_B')
+   assert.equal(all()[0].phase,'running')
+   await apply('newChat');const other=s()
+   releaseSearch()
+   await until(()=>all()[0].phase==='completed','source delivered')
+   assert.ok(owner.messages[1].text.includes('example/public-repo'));assert.ok(owner.messages[1].sources.length)
+   assert.equal(owner.messages.length,4);assert.equal(other.messages.length,0);assert.equal(db.active,other.id)
+   await apply('select',originSid)
+   await send('/github second','.research-send')
+   await until(()=>searchCount===2,'second lookup')
+   await click('[data-bg-kind="research"] [data-bg-stop]')
+   await until(()=>all()[1].phase==='cancelled','search cancellation')
+   assert.equal(searchCount,2);assert.equal(calls.length,0);saveCold(owner.backgroundRuns.find(r=>r.id===first.id))
+   mark('Search runs beside same-session SDK chat, returns to origin and stops independently')
+  }else if(phase==='slow'||phase==='switch'||phase==='realistic-rgb'||phase==='realistic-rgba'){
    notBefore=realistic?(phase==='realistic-rgb'?95000:1600):phase==='slow'?90000:1200;await send('P74_IMAGE_MODEL_SLOW');assert.equal(calls.length,0);await grant();await until(()=>calls.length===1,'first mock HTTPS submission');const row=await until(()=>all().find(x=>x.source==='model'&&x.phase==='running'),'model requested background');await reply(owner,'P74_ORIGIN_RETURN');assert.equal(calls[0].done,false)
    await send('P74_FOLLOW_A_1');await reply(owner,'P74_REPLY_A_1');await send('P74_FOLLOW_A_2');await reply(owner,'P74_REPLY_A_2');mark('Original SDK turn released; same session accepted two UI turns while image still in flight')
    await apply('newChat');const other=s();assert.notEqual(other.id,originSid);await apply('model',model);await send('P74_OTHER_B');await reply(other,'P74_REPLY_B');mark('Session B received independent native answer during A image')
    calls[0].release();await until(()=>item(row.id)?.eventState==='delivered','summary delivered to A',130000)
    assert.equal(db.active,other.id);assert.equal(item(row.id).unread,true);assert.equal(other.messages.filter(m=>m.backgroundEventId).length,0);assert.equal((other.studioImages||[]).length,0);const sv=owner.studioImages;assert.equal(sv.length,1);assert.equal(sv[0].turnId,row.originTurnId);assert.equal(sv[0].callId,row.toolCallId);assert.equal(owner.messages.filter(m=>m.role==='user').length,3);assert.equal(owner.messages.filter(m=>m.backgroundEventId&&m.text==='P74_SUMMARY_COMPLETED').length,1);assert.equal(calls.length,1);assert.ok(calls[0].finish-calls[0].start>=notBefore)
-   await capture('inactive-b');await apply('select',originSid);await until(()=>js('(()=>{const fig=document.querySelector(".studio-chat-image");if(!fig)return false;fig.scrollIntoView({block:"center"});return true})()'),'origin image card visible');try{await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'native result rendered from original message',12000)}catch(e){fs.writeFileSync(path.join(evidence,phase+'-render.json'),J({studio:state().studioArtifacts,rows:owner.backgroundRuns?.map(r=>[r.phase,r.artifactVersion]),origin:owner.messages.find(m=>m.role==='assistant'&&m.turnId===row.originTurnId),dom:await js('({imgs:[...document.querySelectorAll(".studio-chat-image img")].map(i=>[i.naturalWidth,i.alt]),text:document.body.innerText.slice(-4000)})')}));throw e};if(realistic){assert.equal(await js('document.querySelector(".studio-chat-image img")?.naturalWidth'),1024);assert.deepEqual(Buffer.from(sv[0].data,'base64'),png);const out=path.join(dir,'large-exported.png');dialog.showSaveDialog=async()=>({filePath:out,canceled:false});await click('[data-studio-export]');await until(()=>fs.existsSync(out),'large PNG export');assert.deepEqual(fs.readFileSync(out),png);mark('1024x1024 PNG decoded/rendered, cleaned metadata and exact binary export',{bytes:png.length,jsonBytes:calls[0].responseBytes})};await capture('origin-a');saveCold(owner.backgroundRuns.find(x=>x.id===row.id));mark('Timed image settled exactly once into originating turn, unread A, no B focus switch, 1 synthetic summary on latest native snapshot',{delayMs:calls[0].finish-calls[0].start})
+   await capture('inactive-b')
+   assert.equal(sv[0].data,undefined);assert.ok(Number.isInteger(sv[0].media))
+   await click('#media-open')
+   await until(()=>js('(()=>{const c=document.querySelector(".mg-tile canvas:not([hidden])");return !!(c?.width&&c.clientWidth&&c.getContext("2d").getImageData(0,0,1,1).data[3])})()'),'gallery from inactive session')
+   // A hidden window can return the frame from before the first canvas paint.
+   await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true})
+   await delay(350);await capture('media-grid')
+   if(realistic){
+     const pos=await js('(()=>{const r=document.querySelector(".mg-tile canvas").getBoundingClientRect();return [(r.x+r.width/2)/innerWidth,(r.y+r.height/2)/innerHeight]})()')
+     const frame=require('electron').nativeImage.createFromPath(path.join(evidence,'media-grid.png'))
+     const {width,height}=frame.getSize(),pixels=frame.crop({x:Math.floor(pos[0]*width),y:Math.floor(pos[1]*height),width:16,height:16}).toBitmap()
+     assert.ok(new Set(pixels).size>10,'visible thumbnail pixels in captured gallery')
+   }
+   assert.ok(await js('document.querySelector(".mg-card").clientWidth<=250'))
+   await click('.mg-tile')
+   await until(()=>js('!!document.querySelector(".mg-detail img")?.naturalWidth'),'media full preview')
+   await click('.mg [title="收藏"]')
+   await until(()=>sv[0].favorite===true,'media favorite')
+   await delay(350);await capture('media-detail')
+   if(realistic){
+     await click('.mg-primary')
+     await until(()=>other.imageDraft?.length===1,'media attached to active chat')
+     assert.equal(db.active,other.id)
+     await until(()=>js('!!document.querySelector(".composer textarea")'),'conversation restored')
+     await click('#media-open');await click('.mg-tile')
+     await until(()=>js('!!document.querySelector(".mg-detail img")?.naturalWidth'),'gallery preview after attach')
+   }
+   await click('.mg-detail aside > button:last-child')
+   await until(()=>db.active===originSid,'media jump to original session');await until(()=>js('(()=>{const fig=document.querySelector(".studio-chat-image");if(!fig)return false;fig.scrollIntoView({block:"center"});return true})()'),'origin image card visible');try{await until(()=>js('!!document.querySelector(".studio-chat-image img")?.naturalWidth'),'native result rendered from original message',12000)}catch(e){fs.writeFileSync(path.join(evidence,phase+'-render.json'),J({studio:state().studioArtifacts,rows:owner.backgroundRuns?.map(r=>[r.phase,r.artifactVersion]),origin:owner.messages.find(m=>m.role==='assistant'&&m.turnId===row.originTurnId),dom:await js('({imgs:[...document.querySelectorAll(".studio-chat-image img")].map(i=>[i.naturalWidth,i.alt]),text:document.body.innerText.slice(-4000)})')}));throw e};if(realistic){assert.equal(await js('document.querySelector(".studio-chat-image img")?.naturalWidth'),1024);assert.deepEqual(require('./media-store.mjs').mediaBytes(db,sv[0]),png);const out=path.join(dir,'large-exported.png');dialog.showSaveDialog=async()=>({filePath:out,canceled:false});await click('[data-studio-export]');await until(()=>fs.existsSync(out),'large PNG export');assert.deepEqual(fs.readFileSync(out),png);mark('1024x1024 PNG decoded/rendered, cleaned metadata and exact binary export',{bytes:png.length,jsonBytes:calls[0].responseBytes})};await capture('origin-a');saveCold(owner.backgroundRuns.find(x=>x.id===row.id));mark('Timed image settled exactly once into originating turn, unread A, no B focus switch, 1 synthetic summary on latest native snapshot',{delayMs:calls[0].finish-calls[0].start})
   }else if(['accept','decline','ignore','race'].includes(phase)){
    await send('P74_IMAGE_FOREGROUND');await grant();await until(()=>calls.length===1,'single in-flight POST')
    const sug=await until(()=>suggest()[0],'system suggestion',25000);assert.equal(all().length,0);await until(()=>js('!!document.querySelector("[data-bg-accept]")'),'actual suggestion');mark('Live user choice appears only after original approved foreground request')
@@ -95,7 +238,7 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
    const ids=[];for(let i=1;i<=2;i++){const n=owner.messages.length;await send('P74_IMAGE_ORDER'+i);await grant();await until(()=>calls.length===i&&owner.messages.slice(n).some(m=>m.role==='assistant'&&m.runState==='succeeded'),'released origin '+i);ids.push(all().find(r=>!ids.includes(r.id)).id)}
    calls[1].release();await until(()=>item(ids[1])?.phase==='completed','second submitted task finished first');calls[0].release();calls[0].release();await until(()=>ids.every(id=>item(id)?.eventState==='delivered'),'independent completion events');assert.equal(calls.length,2);assert.equal(owner.studioImages.length,2);assert.equal(new Set(owner.studioImages.map(v=>v.turnId)).size,2);assert.equal(owner.messages.filter(m=>m.backgroundEventId).length,2);assert.equal(new Set(owner.messages.filter(m=>m.backgroundEventId).map(m=>m.backgroundEventId)).size,2);mark('Two paid requests returned in reverse order; two distinct origins, versions and completion summaries; no duplicate delivery')
   }else if(phase==='project'){
-   await send('P74_IMAGE_CHANGE_PROJECT');await grant();await until(()=>calls.length===1,'generated request');await reply(owner,'P74_ORIGIN_RETURN');const row=all()[0],dirB=dir+'-B';fs.mkdirSync(dirB,{recursive:true});dialog.showOpenDialog=async()=>({filePaths:[dirB],canceled:false});await apply('folder');const b=s();assert.notEqual(b.id,originSid);assert.notEqual(b.root,owner.root);calls[0].release();await until(()=>item(row.id)?.eventState==='delivered','original project result');assert.equal(db.active,b.id);assert.equal((b.studioImages||[]).length,0);assert.equal(b.messages.filter(m=>m.backgroundEventId).length,0);assert.equal(owner.studioImages.length,1);assert.equal(calls.length,1);mark('Workspace switch created a new bound session; no old artifact or summary leaked into new project')
+   await send('P74_IMAGE_CHANGE_PROJECT');await grant();await until(()=>calls.length===1,'generated request');await reply(owner,'P74_ORIGIN_RETURN');const priorUsage=owner.contextUsage;assert.ok(priorUsage,'origin context exists');const row=all()[0],dirB=dir+'-B';fs.mkdirSync(dirB,{recursive:true});dialog.showOpenDialog=async()=>({filePaths:[dirB],canceled:false});await apply('folder');const b=s();assert.notEqual(b.id,originSid);assert.notEqual(b.root,owner.root);calls[0].release();await until(()=>item(row.id)?.eventState==='delivered'&&!state().tasks.some(t=>t.id===owner.id),'original project result');assert.notEqual(owner.contextUsage,priorUsage,'advanced summary must not retain stale origin context');assert.ok(owner.contextUsage?.at>=priorUsage.at);assert.equal(owner.contextLastAttempt?.providerInput,765);assert.equal(owner.contextLastAttempt?.providerOutput,17);assert.equal(owner.contextLastAttempt?.providerKind,'primary');assert.notEqual(b.contextUsage,owner.contextUsage);assert.equal(db.active,b.id);assert.equal((b.studioImages||[]).length,0);assert.equal(b.messages.filter(m=>m.backgroundEventId).length,0);assert.equal(owner.studioImages.length,1);assert.equal(calls.length,1);mark('Workspace switch created a new bound session; no old artifact or summary leaked into new project')
   }else if(phase==='compact'){
    await send('P74_IMAGE_COMPACT');await grant();await until(()=>calls.length===1,'generated request');await reply(owner,'P74_ORIGIN_RETURN');const row=all()[0],ctx=state().context;assert.ok(ctx.canCompact);await apply('contextCompact',{sessionId:originSid,model:owner.model,revision:ctx.revision});await until(()=>state().context.compaction?.outcome==='running','real SDK compact active');calls[0].release();await until(()=>item(row.id)?.phase==='completed','image during compaction');assert.equal(item(row.id)?.eventState,'pending');assert.equal(owner.messages.filter(m=>m.backgroundEventId).length,0);await until(()=>state().context.compaction?.outcome==='succeeded','compaction output');await until(()=>item(row.id)?.eventState==='delivered','event after compression');assert.equal(calls.length,1);assert.equal(owner.messages.filter(m=>m.backgroundEventId).length,1);mark('Image committed while actual native SDK compaction running; event waited for newly committed snapshot')
   }else if(phase==='artifact'){

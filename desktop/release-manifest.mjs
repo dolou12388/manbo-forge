@@ -3,6 +3,8 @@ import {readFileSync,createReadStream} from 'node:fs'
 import {load,JSON_SCHEMA} from 'js-yaml'
 import {validReleasePolicy,isEd25519Mode,isUpdateFixture,requiresAuthenticode,STABLE_UPDATE_FEED} from './release-policy.mjs'
 
+import {signedNoteLines} from './changelog-format.mjs'
+
 const marker='\n# MANBO-RELEASE-ED25519 '
 const MAX_MANIFEST=65536
 const MAX_INSTALLER=1200*1024*1024
@@ -93,7 +95,7 @@ export function parseVerifiedLatest(raw,policy){
   }
   if(f.blockMapSize!==undefined&&f.blockMapSize!==blockMaps[name+'.blockmap']?.size)throw Error('Blockmap size metadata mismatch')
   if(!blockMaps[name+'.blockmap'])throw Error('签名清单缺少当前差分文件')
-  return Object.freeze({version:m.version,file:Object.freeze({name,sha512:f.sha512,size:f.size,...(f.blockMapSize===undefined?{}:{blockMapSize:f.blockMapSize})}),blockMaps:Object.freeze(blockMaps),trust,targetPolicy})
+  return Object.freeze({version:m.version,releaseNotes:Object.freeze(signedNoteLines(m.version,m.releaseNotes)),file:Object.freeze({name,sha512:f.sha512,size:f.size,...(f.blockMapSize===undefined?{}:{blockMapSize:f.blockMapSize})}),blockMaps:Object.freeze(blockMaps),trust,targetPolicy})
 }
 export function signLatest(raw,privateKey){
   const unsigned=raw.at(-1)===10?raw:Buffer.concat([raw,Buffer.from('\n')])

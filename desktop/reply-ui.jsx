@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {Reply,CornerUpLeft,RotateCcw,X,AlertCircle,ChevronRight,FileText,LoaderCircle,Pencil} from 'lucide-react'
 import {messageTime} from './message-time.mjs'
 import {referenceBinding} from './prompt-references.mjs'
+import {compositionKey} from './composition-key.mjs'
 
 const roleLabel=role=>role==='assistant'?'Manbo':'你'
 const validTarget=(state,index)=>Number.isSafeInteger(index)&&index>=0?state.replyTargets?.[index]:null
@@ -62,10 +63,11 @@ export function MessageActions({message,index,target,onReply,retraction,onRetrac
   </div>
 }
 export function MessageEditor({edit,onChange,onCancel,onSubmit,onAppend,disabled,stale}){
-  const field=useRef(null)
-  useEffect(()=>{field.current?.focus();field.current?.setSelectionRange(edit.text.length,edit.text.length)},[])
+  const composing=useRef(false)
   return <div className="message-editor">
-    <textarea ref={field} rows={4} maxLength={24000} aria-label="修改问题" value={edit.text} onChange={e=>onChange(e.target.value)} disabled={edit.pending} onKeyDown={e=>{if(e.key==='Escape'&&!edit.pending){e.preventDefault();onCancel()}}}/>
+    <textarea rows={4} maxLength={24000} aria-label="修改问题" value={edit.text} onChange={e=>onChange(e.target.value)} disabled={edit.pending}
+      onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onBlur={()=>{composing.current=false}}
+      onKeyDown={e=>{if(e.key==='Escape'&&!edit.pending&&!e.repeat&&!compositionKey(e,composing.current)){e.preventDefault();onCancel()}}}/>
     {edit.mode==='append'&&<small>保留原消息、后续对话及原附件，仅将修改后的文字作为新消息发送。</small>}
     {stale&&<small role="status">会话状态已变化，请复制内容后重新选择原消息。</small>}
     {edit.error&&<small role="alert" className="reply-error">{edit.error}</small>}

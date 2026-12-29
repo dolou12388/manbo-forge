@@ -39,7 +39,7 @@ try {
             $fixture = Join-Path $env:TEMP ('manbo-node-tests-' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $fixture | Out-Null
             $stdout=Join-Path $fixture 'tests.tap'; $stderr=Join-Path $fixture 'tests.err'
-            $p=Start-Process -FilePath $electron -ArgumentList @('--test','--test-isolation=none','--test-concurrency=1','--test-reporter=tap','desktop/terminal-runtime.integration.mjs','desktop/terminal-job.integration.mjs','desktop/tools.integration.mjs','desktop/workspace-search.integration.mjs') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            $p=Start-Process -FilePath $electron -ArgumentList @('--test','--test-isolation=none','--test-concurrency=1','--test-reporter=tap','desktop/terminal-runtime.integration.mjs','desktop/verification-check.integration.mjs','desktop/terminal-job.integration.mjs','desktop/tools.integration.mjs','desktop/workspace-search.integration.mjs') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
             $null=$p.Handle
             if (!$p.WaitForExit(480000)) { $p.Kill(); throw "Native integration suite timed out; logs: $fixture" }
             $p.Refresh()
@@ -47,7 +47,7 @@ try {
             $tap=Get-Content -Encoding UTF8 -LiteralPath $stdout -Raw
             $total=[regex]::Match($tap,'(?m)^# tests (\d+)\s*$')
             $pass=[regex]::Match($tap,'(?m)^# pass (\d+)\s*$')
-            if ($p.ExitCode -ne 0 -or !$total.Success -or !$pass.Success -or [int]$total.Groups[1].Value -lt 21 -or $total.Groups[1].Value -ne $pass.Groups[1].Value -or $tap -notmatch '(?m)^# fail 0\s*$' -or $tap -notmatch '(?m)^# cancelled 0\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$') { throw "Native integration suite failed or produced an incomplete result; logs: $fixture" }
+            if ($p.ExitCode -ne 0 -or !$total.Success -or !$pass.Success -or [int]$total.Groups[1].Value -lt 22 -or $total.Groups[1].Value -ne $pass.Groups[1].Value -or $tap -notmatch '(?m)^# fail 0\s*$' -or $tap -notmatch '(?m)^# cancelled 0\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$') { throw "Native integration suite failed or produced an incomplete result; logs: $fixture" }
             $global:LASTEXITCODE=0
         } finally { $env:ELECTRON_RUN_AS_NODE=$oldRunAsNode }
     } else { & $bun run $Task }

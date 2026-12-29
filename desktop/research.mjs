@@ -1,5 +1,12 @@
 import {parseDocument,DomUtils} from 'htmlparser2'
 import {engines,engineId} from './search-engines.mjs'
+import {academicPlan,scholarlyLookup} from './academic-search.mjs'
+export function prepareModelSearch(name,args,secrets,provider,prompt){
+  const plan=prepareSearch(name,args.query,secrets,provider)
+  const result=academicPlan(plan,prompt,args.intent==='paper')
+  if(result.scholarly){prepareSearch('web_search',result.title,secrets,provider);prepareSearch('web_search',result.refined,secrets,provider)}
+  return result
+}
 export const searchNames=['web_search','github_lookup']
 import {REPO_NAME as repo,researchTarget,publicText,privateResearchText} from './research-sources.mjs'
 export function prepareSearch(name,query,secrets=[],provider){
@@ -81,10 +88,12 @@ async function get(url,signal,transport,accept){
 export async function lookup(plan,abort,transport=fetch,secrets=[]){
   const signal=AbortSignal.any([abort,AbortSignal.timeout(15000)])
   let body
-  try{body=await get(plan.url,signal,transport,plan.web?'text/html':'application/vnd.github+json')}
+  try{
+    if(plan.scholarly)return await scholarlyLookup(plan,signal,(url,s,accept)=>get(url,s,transport,accept),secrets)
+    body=await get(plan.url,signal,transport,plan.web?'text/html':'application/vnd.github+json')}
   catch(e){
     abort.throwIfAborted()
-    if(signal.aborted||e?.name==='TimeoutError')throw Error('检索超时 (timeout)，结果未核实；未换源重试')
+    if(signal.aborted||e?.name==='TimeoutError')throw Error(plan.scholarly?'学术检索超时 (timeout)，未继续请求':'检索超时 (timeout)，结果未核实；未换源重试')
     throw e
   }
   const data={checkedAt:new Date().toISOString()}

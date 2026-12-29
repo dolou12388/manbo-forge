@@ -6,7 +6,9 @@ import {reserveBuildOutput} from './build-output.mjs'
 import {copyUpgrader,copyNotices,copyClientApp} from './distribution-inputs.mjs'
 import {createRequire} from 'node:module'
 import {validDistributionPolicy,isInstallerFixture,BRAND_NAME,LEGACY_IDENTITY} from './release-policy.mjs'
+import {checkCatalog} from '../scripts/changelog-catalog.mjs'
 const require=createRequire(import.meta.url)
+checkCatalog()
 const rootVersion=JSON.parse(readFileSync('package.json','utf8')).version
 const installerStage=process.argv.includes('--installer-stage')
 const option=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1]}
@@ -53,6 +55,7 @@ if(packaging){
   if(['verify-artifacts.cjs','p72-artifacts-reopen','P72_ARTIFACTS_OK'].some(marker=>bundle.includes(marker)))throw Error('Artifact acceptance fixture leaked into production')
   if(['verify-p70-notifications.cjs','P70 NOTIFICATIONS ACCEPTANCE OK','P70 NOTIFICATIONS REOPEN ACCEPTANCE OK','p70-notifications-reopen'].some(marker=>bundle.includes(marker)))throw Error('Task-notification acceptance fixture leaked into production')
   if(['verify-p69-delete.cjs','P69 DELETE ACCEPTANCE OK','P69 DELETE REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Deletion acceptance fixture leaked into production')
+  if(['verify-guidance-pages.cjs','verify-guidance-pages-transport','GUIDANCE PAGES ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Paged-guidance acceptance fixture leaked into production')
   if(['verify-p693-references.cjs','P693 REFERENCES ACCEPTANCE OK','P693 REFERENCES REOPEN ACCEPTANCE OK'].some(marker=>bundle.includes(marker)))throw Error('Quick-reference acceptance fixture leaked into production')
   if(['verify-p70-graph.cjs','P70 GRAPH ACCEPTANCE OK','P70 GRAPH REOPEN ACCEPTANCE OK','p70-graph-reopen'].some(marker=>bundle.includes(marker)))throw Error('Advanced collaboration fixture leaked into production')
   if(['verify-p70-reply.cjs','P70 REPLY ACCEPTANCE OK','P70 REPLY REOPEN ACCEPTANCE OK','p70-reply-reopen'].some(marker=>bundle.includes(marker)))throw Error('Message-reply acceptance fixture leaked into production')
@@ -85,5 +88,3 @@ if(process.argv.includes('--package')){
   copyNotices(process.cwd(),path.join(dest,'resources/app'))
   console.log(path.resolve(exe))
 }
-
-

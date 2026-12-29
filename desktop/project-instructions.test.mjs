@@ -202,3 +202,20 @@ test('scope coverage distinguishes no instruction file from invalid target and d
   const missingRoot=collectProjectInstructions(path.join(root,'absent'))
   expect(missingRoot.invalidTarget).toBe(true);expect(missingRoot.scopes).toEqual([])
 })
+
+test('32 KiB bound accepts a real-sized UTF-8 root document in full and includes its tail in model context',()=>{
+  const root=fixture(),tail='最终验收标记\n'
+  const seed='工作区说明：先阅读测试规范，再处理文件。\r\n'
+  const remaining=18907-Buffer.byteLength(tail),prefix=seed.repeat(Math.floor(remaining/Buffer.byteLength(seed)))
+  const body=prefix+'x'.repeat(remaining-Buffer.byteLength(prefix))+tail
+  put(root,'AGENTS.md',body)
+  const r=collectProjectInstructions(root)
+  expect(r.entries).toHaveLength(1);expect(r.issues).toEqual([]);expect(r.truncated).toBe(false)
+  expect(r.entries[0].bytes).toBe(18907);expect(r.entries[0].digest).toBe(sha(body))
+  const wire=JSON.parse(formatProjectInstructions(r,{strict:true}).split('\n').slice(1).join('\n'))
+  expect(wire.entries[0].text).toBe(body)
+  put(root,'AGENTS.md','a'.repeat(L.fileBytes+1))
+  const denied=collectProjectInstructions(root)
+  expect(denied.entries).toEqual([]);expect(denied.issues[0].message).toContain(String(L.fileBytes+1))
+  expect(denied.issues[0].message).toContain(String(L.fileBytes))
+})

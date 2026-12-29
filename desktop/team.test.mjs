@@ -1,6 +1,20 @@
 import {test,expect} from 'bun:test'
-import {planTeam,runAssistant,teamContext} from './team.mjs'
+import {planTeam,runAssistant,teamContext,manualAssignment} from './team.mjs'
 import {markInterrupted} from './runtime-state.mjs'
+test('manual assignments keep shared context subordinate and omit a sibling question from the child request',()=>{
+  const rows=[{task:'请全面分析当前项目，各自独立完成分工，不要修改任何文件。'},{task:'请告诉我 JavaScript 和 TypeScript 的区别。'}]
+  const first=manualAssignment(rows[0],rows,rows[1].task)
+  expect(first).not.toContain('JavaScript')
+  expect(first.endsWith(rows[0].task)).toBe(true)
+  expect(manualAssignment(rows[0],rows,'请告诉我 JAVASCRIPT 和 TypeScript 的区别?')).not.toContain('JAVASCRIPT')
+  expect(manualAssignment(rows[1],rows,rows[1].task).split('JavaScript')).toHaveLength(2)
+  const shared=manualAssignment(rows[0],rows,'优先查看桌面端')
+  expect(shared).toContain('优先查看桌面端')
+  expect(shared.endsWith(rows[0].task)).toBe(true)
+  const summary=teamContext(rows,undefined,true).text
+  expect(summary).toContain('分别汇总')
+  expect(summary).toContain('"workspaceReadAttempts":0')
+})
 const task={model:'demo',task:'review'}
 test('strict model, task size and concurrency limits',()=>{
   for(const tasks of [null,[],[task],[task,task,task],[task,{...task,model:'invalid'}],[task,{...task,task:' '}],[task,{...task,task:'x'.repeat(801)}]])
@@ -32,6 +46,8 @@ test('ignore other turns, cap output, strip secrets, exclude read logs from merg
   await f.receive({type:'complete',outcome:'succeeded',text:'sensitive'+'x'.repeat(9000)})
   await f.done
   expect(f.row.result.length).toBe(6000)
+  expect(f.row.result).toEndWith('[报告已截断]')
+  expect(teamContext([f.row]).text).toContain('[报告已截断]')
   expect(teamContext([f.row]).text).not.toMatch(/secret-path|sensitive/)
   expect(f.counts()).toEqual([1,1])
 })

@@ -46,7 +46,7 @@ const literal=p=>':(literal)'+p
 const protectedGlobs=['.git','.ssh','.gnupg','.aws','.azure','.kube','.npmrc','.pypirc','.netrc','.dockercfg','credentials','credentials.json','id_rsa','id_dsa','id_ecdsa','id_ed25519','.env*','.manbo','.manbo-*','*.pem','*.key','*.pfx','*.p12','*.ppk','*.kdbx']
 const excludes=protectedGlobs.flatMap(p=>[':(exclude,glob,icase)**/'+p,':(exclude,glob,icase)**/'+p+'/**'])
 
-function command(exe,root,args,signal,limit){
+function command(exe,root,args,signal,limit,probe=false){
   return new Promise((resolve,reject)=>{
     if(signal?.aborted){reject(signal.reason||Error('已取消'));return}
     let child,settled=false,bytes=0,parts=[],overflow=false,timer,stopped=''
@@ -64,8 +64,15 @@ function command(exe,root,args,signal,limit){
       finish(Error(reason))
     }
     const abort=()=>stop('已取消 Git 检查')
-    try{child=spawn(exe,[...safety,'-C',root,...args],{cwd:root,env:gitEnv(),windowsHide:true,stdio:['ignore','pipe','ignore']})}
+    // Only the root probe needs this fixed diagnostic. Do not expose or retain
+    // arbitrary Git stderr (paths/config may be private). A broken repo, unsafe
+    // ownership, missing executable, timeout and oversized output remain errors.
+    let diagnostic=''
+    try{child=spawn(exe,[...safety,'-C',root,...args],{cwd:root,env:probe?{...gitEnv(),LC_ALL:'C',LANGUAGE:'C'}:gitEnv(),windowsHide:true,stdio:['ignore','pipe',probe?'pipe':'ignore']})}
     catch{finish(Error('无法启动 Git'));return}
+    if(probe)child.stderr.on('data',chunk=>{
+      if(diagnostic!==null)diagnostic=diagnostic.length+chunk.length<=256?diagnostic+chunk.toString('latin1'):null
+    })
     child.stdout.on('data',chunk=>{
       if(settled)return
       const remain=limit-bytes
@@ -79,7 +86,7 @@ function command(exe,root,args,signal,limit){
       }else{parts.push(chunk);bytes+=chunk.length}
     })
     child.once('error',()=>finish(Error('无法启动 Git')))
-    child.once('close',code=>finish(null,{code,buffer:Buffer.concat(parts),overflow}))
+    child.once('close',code=>finish(null,{code,buffer:Buffer.concat(parts),overflow,noRepo:probe&&!bytes&&code===128&&diagnostic?.trimEnd()==='fatal: not a git repository (or any of the parent directories): .git'}))
     timer=setTimeout(()=>stop('Git 检查超时；请缩小目录范围'),timeoutMs)
     signal?.addEventListener('abort',abort,{once:true})
     if(signal?.aborted)abort()
@@ -139,7 +146,8 @@ export async function gitInspect(workspace,args={},signal){
   const selection=safePath(root,args.path??'.',{kind:'any',allowRoot:true,allowMissing:true})
   const selectedPath=selection.relative==='.'?'.':selection.relative
   const exe=gitExecutable(root)
-  const top=await command(exe,root,['rev-parse','--show-toplevel'],signal,8192)
+  const top=await command(exe,root,['rev-parse','--show-toplevel'],signal,8192,true)
+  if(top.noRepo)throw Object.assign(Error('当前工作区不在 Git 仓库内，无法取得 Git 差异'),{code:'FORGE_GIT_NO_REPOSITORY'})
   if(top.code!==0||top.overflow)throw Error('当前工作区不在可用的 Git 仓库中')
   const topRaw=utf8(top.buffer).trimEnd()
   let repo

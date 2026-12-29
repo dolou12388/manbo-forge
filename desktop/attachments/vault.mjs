@@ -82,7 +82,8 @@ export class ImageVault{
     if(this.#queued>=24||this.#held+reserve>limits.turnRaw)return Promise.reject(Error('图片处理正忙，请稍后重试'))
     this.#queued++;this.#held+=reserve
     const p=this.#tail.then(op).catch(e=>{throw Error(e instanceof VaultError?e.message:diskError)}).finally(()=>{this.#queued--;this.#held-=reserve})
-    this.#tail=p.catch(()=>{});return p
+    // A settled queue must not keep the last decrypted payload alive.
+    this.#tail=p.then(()=>{},()=>{});return p
   }
   async #open(scope,create=false){
     const tag=scopeTag(scope)

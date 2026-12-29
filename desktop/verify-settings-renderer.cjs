@@ -75,7 +75,7 @@ async function shot(name,selector,width){
   await click('#auto-session-titles');await until(()=>state.autoSessionTitles===false,'toggle title')
   await option('#search-engine','ddg');await until(()=>state.searchEngine==='ddg','change search')
   await option('#global-permission','full');await until(()=>state.permission.globalMode==='full','change permission')
-  assert.ok(await contains('.pref-content','费用'));assert.ok(await contains('.pref-content','搜索词'));assert.ok(await contains('.pref-content','批准'))
+  assert.ok(await contains('.pref-content','费用'));assert.ok(await contains('.pref-content','搜索词'));assert.equal(await js('document.querySelector("#global-permission").value'),'full');assert.deepEqual(await js('Array.from(document.querySelector("#global-permission").options).map(o=>o.value)'),['default','full']);assert.ok(await js('!!document.querySelector("#global-permission-note").textContent.trim()'))
   await click('#team-open');await click('#auto-enable');await until(()=>has('#auto-pool'),'auto roster')
   await option('#auto-limit','2');await click('#peer-collaboration');await until(()=>contains('.ar-peer-setting','6'),'peer cost')
   await shot('team-auto-1240','.ar-turn',1240)

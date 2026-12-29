@@ -98,6 +98,31 @@ function assertLocal(){assert.deepEqual(calls,[]);assert.deepEqual(network,[])}
     assert.ok(await js('document.body.scrollWidth<=innerWidth && document.querySelector(".feed").scrollWidth<=document.querySelector(".feed").clientWidth+1 && document.querySelector(".feed").getBoundingClientRect().bottom<=document.querySelector(".composer").getBoundingClientRect().top+1'))
     await capture('p67-2-citations-'+width)
   }
+  const web={id:'web',turnId:'turn-web',role:'assistant',text:[
+    '搜索摘录为 **15%**。[S1-aaaaaaaaaa]',
+    '对照示例：5% [S1-aaaaaaaaaa]，旧轮引用 [S1-bbbbbbbbbb]，无标识 [S1]。',
+    'DOI 10.1234/other [S1-aaaaaaaaaa]',
+    '仅有标题 [S2-cccccccccc]'
+  ].join('\n\n'),sources:[
+    source('turn-web','S1','Synthetic study',{kind:'web',citeAs:'S1-aaaaaaaaaa',site:'doi.org',url:'https://doi.org/10.1234/sample',excerpt:'Only 15% of participants returned.'}),
+    source('turn-web','S2','仅有检索标题',{kind:'web',citeAs:'S2-cccccccccc',site:'example.org',url:'https://example.org/study'})
+  ]}
+  state.sessions[0].messages=[web];state.sessions[0].messageCount=1;update()
+  await until(()=>js('document.querySelectorAll(".source-citation").length===4'),'scoped web results')
+  assert.equal(await js('document.querySelectorAll(".citation-unbound").length'),2)
+  assert.ok(await js('!document.querySelector(".source-citation").classList.contains("citation-review")'))
+  const prose=await js('document.querySelector(".message-text").innerText')
+  assert.match(prose,/比例/);assert.match(prose,/DOI 与来源链接不符/);assert.match(prose,/仅标题/)
+  assert.doesNotMatch(prose,/aaaaaaaaaa|bbbbbbbbbb|cccccccccc/)
+  await click('.source-citation')
+  await until(()=>js('document.activeElement?.dataset.source==="S1"'),'local web reference focus')
+  assert.match(await js('document.querySelector(".research-sources").innerText'),/未读取全文/)
+  await capture('web-evidence')
+  assertLocal()
+  // A source tag change with identical text invalidates the parsed binding.
+  web.sources[0].citeAs='S1-dddddddddd';update()
+  await until(()=>js('document.querySelectorAll(".source-citation").length===1'),'revoke stale scoped token')
+  assertLocal()
   // A model-authored URL remains a normal link, never a registered citation.
   state.sessions[0].messages=[second];state.sessions[0].messageCount=1;update()
   await until(()=>js('!!'+sel('.message-browser-link')),'normal hyperlink')

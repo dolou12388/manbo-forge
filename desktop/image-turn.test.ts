@@ -178,3 +178,25 @@ describe('P73 protocol-aware SSE completion',()=>{
    expect((await interrupted(req('after stop'))).status).toBe(400);expect(attempts).toBe(1)
  })
 })
+
+test('only a broker-marked exact rejection may release one transport barrier; duplicate input and later errors remain stopped',async()=>{
+ const request=(text:string)=>new Request('https://api.manbo.cloud/v1/chat/completions',{method:'POST',body:JSON.stringify({model:'fixture',messages:[{role:'user',content:text}]})})
+ const marked=Response.json({error:{code:'context_length_exceeded'}},{status:400})
+ const permitted=new WeakSet([marked])
+ let sent=0
+ const transport=guardUserImageTransport(async()=>{
+  sent++
+  return sent===1?marked:sent===2?new Response('summary'):Response.json({error:{code:'context_length_exceeded'}},{status:400})
+ },undefined,undefined,response=>permitted.delete(response))
+ expect((await transport(request('original'))).status).toBe(400)
+ expect((await transport(request('summary'))).status).toBe(200)
+ expect((await transport(request('resumed'))).status).toBe(400)
+ expect((await transport(request('retry'))).status).toBe(400)
+ expect(sent).toBe(3)
+ let duplicates=0
+ const first=Response.json({error:{code:'context_length_exceeded'}},{status:400})
+ const set=new WeakSet([first])
+ const isolated=guardUserImageTransport(async()=>{duplicates++;return first},undefined,undefined,response=>set.delete(response))
+ await isolated(request('same'));expect((await isolated(request('same'))).status).toBe(400)
+ expect(duplicates).toBe(1)
+})

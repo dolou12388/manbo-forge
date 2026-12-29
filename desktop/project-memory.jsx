@@ -20,8 +20,8 @@ function SourceField({draft,change,sourceOptions,initial,state,projectId,disable
     {!!sourceOptions.length&&<optgroup label="当前会话的已完成对话">{sourceOptions.map(o=><option value={o.id} key={o.id}>{o.label}</option>)}</optgroup>}
   </select></label>
 }
-function MemoryEditor({state,session,data,original,scope,close,run}) {
-  const [draft,setDraft]=useState(()=>({kind:original?.kind||'fact',title:original?.title||'',content:original?.content||'',source:{...(original?.source||{type:'manual'})}}))
+function MemoryEditor({state,session,data,original,suggestion,scope,close,run}) {
+  const [draft,setDraft]=useState(()=>suggestion?{...suggestion}:({kind:original?.kind||'fact',title:original?.title||'',content:original?.content||'',source:{...(original?.source||{type:'manual'})}}))
   const [pending,setPending]=useState(false),[error,setError]=useState('')
   const version=useRef(data.revision),inFlight=useRef(false),mounted=useRef(true),title=useRef(null)
   useEffect(()=>{mounted.current=true;title.current?.focus();return()=>{mounted.current=false}},[])
@@ -101,7 +101,13 @@ export function ProjectMemoryPanel({state,session,run}){
     {data.storageFault===true&&<p className="cm-note warn" role="status"><AlertCircle/>保存失败，项目记忆已暂停。</p>}
     {error&&<p className="cm-note warn" role="alert"><AlertCircle/>{error}</p>}
     {entries.length>=100&&<p className="cm-note">本项目已保存 100 条记忆。</p>}
-    {editor&&<MemoryEditor key={editor.entry?.id||'new'} state={state} session={session} data={data} original={editor.entry} scope={scope.current} close={closeEditor} run={run}/>}
+    {!editor&&sameScope&&data.enabled&&data.available&&!data.storageFault&&data.suggestions?.length>0&&<div className="memory-suggestions">
+      <small>来自本会话的记忆建议 · 确认后保存</small>
+      {data.suggestions.map(note=><button type="button" key={note.source.turnId} disabled={blocked} onClick={()=>{setConfirm(null);setError('');setEditor({suggestion:note})}}>
+        <span>{note.kind==='todo'?'待办':'决策'}</span><span>{note.content}</span><span>审阅</span>
+      </button>)}
+    </div>}
+    {editor&&<MemoryEditor suggestion={editor.suggestion} key={editor.entry?.id||'new'} state={state} session={session} data={data} original={editor.entry} scope={scope.current} close={closeEditor} run={run}/>}
     {sameScope&&data.available&&(entries.length?<div className="memory-list" ref={list}>{entries.map(entry=><MemoryRow key={entry.id} {...{entry,state,scope:scope.current,blocked:blocked||!!editor,edit,confirm,clear:()=>setConfirm(null),remove:id=>{setError('');setConfirm({id,revision:data.revision})},pending,mutate,revision:data.revision}}/>)}</div>:!editor&&<div className="memory-empty"><BookOpen/>还没有项目记忆</div>)}
   </section>
 }

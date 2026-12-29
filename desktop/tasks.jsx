@@ -1,3 +1,4 @@
+import {memberPreview} from './thread-index.mjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {Activity,ShieldCheck,ChevronRight,X,Clock3,CheckCircle2,CircleAlert,LoaderCircle,GitBranch,Square,CalendarClock} from 'lucide-react'
 import {backgroundRows,activeBackground} from './background-view.jsx'
@@ -53,9 +54,9 @@ export function TaskCenter({state,tab,choose,close,visit,run,renderBackground}){
   </dialog>
 }
 function TeamIcon({status}){
-  const Icon=status==='分析中'||status==='进行中'||status==='汇总中'?LoaderCircle:
+  const Icon=status==='待保存'||status==='分析中'||status==='进行中'||status==='汇总中'?LoaderCircle:
     status==='已完成'?CheckCircle2:status==='等待中'?Clock3:
-    ['失败','超时','已拦截','已中断','文件冲突','预算已达','依赖未完成'].includes(status)?CircleAlert:Square
+    ['未保存','失败','超时','已拦截','已中断','文件冲突','预算已达','依赖未完成'].includes(status)?CircleAlert:Square
   return <Icon aria-hidden="true" className={Icon===LoaderCircle?'spin':''}/>
 }
 
@@ -110,8 +111,8 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGrap
     requestAnimationFrame(()=>{target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'})})
   }
   function navigate(e,i){
-    const ids=[-1,...(peers?[-2]:[]),...rows.map((_,n)=>n)],pos=ids.indexOf(i)
-    const next=e.key==='Home'?-1:e.key==='End'?ids.at(-1):
+    const ids=[...(answer?.backgroundTeamId?[]:[-1]),...(peers?[-2]:[]),...rows.map((_,n)=>n)],pos=ids.indexOf(i)
+    const next=e.key==='Home'?ids[0]:e.key==='End'?ids.at(-1):
       ['ArrowDown','ArrowRight'].includes(e.key)?ids[(pos+1)%ids.length]:
       ['ArrowUp','ArrowLeft'].includes(e.key)?ids[(pos+ids.length-1)%ids.length]:null
     if(next===null)return
@@ -124,14 +125,20 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGrap
       {i===-2?<MessagesSquare aria-hidden="true"/>:i<0?<GitBranch aria-hidden="true"/>:<TeamIcon status={status}/>}
       <span className="tw-name">{name}</span><span className="tw-status">{status}</span>
     </button>)
-  return <details className="team-progress tw-shell" open={open}>
+  const preview=answer?.backgroundTeamId&&!live&&!open&&done>0&&!rows.some(r=>['分析中','等待中','待保存'].includes(r.status))
+  return <>
+    {preview&&<section className="tw-preview" aria-label="后台分工报告摘录">
+      <strong>报告摘录</strong>
+      {rows.map((r,i)=><p key={i}><b>{r.name||'助手 '+(i+1)}</b> {memberPreview(r)}</p>)}
+    </section>}
+    <details className="team-progress tw-shell" open={open}>
     <summary className="tw-launch" aria-expanded={open} onClick={e=>{e.preventDefault();toggle()}}>
       <GitBranch aria-hidden="true"/><strong>协同</strong><span className="tw-legend">{legend}</span>
       <ChevronRight aria-hidden="true" className="tw-chevron"/>
     </summary>
     {open&&<div className="tw-layout">
       <div className="tw-tabs" ref={tabs} role="tablist" aria-label="协同成员">
-        {branch(-1,'主 Agent',mainStatus)}
+        {!answer?.backgroundTeamId&&branch(-1,'主 Agent',mainStatus)}
         {peers&&branch(-2,'联调记录',peerStatus)}
         {rows.map((r,i)=>branch(i,(r.taskId?r.taskId+' · ':'')+r.name,r.status))}
       </div>
@@ -144,9 +151,11 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGrap
           {row.capability&&<p className="tw-capability">擅长：{row.capability}</p>}
           <h3>{row.task||row.name}</h3>
           {row.taskId&&<div className="tw-graph-meta"><span>{roleLabels[row.role]||row.role} · {row.taskId}</span>{row.dependsOn?.length>0&&<span>依赖 {row.dependsOn.join('、')}</span>}{row.reused&&<span>复用报告</span>}{row.writes?.length>0&&<small>拟改 · {row.writes.join('、')}</small>}{row.conflicts?.length>0&&<small className="tw-graph-conflict">冲突 · {row.conflicts.join('、')}</small>}{row.allocation&&<small>预算 {row.allocation.toLocaleString()} · 已报告 {row.budget?row.budget.providerTokens.toLocaleString():'未结算'} Token{row.budget?.unknownRequests?' · '+row.budget.unknownRequests+' 次用量未知':''}</small>}</div>}
+          {answer?.backgroundTeamId&&row.budget&&<p className="tw-capability">模型请求 {row.budget.requests} 次 · 本地预算已预留 {row.budget.reserved.toLocaleString()} / {row.allocation.toLocaleString()} Token · 服务端已报告 {row.budget.providerTokens.toLocaleString()} Token{row.budget.unknownRequests>0?'（另有 '+row.budget.unknownRequests+' 次用量未知）':''}</p>}
+          {!reads.length&&row.status==='已完成'&&<p className="tw-capability">本次未调用项目读取工具</p>}
           <MemberEvidence record={row.researchEvidence} sources={researchSources}/>
-          {row.result?<div className="tw-report-wrap"><h4>{peers?'最近一次报告':'报告'}</h4><p className="tw-report">{row.result}</p></div>:
-            <p className="tw-empty">{row.status==='分析中'?'分析中…':row.status==='等待中'?'等待开始':'未返回报告'}</p>}
+          {row.status==='预算已达'?<p className="tw-empty">本地预算不足，助手未提交报告。已发生的用量以服务端为准。</p>:row.result?<div className="tw-report-wrap"><h4>{peers?'最近一次报告':'报告'}</h4><p className="tw-report">{row.result}</p></div>:
+            <p className="tw-empty">{row.status==='分析中'?'分析中…':row.status==='等待中'?'等待开始':row.status==='待保存'?'正在保存分工结果…':row.status==='未保存'?'报告未保存，请核对用量。':'未返回报告'}</p>}
           <PeerRounds row={row}/>
           {reads.length>0&&<details className="tw-reads"><summary><ChevronRight/>只读操作 <b>{reads.length}</b></summary>
             <ol>{reads.map((r,i)=><li key={i}><details className="tw-read"><summary><span>{readNames[r.name]||r.name}</span><code>{readPreview(r)||r.name}</code></summary>
@@ -155,7 +164,7 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGrap
         </>}</>}
       </div>
     </div>}
-  </details>
+  </details></>
 }
 const roleLabels={design:'设计',implement:'实施方案',verify:'验证方案',review:'审查',analysis:'分析'}
 function GraphSummary({rows,graph,retry,live,answer}){

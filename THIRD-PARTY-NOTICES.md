@@ -8,6 +8,7 @@
 | `@opencode/sdk` | 2.6.7 | MIT | runtime | [LICENSE](third_party/opencode-2.6.7/LICENSE) |
 | `diff` | 10.0.1 | BSD-3-Clause | runtime | [LICENSE](third_party/diff-10.0.1/LICENSE) |
 | `electron-updater` | 6.8.12 | MIT | runtime | [LICENSE](third_party/electron-updater-6.8.12/LICENSE) |
+| `acorn` | 8.15.0 | MIT | verification script parser | [LICENSE](third_party/acorn-8.15.0/LICENSE) |
 | `htmlparser2` | 8.0.2 | MIT | runtime | [LICENSE](third_party/htmlparser2-8.0.2/LICENSE) |
 | `js-yaml` | 4.1.1 | MIT | runtime | [LICENSE](third_party/js-yaml-4.1.1/LICENSE) |
 | `lucide-react` | 1.96.0 | ISC | runtime | [LICENSE](third_party/lucide-react-1.96.0/LICENSE) |

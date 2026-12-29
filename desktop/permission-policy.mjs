@@ -1,5 +1,6 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import {matchesVerification} from './verification-check.mjs'
 import {managedTerminalMaximum} from './terminal-turn-deadline.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 
@@ -39,6 +40,19 @@ export function permissionScope(db,session){
 }
 export function samePermissionScope(a,b){
   return validScope(a)&&validScope(b)&&a.profile===b.profile&&a.projectId===b.projectId&&a.sessionId===b.sessionId&&equalPath(a.root,b.root)
+}
+
+// Keep all existing per-turn exceptions to auto-approval. Report the
+// concrete source rather than making the user guess which condition applied.
+export function manualTurnReason(j){
+  if(j.recoveryRun)return '上次任务中断，恢复期间的写入和命令需要重新确认'
+  if(j.imageTurn||j.documentTurn)return '本轮含'+(j.imageTurn&&j.documentTurn?'图片和文档':j.imageTurn?'图片':'文档')+'，需要确认本次操作'
+  if(j.referenceTurn)return '本轮引用了项目文件或目录，需要确认本次操作'
+  if(j.replyTurn)return '本轮引用了历史消息，需要确认本次操作'
+  if(j.externalInput)return '本轮已读取外部内容，需要确认本次操作'
+  if(j.answer?.team||j.graphMode)return '本轮涉及协同任务，需要确认本次操作'
+  if(j.answer?.autoLimit)return '本轮启用了自动协同，需要确认本次操作'
+  return ''
 }
 
 // Only the file broker can reach this classifier. It verifies the actual
@@ -125,9 +139,14 @@ function classifyShell(info,scope){
     if(current.path!==info.cwd)return manual('命令工作目录已变化')
   }catch{return manual('命令工作目录越界、受保护或经过链接')}
   if(info.detail!==info.detail.trim())return manual('命令包含额外空白或换行，必须确认')
+  if(matchesVerification(info,scope))return automatic('本轮已指定的只读验证 · Node 快照执行')
   if(/^Get-Location$/i.test(info.detail))return automatic('查询当前工作目录')
   try{if(routineCommand(info.detail,info.cwd))return automatic('已授权的常规项目命令')}catch{}
-  return manual('命令、项目脚本或参数超出常规开发范围，需要确认')
+  if(/^node(?:\.exe)? (?:check|verify|test)(?:[-_][a-z0-9]+){0,4}\.cjs$/i.test(info.detail))return manual('此脚本不在本轮已核对的前台只读验证范围内，请确认本次执行。')
+  if(/[|]/.test(info.detail))return manual('命令含管道符，完整访问无法确认每一步的影响。请核对管道两端的命令和输出去向。')
+  if(/[;\r\n]/.test(info.detail))return manual('命令包含分隔符或换行，请逐条核对执行内容。此次批准仅适用于这次调用。')
+  if(/[$`]/.test(info.detail))return manual('命令含变量或转义符，请核对实际展开的内容和目标路径。')
+  return manual('此命令或参数未列入完整访问的自动执行范围，请核对工作目录和操作内容。')
 }
 
 /** Decide whether an approval prepared and revalidated by the main broker

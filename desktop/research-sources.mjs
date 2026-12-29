@@ -1,6 +1,9 @@
 // The sole provenance writer is main's successful lookup branch. Never parse messages,
 // model prose, browser pages, tool logs, or assistant reports for registered IDs.
 import {isIP} from 'node:net'
+import {createHash} from 'node:crypto'
+import {checkedPaper} from './paper-record.mjs'
+import {evidenceFields} from './research-citations.mjs'
 
 export const MAX_SOURCES=12
 export const REPO_NAME=/^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i
@@ -116,7 +119,9 @@ function sanitizeRecord(r,secrets){
   }
   const out={kind,title,...dest,checkedAt}
   if(repo)out.repo=kind==='readme'?{fullName:repo.fullName}:repo
-  const excerpt=publicText(r.excerpt,320,secrets)
+  const paper=kind==='web'&&checkedPaper(r.paper,dest,(v,n)=>publicText(v,n,secrets))
+  if(paper)out.paper=paper
+  const excerpt=publicText(r.excerpt,paper?3200:320,secrets)
   if(excerpt)out.excerpt=excerpt
   if(kind==='repository'&&r.readmeUnavailable===true){
     out.readmeUnavailable=true
@@ -127,7 +132,13 @@ function sanitizeRecord(r,secrets){
 }
 function key(r){
   const target=r.url?(r.kind==='web'?r.url:r.url.toLowerCase()):r.site+'|'+r.title
-  return r.kind+'|'+target
+  return (r.paper?'paper:'+r.paper.registry:r.kind)+'|'+target
+}
+// The UI keeps compact local numbers. Web citations in new answers must
+// also identify this observation so old prose cannot bind to a reused S1.
+function webLabel(sessionId,turnId,id,fields){
+  const tag=createHash('sha256').update(JSON.stringify([sessionId,turnId,id,key(fields)])).digest('hex').slice(0,10)
+  return id+'-'+tag
 }
 // A read-on-start integrity pass for the encrypted assistant message. Invalid IDs
 // are never reassigned: an old textual reference must not suddenly link elsewhere.
@@ -138,6 +149,11 @@ export function checkedSourceFields(message,sessionId,secrets=[]){
   for(const r of message.sources.slice(0,MAX_SOURCES)){
     if(r?.sessionId!==sessionId||r?.turnId!==turnId||!/^S(?:[1-9]|1[0-2])$/.test(r?.id)||ids.has(r.id))continue
     const fields=sanitizeRecord(r,secrets);if(!fields||keys.has(key(fields)))continue
+    if(fields.kind==='web'&&r.titleChanged===true)fields.titleChanged=true
+    if(r.citeAs!==undefined){
+      if(fields.kind!=='web'||r.citeAs!==webLabel(sessionId,turnId,r.id,fields))continue
+      fields.citeAs=r.citeAs
+    }
     ids.add(r.id);keys.add(key(fields));sources.push({id:r.id,sessionId,turnId,...fields})
   }
   return sources.length?{sources,...(message.sourceOverflow===true||message.sources.length>MAX_SOURCES?{sourceOverflow:true}:{})}:{}
@@ -147,7 +163,7 @@ function lookupRecords(plan,data,secrets){
   if(!date(data?.checkedAt)||!Array.isArray(data.results))return rows
   const collect=raw=>{const r=sanitizeRecord(raw,secrets);if(r)rows.push(r)}
   for(const r of data.results.slice(0,6)){
-    if(plan.web)collect({kind:'web',title:r.title,url:r.url,site:r.site,excerpt:r.excerpt,checkedAt:data.checkedAt})
+    if(plan.web)collect({kind:'web',title:r.title,url:r.url,site:r.site,excerpt:r.excerpt,checkedAt:data.checkedAt,...(plan.scholarly?{paper:r.paper}:{})})
     else{
       const repo={fullName:r.title,stars:r.stars,language:r.language,license:r.license,archived:r.archived,created:r.created,pushed:r.pushed}
       if(plan.exact&&(typeof r.title!=='string'||r.title.toLowerCase()!==plan.q.toLowerCase()))continue
@@ -167,10 +183,16 @@ export function addLookupSources(message,sessionId,plan,data,secrets=[]){
     if(index!==undefined){
       // Keep the first observed value for a given stable ID; prior references KEEP
       // their exact observation and timestamp. Different target/type gets its own ID.
+      const previous=sources[index]
+      if(r.kind==='web'&&r.url&&r.title!==previous.title){
+        sources[index]={...previous,titleChanged:true}
+      }
       return
     }
     if(next>MAX_SOURCES){overflow=true;return}
-    keys.set(k,sources.length);sources.push({id:'S'+next++,sessionId,turnId:message.turnId,...r})
+    const id='S'+next++
+    if(r.kind==='web')r.citeAs=webLabel(sessionId,message.turnId,id,r)
+    keys.set(k,sources.length);sources.push({id,sessionId,turnId:message.turnId,...r})
   }
   for(const r of lookupRecords(plan,data,secrets))append(r)
   return sources.length?{sources,...(overflow?{sourceOverflow:true}:{})}:{}
@@ -194,7 +216,7 @@ export function registerLookup(message,sessionId,plan,data,secrets=[]){
     const repeated=existing.some(s=>s.id===record.id)
     // For duplicate source only retain the prior observation, not fresh metrics
     // matched to a stale ID. History may contain original bounded README text.
-    records.push({...record,...(repeated?{observation:'retained-first'}:
+    records.push({...record,...evidenceFields(record),...(repeated?{observation:'retained-first'}:
       record.kind==='readme'?{readmeExcerpt:publicText(data.readme,8000,secrets),readmeBounded:true}:{})})
   }
   const candidates=lookupRecords(plan,data,secrets).filter(r=>r.kind==='candidate')
@@ -205,7 +227,8 @@ export function registerLookup(message,sessionId,plan,data,secrets=[]){
   const candidateChoice=!plan.web&&!plan.exact&&(candidateCount>1||data.incomplete!==false||unregistered>0)
   const uniqueCandidate=!candidateChoice&&candidateCount===1&&registeredCandidates.length===1?registeredCandidates[0].repo.fullName:undefined
   const payload={turnId:message.turnId,materials:records,onlyCurrentTurn:true,
-    lookup:plan.web?'web-snippets':plan.exact?'exact-repository':'candidates',
+    lookup:plan.scholarly?'academic-records':plan.web?'web-snippets':plan.exact?'exact-repository':'candidates',
+    ...(plan.scholarly?{queryCount:data.academicQueries,...(data.fallbackUnavailable?{fallbackUnavailable:true}:{}),titleMatches:records.filter(r=>r.paper?.match==='title-match').length,note:'Candidates are not verified target matches. Registry title and authors are as deposited. Compare author, version, year and identifier; do not merge ambiguous works. Abstract text is not full text.'}:{}),
     ...(data.engine?{engine:data.engine}:{}),...(data.incomplete?{incomplete:true}:{}),
     ...(!plan.web&&!plan.exact?{candidateCount,registeredCandidateCount:registeredCandidates.length,
       ...(Number.isSafeInteger(data.totalCandidates)&&data.totalCandidates>=0?{totalCandidates:data.totalCandidates}:{})}:{}),

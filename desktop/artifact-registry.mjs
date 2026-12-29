@@ -2,6 +2,7 @@
 // This index joins the broker's tool links to its scoped, applied write journal.
 // An explicit native file pick is a separate, in-memory capability, not evidence
 // that the agent generated that file. No directory enumeration takes place.
+import {mediaBytes} from './media-store.mjs'
 import {studioReservations,hiddenStudioVersion} from './background-jobs.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -212,7 +213,7 @@ function derive(db,s,sc,known){
   }
   return {groups:[...groups.values()].reverse(),truncated}
 }
-// P73 images live in the encrypted session, never at a model-selected path.
+// The encrypted session owns each version. Pixels can be inline or in the media store.
 // Only an approved broker result in the original authenticated turn can surface.
 // The ordinary workspace write journal and its size/undo limits remain unchanged.
 function studioScope(db,s,completedRead=false,background=false){
@@ -221,8 +222,9 @@ function studioScope(db,s,completedRead=false,background=false){
     /^(?:user-[1-9]\d{0,15}|key-[a-f0-9]{64})$/.test(db.profile)&&db.profile===(db.account?'user-'+db.account.id:keyProfile(db.key)))
   return {key:token('studio-rootless-v1',db.profile,s.id)}
 }
-const studioBook=s=>Array.isArray(s.studioImages)&&s.studioImages.length<=64?s.studioImages:[]
-const validImageEntry=(r,sc)=>r?.v===1&&r.scope===sc.key&&isId(r.id)&&isId(r.versionId)&&isId(r.sha256)&&isUUID(r.turnId)&&Number.isSafeInteger(r.number)&&r.number>=1&&r.number<=64&&Number.isSafeInteger(r.callId)&&r.callId>=0&&Number.isSafeInteger(r.size)&&r.size>0&&r.size<=6*1024*1024&&typeof r.data==='string'&&r.data.length===4*Math.ceil(r.size/3)
+export const studioVersionLimit=64
+const studioBook=s=>Array.isArray(s.studioImages)&&s.studioImages.length<=studioVersionLimit?s.studioImages:[]
+const validImageEntry=(r,sc)=>r?.v===1&&r.scope===sc.key&&isId(r.id)&&isId(r.versionId)&&isId(r.sha256)&&isUUID(r.turnId)&&Number.isSafeInteger(r.number)&&r.number>=1&&r.number<=studioVersionLimit&&Number.isSafeInteger(r.callId)&&r.callId>=0&&Number.isSafeInteger(r.size)&&r.size>0&&r.size<=6*1024*1024&&((typeof r.data==='string'&&r.data.length===4*Math.ceil(r.size/3))||(r.data===undefined&&Number.isSafeInteger(r.media)&&r.media>=0))
 function studioGroups(s,sc){
   if(!Array.isArray(s.messages)||s.messages.length>L.messages)return []
   const valid=new Set();let scanned=0
@@ -249,7 +251,7 @@ export function studioCapacity(db,s,reservation){
   const held=studioReservations(db,s,reservation)
   const n=studioBook(s).reduce((a,x)=>a+(x?.data?.length||0),0)
   const total=[db,...Object.values(db.profiles||{})].reduce((sum,b)=>sum+(b.sessions||[]).reduce((v,x)=>v+studioBook(x).reduce((a,r)=>a+(r?.data?.length||0),0),0),0)
-  must(n+held.session*8*1024*1024<=16*1024*1024&&total+held.global*8*1024*1024<=56*1024*1024&&studioBook(s).length+held.session<64)
+  must(n+held.session*8*1024*1024<=16*1024*1024&&total+held.global*8*1024*1024<=56*1024*1024&&studioBook(s).length+held.session<studioVersionLimit)
 }
 // Renderer receives only trusted, immutable version selectors bound to the
 // originating completed tool turn. Pixels remain in the artifact broker.
@@ -347,7 +349,7 @@ export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
     must(record(request)&&Object.keys(request).length===2&&isId(request.id)&&isId(request.versionId))
     const sc=studioScope(db,s,true),known=knownSecrets(db,secrets)
     const studio=studioHit(s,sc,request)
-    if(studio){const {g,r}=studio,bytes=Buffer.from(r.data,'base64');must(bytes.length===r.size&&bytes.toString('base64')===r.data&&sha(bytes)===r.sha256);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
+    if(studio){const {g,r}=studio,bytes=mediaBytes(db,r);checkContent(bytes,g,known);rememberVerified(s,r.versionId,known);return {id:g.id,path:g.path,name:g.name,format:'png',kind:'image',source:'studio',versionId:r.versionId,bytes,sha256:r.sha256}}
     must(s.root&&!s.recovery?.length)
     for(const h of pickedList(picked)){
       if(h?.id!==request.id)continue

@@ -298,3 +298,229 @@ test('obvious private-key and live-token shaped synthetic references are refused
   put(f.project,'AGENTS.md','-----BEGIN RSA PRIVATE KEY-----\nSYNTHETIC')
   expect(()=>turn(s,discoverGuidance(f.global,f.project)).prepare()).toThrow(/疑似包含私钥或凭证材料/)
 })
+test('cached incomplete root review never releases terminal or mutation and avoids repeatedly loading same issue',async()=>{
+  const f=fixture(),s=session(f.project)
+  const bad=path.join(f.project,'AGENTS.md')
+  put(f.project,'AGENTS.md','a'.repeat(512*1024+1))
+  const t=turn(s,discoverGuidance(f.global,f.project))
+  const initial=textOfContexts(t.prepare())
+  expect(initial).toContain('524289');expect(initial).toContain('524288')
+  const used=t.usedBytes
+  let approved=0
+  const runWrite=async()=>{
+    const args={path:'target.txt',content:'fixture-only'}
+    const r=t.beforeWorkspace('write_file',args,true)
+    if(r.blocked)return r
+    const {execute}=await import('./tools.mjs')
+    await execute(f.project,'write_file',args,async()=>{approved++;return true},new AbortController().signal,{checkpoint:()=>true})
+    return r
+  }
+  const r1=await runWrite(),r2=await runWrite()
+  expect(r1.incomplete).toBe(true);expect(r2.blocked).toBe(true);expect(r2.issueSummary).toContain('524289')
+  expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true).blocked).toBe(true)
+  expect(t.usedBytes).toBe(used);expect(approved).toBe(0);expect(fs.existsSync(path.join(f.project,'target.txt'))).toBe(false)
+  // Once valid content is available, it must be delivered before consent.
+  const rootBody='工作区规则。'.repeat(1800)+'完整末尾'
+  fs.writeFileSync(bad,rootBody,'utf8')
+  const restored=await runWrite()
+  expect(restored.blocked).toBe(true);expect(restored.incomplete).toBeUndefined();expect(restored.text).toContain('完整末尾')
+  expect(approved).toBe(0)
+  expect((await runWrite()).blocked).toBe(false)
+  expect(approved).toBe(1);expect(fs.readFileSync(path.join(f.project,'target.txt'),'utf8')).toBe('fixture-only')
+})
+
+test('non-truncated unreadable root or nested instruction remains incomplete until safely readable or removed',()=>{
+  const f=fixture(),s=session(f.project)
+  put(f.project,'AGENTS.md',Buffer.from([0xff,0x00]))
+  const t=turn(s,discoverGuidance(f.global,f.project))
+  t.prepare()
+  for(let i=0;i<3;i++)expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true)).toMatchObject({blocked:true,incomplete:true})
+  put(f.project,'AGENTS.md','ROOT')
+  expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true)).toMatchObject({blocked:true})
+  expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true)).toEqual({text:'',blocked:false})
+  put(f.project,'nested/AGENTS.md',Buffer.from([0x41,0x00]))
+  const target={path:'nested/file.txt'}
+  expect(t.beforeWorkspace('write_file',target,true)).toMatchObject({blocked:true,incomplete:true})
+  expect(t.beforeWorkspace('write_file',target,true)).toMatchObject({blocked:true,incomplete:true})
+  fs.unlinkSync(path.join(f.project,'nested/AGENTS.md'))
+  expect(t.beforeWorkspace('write_file',target,true)).toMatchObject({blocked:true})
+  expect(t.beforeWorkspace('write_file',target,true)).toEqual({text:'',blocked:false})
+})
+
+test('multiple valid instruction files over total or encoded budget cannot release targeted tools via cached partial review',()=>{
+  const f=fixture(),s=session(f.project)
+  put(f.project,'AGENTS.md','a'.repeat(30*1024))
+  put(f.project,'nested/AGENTS.md','b'.repeat(40*1024))
+  const t=turn(s,discoverGuidance(f.global,f.project));t.prepare()
+  const target={path:'nested/create.txt'}
+  const a=t.beforeWorkspace('write_file',target,true)
+  expect(a).toMatchObject({blocked:true,incomplete:true})
+  expect(a.issueSummary).toContain('65536');expect(a.issueSummary).toContain('40960')
+  expect(a.text).not.toContain('a'.repeat(100));const used=t.usedBytes
+  expect(t.beforeWorkspace('write_file',target,true)).toMatchObject({blocked:true,incomplete:true})
+  expect(t.usedBytes).toBe(used)
+  put(f.project,'nested/AGENTS.md','\\'.repeat(20*1024))
+  const b=t.beforeWorkspace('write_file',target,true)
+  expect(b.blocked).toBe(true);expect(b.incomplete).toBe(true);expect(b.issueSummary).toContain('不能在本轮剩余指导或模型上下文预算内完整分页装入')
+  expect(t.beforeWorkspace('write_file',target,true)).toMatchObject({blocked:true,incomplete:true})
+})
+
+const guidanceJSON=text=>JSON.parse(text.split('\n')[1])
+function pageNext(t,cursor){return guidanceJSON(t.tool('project_instructions',cursor).text)}
+test('large root body loads in order, no write approval until every UTF-8 page is admitted',async()=>{
+  const f=fixture(),s=session(f.project)
+  const rootBody='a'.repeat(12*1024-1)+'边界🌏'+('规则内容。'.repeat(2200))+'实际文件尾'
+  expect(Buffer.byteLength(rootBody)).toBeGreaterThan(32*1024)
+  expect(Buffer.byteLength(rootBody)).toBeLessThan(48*1024)
+  put(f.project,'AGENTS.md',rootBody)
+  const t=turn(s,discoverGuidance(f.global,f.project))
+  const initial=guidanceJSON(textOfContexts(t.prepare())),pending=initial.pages[0]
+  expect(initial.entries).toEqual([]);expect(pending.relative).toBe('AGENTS.md');expect(pending.readPages).toBe(0)
+  expect(t.provenance().instructionUses).toEqual([])
+  const args={path:'output.txt',content:'fixture-output'}
+  let approvals=0
+  const maybeWrite=async()=>{
+    const r=t.beforeWorkspace('write_file',args,true)
+    if(!r.blocked){
+      const {execute}=await import('./tools.mjs')
+      await execute(f.project,'write_file',args,async()=>{approvals++;return true},new AbortController().signal,{checkpoint:()=>true})
+    }
+    return r
+  }
+  const firstCursor=pending.next
+  const before=await maybeWrite();expect(before).toMatchObject({blocked:true,hasPages:true})
+  const spent=t.usedBytes
+  expect((await maybeWrite()).blocked).toBe(true);expect(t.usedBytes).toBe(spent)
+  expect(()=>pageNext(t,{path:'.',cursor:'00000000-0000-4000-8000-000000000001'})).toThrow(/游标/)
+  expect(()=>pageNext(t,{path:'not-the-scope',cursor:firstCursor.cursor})).toThrow(/游标/)
+  expect(()=>t.tool('project_instructions',{...firstCursor,page:2})).toThrow(/仅接受/)
+  const other=turn(s,discoverGuidance(f.global,f.project));other.prepare()
+  expect(()=>pageNext(other,firstCursor)).toThrow(/游标/)
+  let next=firstCursor,i=0,parts=[]
+  while(next){
+    const consumed=next,r=pageNext(t,next);i++;parts.push(r.text)
+    expect(r.page).toBe(i);expect(r.pageCount).toBe(pending.pageCount)
+    expect(Buffer.byteLength(JSON.stringify(r.text))-2).toBeLessThanOrEqual(12*1024)
+    expect(()=>pageNext(t,consumed)).toThrow(/游标/)
+    if(r.complete){expect(r.next).toBeNull();expect(t.provenance().instructionUses).toHaveLength(1)}
+    else {
+      expect(r.next.cursor).not.toBe(consumed.cursor);expect((await maybeWrite()).blocked).toBe(true)
+      expect(t.provenance().instructionUses).toEqual([])
+      expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true).blocked).toBe(true)
+    }
+    next=r.next
+  }
+  expect(parts.join('')).toBe(rootBody);expect(approvals).toBe(0);expect(fs.existsSync(path.join(f.project,'output.txt'))).toBe(false)
+  expect((await maybeWrite()).blocked).toBe(false);expect(approvals).toBe(1)
+  expect(fs.readFileSync(path.join(f.project,'output.txt'),'utf8')).toBe('fixture-output')
+  expect(t.usedBytes).toBeLessThanOrEqual(L.bytes)
+})
+
+test('targeted layered guidance and paging proof invalidate after mutation, mtime change or compaction',()=>{
+  const f=fixture(),s=session(f.project)
+  put(f.project,'AGENTS.md','ROOT-ONCE')
+  const body='分层指令'.repeat(3000)+'NESTED-TAIL'
+  put(f.project,'src/AGENTS.md',body);put(f.project,'sibling/AGENTS.md','SIBLING-SENTINEL')
+  const t=turn(s,discoverGuidance(f.global,f.project))
+  const start=textOfContexts(t.prepare());expect(start).toContain('ROOT-ONCE');expect(start).not.toContain('NESTED-TAIL')
+  const target={path:'src/file.txt'},blocked=t.beforeWorkspace('write_file',target,true)
+  expect(blocked.blocked).toBe(true);expect(blocked.text).not.toContain('ROOT-ONCE');expect(blocked.text).not.toContain('SIBLING-SENTINEL')
+  const p=guidanceJSON(blocked.text).pages[0]
+  expect(p.scope).toBe('src');expect(p.next.path).toBe('src')
+  const result=pageNext(t,p.next)
+  const file=path.join(f.project,'src/AGENTS.md')
+  const originalStat=fs.statSync(file)
+  fs.utimesSync(file,originalStat.atime,new Date(originalStat.mtimeMs+5000))
+  expect(()=>pageNext(t,result.next)).toThrow(/身份|变化/)
+  expect(t.beforeWorkspace('write_file',target,true).blocked).toBe(true)
+  const after=guidanceJSON(t.tool('project_instructions',{path:'src'}).text).pages[0]
+  expect(after.readPages).toBe(0);expect(after.next.cursor).not.toBe(p.next.cursor)
+  const spend=t.usedBytes
+  t.invalidateForCompaction()
+  expect(t.usedBytes).toBe(spend);expect(t.provenance().instructionUses).toEqual([])
+  expect(()=>pageNext(t,after.next)).toThrow(/游标/)
+  expect(t.beforeWorkspace('write_file',target,true).blocked).toBe(true)
+  // Completed bodies also lose authority after an identity change, even
+  // when digest and byte size happen to remain identical.
+  const fresh=turn(s,discoverGuidance(f.global,f.project));fresh.prepare()
+  let next=guidanceJSON(fresh.beforeWorkspace('write_file',target,true).text).pages[0].next
+  while(next)next=pageNext(fresh,next).next
+  expect(fresh.beforeWorkspace('write_file',target,true).blocked).toBe(false)
+  fs.renameSync(file,path.join(f.project,'src/old.txt'))
+  fs.writeFileSync(file,body)
+  expect(fresh.beforeWorkspace('write_file',target,true).blocked).toBe(true)
+})
+
+test('guidance refuses oversized or context-budget-impossible page sequences and credential fragments before releasing any page',()=>{
+  const f=fixture(),s=session(f.project)
+  put(f.project,'AGENTS.md','a'.repeat(80*1024))
+  const t=turn(s,discoverGuidance(f.global,f.project)),result=guidanceJSON(textOfContexts(t.prepare()))
+  expect(result.pages).toBeUndefined();expect(result.entries).toEqual([])
+  expect(result.issues[0].message).toContain('完整分页')
+  expect(t.beforeWorkspace('run_terminal',{cwd:'.'},true)).toMatchObject({blocked:true,incomplete:true})
+  put(f.project,'AGENTS.md','a'.repeat(46*1024))
+  const small=turn(s,discoverGuidance(f.global,f.project));small.configurePageBudget(16*1024,2000)
+  const smallResult=guidanceJSON(textOfContexts(small.prepare()))
+  expect(smallResult.pages).toBeUndefined();expect(smallResult.issues[0].message).toContain('模型上下文')
+  put(f.project,'AGENTS.md','a'.repeat(12*1024-2)+'sk-'+'Z'.repeat(40)+'\n'+'a'.repeat(32*1024))
+  const sensitive=turn(s,discoverGuidance(f.global,f.project))
+  expect(()=>sensitive.prepare()).toThrow(/疑似包含私钥或凭证材料/);expect(sensitive.pageStates.size).toBe(0)
+})
+
+test('approval drift aborts the actual write broker without any file mutation, and a new review requires a new approval',async()=>{
+  const f=fixture(),s=session(f.project),t=turn(s,discoverGuidance(f.global,f.project))
+  put(f.project,'AGENTS.md','RULE-A')
+  t.prepare()
+  const args={path:'approved.txt',content:'fixture-approved'},check=()=>t.stillReviewed('write_file',args)
+  const {execute}=await import('./tools.mjs')
+  expect(t.beforeWorkspace('write_file',args,true).blocked).toBe(false);expect(check()).toBe(true)
+  let approvals=0,journal
+  await expect(execute(f.project,'write_file',args,async()=>{
+    approvals++;put(f.project,'AGENTS.md','RULE-B');return true
+  },new AbortController().signal,{beforeEffects:check,checkpoint:receipt=>{journal=structuredClone(receipt);return true}})).rejects.toThrow(/项目说明已变化/)
+  expect(approvals).toBe(1);expect(journal.state).toBe('conflict')
+  expect(journal.files.every(f=>f.state==='not_applied')).toBe(true)
+  expect(fs.existsSync(path.join(f.project,'approved.txt'))).toBe(false)
+  const review=t.beforeWorkspace('write_file',args,true)
+  expect(review.blocked).toBe(true);expect(review.text).toContain('RULE-B')
+  expect(t.beforeWorkspace('write_file',args,true).blocked).toBe(false)
+  await execute(f.project,'write_file',args,async()=>{approvals++;return true},new AbortController().signal,{beforeEffects:check,checkpoint:()=>true})
+  expect(approvals).toBe(2);expect(fs.readFileSync(path.join(f.project,'approved.txt'),'utf8')).toBe('fixture-approved')
+})
+
+test('ordinary and managed terminal launch guards refuse changed guidance after approval without starting the command',async()=>{
+  const f=fixture(),s=session(f.project),{execute}=await import('./tools.mjs'),{prepareTerminal}=await import('./terminal-runtime.mjs')
+  const args={cwd:'.',command:"Set-Content -LiteralPath 'would-execute.txt' -Value 'fixture-only'",timeoutSeconds:10}
+  put(f.project,'AGENTS.md','ORIGINAL')
+  const normal=turn(s,discoverGuidance(f.global,f.project));normal.prepare()
+  expect(normal.beforeWorkspace('run_terminal',args,true).blocked).toBe(false)
+  let approvals=0
+  const output=await execute(f.project,'run_terminal',args,async()=>{approvals++;put(f.project,'AGENTS.md','NEW-RULE');return true},new AbortController().signal,{beforeEffects:()=>normal.stillReviewed('run_terminal',args)})
+  expect(output).toContain('项目说明已变化，未执行命令');expect(approvals).toBe(1)
+  expect(fs.existsSync(path.join(f.project,'would-execute.txt'))).toBe(false)
+  const managed=turn(s,discoverGuidance(f.global,f.project));managed.prepare()
+  expect(managed.beforeWorkspace('run_terminal',args,true).blocked).toBe(false)
+  const signal=new AbortController().signal,plan=await prepareTerminal(f.project,args,async()=>{approvals++;return true},signal)
+  put(f.project,'AGENTS.md','CHANGED-AFTER-APPROVAL')
+  let launches=0
+  const result=await plan.run(signal,{beforeEffects:()=>managed.stillReviewed('run_terminal',args),onLaunched:()=>launches++})
+  expect(result).toMatchObject({phase:'failed',treeSettled:true,launched:false,exitCode:null,reasonCode:'guidance-changed'})
+  expect(launches).toBe(0);expect(approvals).toBe(2);expect(fs.existsSync(path.join(f.project,'would-execute.txt'))).toBe(false)
+  await expect(plan.run(signal)).rejects.toThrow(/已消费/)
+})
+
+test('metadata-only catalog discovery never returns large body or physical fingerprint; budget includes discovery envelope',()=>{
+  const f=fixture(),s=session(f.project)
+  put(f.project,'AGENTS.md','a'.repeat(46*1024)+'TAIL')
+  const frame=discoverGuidance(f.global,f.project)
+  expect(frame.rootReview.deferred[0]).toMatchObject({relative:'AGENTS.md',scope:'.'})
+  expect(frame.rootReview.deferred[0].text).toBeUndefined()
+  expect(frame.rootReview.deferred[0].fingerprint).toBeUndefined()
+  expect(frame.rootReview.deferred[0].digest).toBeUndefined()
+  const t=turn(s,frame)
+  // Large source fits the direct-file budget, but the page envelope must
+  // not consume any of a simulated narrower total remaining allocation.
+  t.pageBudget=47*1024
+  const result=guidanceJSON(textOfContexts(t.prepare()))
+  expect(result.pages).toBeUndefined();expect(result.issues[0].message).toContain('完整分页')
+})

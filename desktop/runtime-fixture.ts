@@ -1,4 +1,5 @@
 import {p74Transport} from './verify-p74-transport'
+import {guidancePagesTransport} from './verify-guidance-pages-transport'
 // A deterministic transport used ONLY by the isolated development UI test.
 // The real SDK still creates prompts, tool-call messages and SSE responses.
 let sequence=0
@@ -8,6 +9,19 @@ export function fixtureTransport(){
   return async(request:Request):Promise<Response>=>{
     const body=await request.json() as {model:string,messages:Array<{role:string,content:unknown,tool_call_id?:string,tool_calls?:Array<{id?:string,function?:{name?:string,arguments?:string}}>}>,tools?:Array<{function?:{name?:string}}>,max_tokens?:number,max_completion_tokens?:number }
     const model=body.model
+    if(model==='fixture-context-p69-reactive-responses'&&request.url==='https://api.manbo.cloud/v1/responses'){
+      if(request.headers.get('authorization')!=='Bearer offline-fixture-key'||!Array.isArray((body as any).input))throw Error('fixture Responses scope')
+      const step=count++,payload=JSON.stringify((body as any).input)
+      const summary=payload.includes('You MUST use this format for your response')&&payload.includes('## Objective')
+      if(step===0&&!summary&&payload.includes('P69_REACTIVE_CURRENT'))return Response.json({error:{type:'invalid_request_error',code:'context_length_exceeded',
+        message:"This model's maximum context length is 64000 tokens. However, you requested 70000 tokens. Please reduce the length of the messages.",max_input_tokens:60000}},{status:400})
+      if(step===1&&(!summary||(body as any).tools?.length))throw Error('fixture Responses read-only summary')
+      if(step===2&&(summary||!payload.includes('P69_REACTIVE_NATIVE_SUMMARY')||!payload.includes('P69_REACTIVE_CURRENT')))throw Error('fixture Responses native resume scope')
+      if(step!==1&&step!==2)throw Error('fixture Responses repeated dispatch')
+      const content=step===1?'## Objective\n- P69_REACTIVE_NATIVE_SUMMARY history.\n\n## Important Context\n- No previously approved tool may be repeated.':'P69_REACTIVE_RECOVERED'
+      const id='resp-fixture-reactive-'+(++sequence)
+      return new Response('event: response.created\ndata: '+JSON.stringify({type:'response.created',response:{id}})+'\n\nevent: response.completed\ndata: '+JSON.stringify({type:'response.completed',response:{id,model,status:'completed',created_at:1700000000,output:[{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:content}]}],usage:{input_tokens:300,output_tokens:20,total_tokens:320}}})+'\n\n',{headers:{'content-type':'text/event-stream'}})
+    }
     const messages=body.messages
     if(!Array.isArray(messages))throw Error('fixture missing messages')
     if(!['Bearer offline-fixture-key','Bearer offline-fixture-key-B','Bearer mba_'+('71'.repeat(26)),'Bearer mba_'+('72'.repeat(26)),'Bearer mba_'+('91'.repeat(26))].includes(request.headers.get('authorization')||''))throw Error('fixture credential mismatch')
@@ -30,12 +44,80 @@ export function fixtureTransport(){
       }
       return new Response(out+'data: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
     }
+    if(model.startsWith('fixture-context-p69-reactive-')){
+      const variant=model.slice('fixture-context-p69-reactive-'.length),step=count++
+      const say=(content:string)=>emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      const summary=all.includes('You MUST use this format for your response')&&all.includes('## Objective')
+      const overflow=()=>Response.json({error:{type:'invalid_request_error',code:'context_length_exceeded',
+        message:"This model's maximum context length is 64000 tokens. However, you requested 70000 tokens. Please reduce the length of the messages.",max_input_tokens:60000}},
+        {status:400})
+      if(summary){
+        expect(['success','second','summaryfail','concurrent'].includes(variant)&&step===1,'reactive exactly one summary request and no forbidden summary')
+        expect(!body.tools?.length&&all.includes('Keep known pending task IDs'),'reactive summary read-only')
+        if(variant==='summaryfail')return Response.json({error:{type:'invalid_request_error',code:'context_length_exceeded',message:'Context length exceeded'}},{status:400})
+        return say('## Objective\n- P69_REACTIVE_NATIVE_SUMMARY historical evidence.\n\n## Important Context\n- Preserve user-approved boundaries; no previous tool should be repeated.')
+      }
+      if(last.includes('P69_REACTIVE_SEED')&&!last.includes('P69_REACTIVE_CURRENT')){
+        expect(step===0,'reactive fixture seed only')
+        return say('P69_REACTIVE_SEEDED')
+      }
+      expect(last.includes('P69_REACTIVE_CURRENT'),'reactive fixture exact original user request')
+      if(step===0){
+        if(variant==='streamed'){
+          const id='chatcmpl-reactive-partial-'+(++sequence)
+          return new Response('data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[{index:0,delta:{role:'assistant',content:'P69_REACTIVE_ALREADY_OUTPUT'},finish_reason:null}]})+'\n\ndata: '+JSON.stringify({error:{type:'invalid_request_error',code:'context_length_exceeded',message:'Context length exceeded'}})+'\n\n',{headers:{'content-type':'text/event-stream'}})
+        }
+        if(variant==='mixed')return Response.json({error:{type:'invalid_request_error',code:'context_length_exceeded',message:'Context length exceeded'},usage:{prompt_tokens:20}},{status:400})
+        if(variant==='ambiguous')return Response.json({error:{type:'invalid_request_error',message:'Context length exceeded'}},{status:400})
+        if(variant==='tool'){
+          expect(!!body.tools?.some(t=>t.function?.name==='read_file'),'reactive fixture tool exists')
+          return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'call_reactive_prior',type:'function',function:{name:'read_file',arguments:'{"path":"recent.txt"}'}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
+        }
+        if(variant==='concurrent'){
+          // Leave enough time for both session admissions at the original
+          // window before either independent transport returns its refusal.
+          await new Promise<void>(resolve=>{const t=setTimeout(resolve,6000);request.signal.addEventListener('abort',()=>{clearTimeout(t);resolve()},{once:true})})
+        }
+        if(variant==='cancel'){
+          await new Promise<void>(resolve=>{const t=setTimeout(resolve,1800);request.signal.addEventListener('abort',()=>{clearTimeout(t);resolve()},{once:true})})
+        }
+        return overflow()
+      }
+      if(variant==='tool'&&step===1){
+        expect(all.includes('P69_RECENT_TOOL_RESULT'),'reactive tool was genuinely executed')
+        return overflow()
+      }
+      expect(step===2&&['success','second','concurrent'].includes(variant)&&all.includes('P69_REACTIVE_NATIVE_SUMMARY'),'native resume exactly after the completed compaction')
+      if(variant==='second')return overflow()
+      if(variant==='concurrent'){
+        const a=last.includes('P69_CONCURRENT_A'),b=last.includes('P69_CONCURRENT_B')
+        expect(a!==b&&!(all.includes('P69_CONCURRENT_A')&&all.includes('P69_CONCURRENT_B')),'parallel reactive recovery must preserve independent user inputs')
+        return say('P69_REACTIVE_RECOVERED_'+(a?'A':'B'))
+      }
+      return say('P69_REACTIVE_RECOVERED')
+    }
+    if(model==='fixture-context-p69-large'){
+      expect(last.includes('P69_LARGE_ROUTE_CONTRACT')&&count===0,'large-window fixture single primary with no extra call')
+      count++
+      const limit=body.max_completion_tokens??body.max_tokens
+      expect(Number.isInteger(limit)&&Number(limit)>8192&&Number(limit)<=32768,'native large-window wire response limit')
+      return emit([{delta:{role:'assistant',content:'P69_LARGE_ACTUAL_WIRE_'+limit},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    }
+    if(model==='fixture-polish-public'){
+      expect((body as any).stream_options?.include_usage===true,'optional usage requested in same model call')
+      const id='chatcmpl-polish-'+(++sequence)
+      const base={id,object:'chat.completion.chunk',created:1700000000,model}
+      let chunks=[{role:'assistant',content:'<th',reasoning_content:'IGNORED_PRIVATE_FIXTURE'},{content:'ink>PUBLIC_NOTE</think>FINAL'},{content:'_ANSWER'}].map(delta=>({...base,choices:[{index:0,delta,finish_reason:null}]}))
+      const rows:object[]=[...chunks,{...base,choices:[{index:0,delta:{},finish_reason:'stop'}]},{...base,choices:[],usage:{prompt_tokens:100,completion_tokens:5,total_tokens:105,prompt_tokens_details:{cached_tokens:25}}}]
+      return new Response(rows.map(r=>'data: '+JSON.stringify(r)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}})
+    }
     const say=(content:string)=>emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
     const tool=(name:string,args:object)=>{
       expect(!!body.tools?.some(t=>t.function?.name===name),'tool registered')
       return emit([{delta:{role:'assistant'},finish_reason:null},{delta:{tool_calls:[{index:0,id:'call_fixture_'+sequence,type:'function',function:{name,arguments:JSON.stringify(args)}}]},finish_reason:null},{delta:{},finish_reason:'tool_calls'}])
     }
     count++
+    if(model==='fixture-guidance-pages')return await guidancePagesTransport({request,messages,all,say,tool,expect})
     if(model==='fixture-p74-background')return p74Transport({body,say,tool,fixtureCredential:request.headers.get('authorization')==='Bearer mba_'+('71'.repeat(26))?'device-A':request.headers.get('authorization')==='Bearer mba_'+('72'.repeat(26))?'device-B':'other-fixture'})
 
     if(model==='fixture-p73-studio'){
@@ -190,9 +272,47 @@ export function fixtureTransport(){
       const currentIndex=messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Current request:'))
       const current=JSON.stringify(messages[currentIndex]?.content||last)
       const recent=currentIndex>=0?messages.slice(currentIndex+1):messages
+      if(current.includes('P70_NOTICE_AUTO_CHECK')){
+        const steps=recent.filter(m=>m.role==='tool')
+        const doc=current.includes('check-doc.cjs'),script=doc?'check-doc.cjs':'check.cjs',marker=doc?'DOC_OK':'SUM_OK'
+        if(!steps.length)return tool('run_terminal',{command:'node.exe '+script,cwd:'.',timeoutSeconds:15})
+        expect(steps.length===1&&JSON.stringify(steps[0].content).includes(marker),'read-only project verification actually executed')
+        return say('P70_AUTO_CHECK_'+marker)
+      }
+      if(current.includes('P70_NOTICE_WORKSPACE')){
+        const policy=messages.filter(m=>m.role==='system').map(m=>JSON.stringify(m.content)).join(' ')
+        const steps=recent.filter(m=>m.role==='tool')
+        if(!steps.length){
+          expect(policy.includes('For local revisions')&&!policy.includes('Completed terminal commands since last edit'),'clean workspace turn')
+          return tool('read_file',{path:'report.md',startLine:3,endLine:4})
+        }
+        if(steps.length===1){
+          expect(JSON.stringify(steps[0].content).includes('3: ## Details')&&JSON.stringify(steps[0].content).includes('4: Original [1]'),'inclusive numbered read')
+          return tool('apply_patch',{edits:[
+            {path:'report.md',operation:'replace',oldText:'## Details\nOriginal [1]',newText:'## Details\nShorter [1]'},
+            {path:'sum.cjs',operation:'replace',oldText:'a-b',newText:'a+b'}
+          ]})
+        }
+        expect(policy.includes('For code, follow repository')&&policy.includes('For document changes check'),'document and code receipts')
+        if(steps.length===2){
+          expect(policy.includes('No completed terminal command since last edit'),'bytes alone do not prove tests')
+          return tool('run_terminal',{command:'node.exe check.cjs',cwd:'.',timeoutSeconds:15})
+        }
+        expect((steps.length===3||steps.length===4)&&policy.includes('Completed terminal commands since last edit: 1. Failed: 0.')&&JSON.stringify(steps[2].content).includes('SUM_OK'),'foreground command verified')
+        if(steps.length===3)return tool('git_diff',{path:'.'})
+        expect(JSON.stringify(steps[3].content).includes('不在 Git 仓库内'),'separate no-repo diagnostic reached model')
+        return say('P70_WORKSPACE_VERIFIED')
+      }
       if(current.includes('P70_NOTICE_FAILURE'))return new Response(JSON.stringify({error:{message:'synthetic failure',type:'invalid_request_error'}}),{status:400,headers:{'content-type':'application/json'}})
+      if(current.includes('P70_NOTICE_READ_ERROR')){
+        expect(messages.some(m=>m.role==='system'&&JSON.stringify(m.content).includes('continue through applicable verification')),'interactive continuation policy present')
+        if(!recent.some(m=>m.role==='tool'))return tool('read_file',{path:'missing-p70-fixture.txt'})
+        return say('P70_NOTICE_READ_DONE')
+      }
       if(current.includes('P70_NOTICE_EDIT')){
-        if(!recent.some(m=>m.role==='tool')){
+        const steps=recent.filter(m=>m.role==='tool')
+        if(!steps.length)return tool('list_files',{path:'.'})
+        if(steps.length===1){
           await new Promise(r=>setTimeout(r,700))
           return tool('write_file',{path:'notice-private-path.txt',content:'P70_NOTICE_PRIVATE_RESULT'})
         }
@@ -307,6 +427,7 @@ export function fixtureTransport(){
         return new Response(data+'data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[],usage:{prompt_tokens:measured,completion_tokens:30,total_tokens:measured+30}})+'\n\ndata: [DONE]\n\n',{status:200,headers:{'content-type':'text/event-stream'}})
       }
       if(summaryRequest){
+        expect(all.includes('Keep known pending task IDs'),'P69 preserves task identities')
         expect(!tools.length,'P69 compaction has no tool schema')
         expect(!rawMemory&&!all.includes('MANBO_CURRENT_PROJECT_MEMORY_REFERENCE')&&!/data:image\/|image_url|MANBO_USER_DOCUMENTS_V1/.test(all),'P69 summary excludes transient memory/private attachment')
         if(model==='fixture-context-p69-fail'||all.includes('P69_FAIL_COMPACT')){
@@ -318,6 +439,27 @@ export function fixtureTransport(){
           return reply('Invalid summary format')
         }
         return reply('## Objective\n- P69_NATIVE_SUMMARY retained historical decisions.\n\n## Important Context\n- Previously approved action is not current authorization.')
+      }
+      if(current.includes('P69_STREAM_PROGRESS')){
+        const id='chatcmpl-stream-'+(++sequence)
+        const line=(delta:object,finish_reason:string|null=null)=>new TextEncoder().encode('data: '+JSON.stringify({id,object:'chat.completion.chunk',created:1700000000,model,choices:[{index:0,delta,finish_reason}]})+'\n\n')
+        return new Response(new ReadableStream({async start(c){
+          for(const content of ['step1 ','step2 ','step3 ','step4 ','step5 ']){
+            c.enqueue(line({role:'assistant',content}))
+            await new Promise(resolve=>setTimeout(resolve,180))
+          }
+          c.enqueue(line({},'stop'));c.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));c.close()
+        }}),{headers:{'content-type':'text/event-stream'}})
+      }
+      if(current.includes('P69_LONG_RUN')){
+        const n=messages.filter(m=>m.role==='tool').length
+        if(n===2){
+          expect(all.includes('完全一致'),'duplicate read result collapsed')
+          expect(all.split('P69_LARGE_READ').length===2,'one full copy retained')
+        }
+        if(n<19)return tool('read_file',{path:n<2?'repeat.txt':'step'+n+'.txt'})
+        expect(n===19&&!tools.length&&all.includes('final response within'),'last step reserved for reply')
+        return reply('P69_LONG_DONE')
       }
       if(current.includes('P69_MUST_NOT_RUN')||current.includes('P69_AUTO_FAIL_REQUEST'))throw Error('fixture P69 blocked private admission emitted a provider request')
       if(current.includes('P69_MEMORY_ABSENT')||current.includes('ZEBRAFISH_NO_RECALL')||all.includes('MANBO_SCHEDULED_TURN')||all.includes('MANBO_MEMBER_EVIDENCE_SCOPE')){
@@ -439,6 +581,7 @@ export function fixtureTransport(){
       }
       if(current.includes('P682_BINARY_FORMATS')){
         noImages();onlyDocs(markers.slice(5,13))
+        expect(messages.some(m=>m.role==='system'&&JSON.stringify(m.content).includes('Use a page number only when present in that label.')),'P682 exact section attribution policy')
         expect(current.indexOf('P682_DOCX_PARAGRAPH')<current.indexOf('P682_PDF_TEXT_PAGE')&&current.indexOf('P682_PDF_TEXT_PAGE')<current.indexOf('P682_SHEET_SHARED')&&current.indexOf('P682_SHEET_SHARED')<current.indexOf('P682_SLIDE_FIRST'),'P682 document ordering on wire')
         expect(/第\s*1\s*页|Page\s*1/i.test(current)&&/第\s*2\s*页|Page\s*2/i.test(current)&&/OCR|扫描|提取不到文字|无可提取文本/.test(current),'P682 source pages and scan limitation')
         return say('P682_BINARY_FORMATS_OK')
@@ -844,6 +987,22 @@ export function fixtureTransport(){
       }
       expect(system.includes('Never reuse IDs from earlier turns')&&system.includes('Never choose by star count')&&system.includes('A valid ID means source identity only'),'P67 research rules')
       if(count===1)checkIds('none')
+      if(last.includes('P67_ACADEMIC_RECORD')){
+        if(count===1)return tool('web_search',{query:'Synthetic academic entry',intent:'paper'})
+        const res=latest(),entry=res.materials[0]
+        expect(res.lookup==='academic-records'&&res.queryCount===2&&res.titleMatches===1,'academic fallback envelope')
+        expect(entry.evidence==='paper-abstract'&&entry.fullText===false&&entry.paper.doi==='10.1234/academic-fixture','academic reading depth')
+        checkIds(entry.citeAs)
+        return say('P67_ACADEMIC_RESULT ['+entry.citeAs+']。')
+      }
+      if(last.includes('P67_WEB_EVIDENCE')){
+        if(count===1)return tool('web_search',{query:'synthetic-study'})
+        const record=latest().materials[0]
+        expect(record.evidence==='search-snippet'&&record.fullText===false&&record.linkDoi==='10.1234/demo.a','web provenance on wire')
+        expect(/^S1-[a-f0-9]{10}$/.test(record.citeAs)&&system.includes('A link DOI is not a verified title match'),'scoped evidence rules')
+        checkIds(record.citeAs)
+        return say('P67_WEB_LOG 旧编号 [S1]。摘要为 15% ['+record.citeAs+']。误报 5% ['+record.citeAs+']。')
+      }
       if(last.includes('P67_STALE')){expect(count===1,'P67 stale ordinary chat no tools');return say('旧来源 [S1] 未登记；虚构 [S99]')}
       if(last.includes('P67_EXACT')){
         if(count===1)return tool('github_lookup',{query:'sample/zero'})

@@ -95,6 +95,16 @@ test('at most 3 notices, exact replacement, silent stalled-run reminder and no f
   f.advance(120_000);expect(f.n.view()).toHaveLength(3);expect(f.n.view().every(x=>x.kind==='progress'&&!x.text.includes('%'))).toBe(true)
   f.n.close();expect(f.timers.size).toBe(0)
 })
+test('only the current dialog suppresses its duplicate prompt and a handoff has no success toast',()=>{
+  const f=fixture(),j=f.job(),{n}=f
+  n.track(j);j.approval={info:{id:'private-approval'}};n.observe()
+  expect(n.view('other')[0].currentApproval).toBeUndefined()
+  expect(n.view('private-approval')[0].currentApproval).toBe(true)
+  expect(JSON.stringify(n.view('private-approval'))).not.toContain('private-approval')
+  f.finish(j,'background')
+  expect(n.view()).toEqual([])
+  expect(f.timers.size).toBe(0)
+})
 test('async native failure uses the same app popup; changed project binding rejects an old callback',()=>{
   const f=fixture();f.c.foreground=false
   const j=f.job('native-failed');f.n.track(j)

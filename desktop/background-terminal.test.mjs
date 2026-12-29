@@ -77,12 +77,13 @@ test('terminal tails redact across output boundaries and scrub controls; partial
   expect(safeTerminalLog('et-only\nlast\n',[secret],true)).toBe('last\n')
   expect(safeTerminalLog('password: something\nAuthorization: Bearer private\n普通文字\n',[],false,true)).toBe('password: [redacted]\nAuthorization: [redacted]\n普通文字\n')
   expect(safeTerminalLog('\x1b]8;;https://fixture.invalid/private\x07title\x1b]8;;\x07\n\x1b[31mxyz\x1b[0m\n',[])).toBe('title\nxyz\n')
+  expect(safeTerminalLog('TOKEN=hidden\n--api-key hidden\nhttps://user:hidden@example.invalid/path\n')).not.toContain('hidden')
   expect(safeTerminalLog('x'.repeat(20000),[],true,true)).toBe('')
 })
 
 test('host detects a conventional finite build without model opt-in; declared dependencies, watch and compound commands stay foreground',()=>{
-  for(const command of ['bun test','npm run build','cargo check','go test ./...','dotnet build','cmake --build .'])expect(ordinaryLongBuild({command})).toBe(true)
-  for(const command of ['npm run build --watch','npm run build; Write-Output hi','bun test | tee a','foo build','npm run dev'])expect(ordinaryLongBuild({command})).toBe(false)
+  for(const command of ['bun test','npm run build','cargo check','go test ./...','dotnet build','cmake --build .','go test ./server/...','dotnet build -c Debug','cmake --build build/Debug'])expect(ordinaryLongBuild({command})).toBe(true)
+  for(const command of ['npm run build --watch','npm run build --watchAll','bun test --debug','bun test --server','npm run build; Write-Output hi','bun test | tee a','foo build','npm run dev'])expect(ordinaryLongBuild({command})).toBe(false)
   expect(ordinaryLongBuild({command:'bun test',dependsOnResult:true})).toBe(false)
 })
 

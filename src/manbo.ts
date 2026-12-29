@@ -1,3 +1,4 @@
+import {MODEL_REQUEST_TIMEOUT_MS} from './model-request.mjs'
 export const base = "https://api.manbo.cloud/v1"
 export function key() {
   const value = process.env.MANBO_API_KEY?.trim()
@@ -15,7 +16,7 @@ export async function models(send: Transport = request => fetch(request)) {
 }
 
 // Only attach the real credential at the HTTP boundary. The SDK sees a placeholder.
-export function manboChat(secret: string, model: string, send: Transport = request => fetch(request), limit = 5) {
+export function manboChat(secret: string, model: string, send: Transport = request => fetch(request), limit = 5, transportOwnsDeadline = false) {
   let count = 0
   let streams = 0
   return {
@@ -28,7 +29,7 @@ export function manboChat(secret: string, model: string, send: Transport = reque
       if (body.model !== model || ++count > limit) throw new Error("模型或请求次数超出限制")
       req.headers.set("authorization", "Bearer " + secret)
       const res = await send(new Request(req, {
-        redirect:"error", signal:AbortSignal.any([req.signal,AbortSignal.timeout(60000)])
+        redirect:"error", signal:transportOwnsDeadline?req.signal:AbortSignal.any([req.signal,AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS)])
       }))
       const sse = body.stream && res.ok && res.headers.get("content-type")?.includes("text/event-stream")
       if (sse) streams++

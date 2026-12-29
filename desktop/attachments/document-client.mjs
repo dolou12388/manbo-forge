@@ -4,12 +4,19 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 let running=0
 let isolated
-export async function inspectDocumentIsolated(input,{workerPath,signal}={}){
+export function parserBytes(source,owned=false){
+  // Only DocumentVault's private, exact-size snapshot may be borrowed.
+  // Never send a pooled backing buffer or a view of caller-owned input.
+  return owned&&source.buffer instanceof ArrayBuffer&&!source.byteOffset&&source.byteLength===source.buffer.byteLength
+    ?new Uint8Array(source.buffer):new Uint8Array(source)
+}
+export async function inspectDocumentIsolated(input,{workerPath,signal,owned=false}={}){
   const kind=validateDocumentInput(input)
   if(typeof workerPath!=='string'||!path.isAbsolute(workerPath)||path.basename(workerPath)!=='document-worker.cjs')throw Error('文档解析器未安装')
   if(signal?.aborted)throw Error('文档解析已取消')
   if(running>=2)throw Error('文档解析正忙，请稍后重试')
-  const bytes=new Uint8Array(input.bytes),name=input.name
+  const bytes=parserBytes(input.bytes,owned)
+  const name=input.name
   running++
   try{
     const {utilityProcess,session,app}=await import('electron')

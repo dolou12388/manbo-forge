@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
+import {execute} from './tools.mjs'
 import {applyFileChanges,undoFileChange,readTextFile,changeVersion} from './file-changes.mjs'
 
 const fixtures=[]
@@ -28,6 +29,65 @@ function checkpointList(){
   const checkpoints=[]
   return {checkpoints,hooks:{checkpoint(r){checkpoints.push(clone(r));return true}}}
 }
+
+test('line ranges include the requested first and last line, preserve blanks and never renumber adjacent code',()=>{
+  const root=fixture(),file='main.ts'
+  put(root,file,'first\r\n\r\nthird\nlast')
+  const excerpt=(a,b)=>readTextFile(root,file,a,b).split('\n').slice(1)
+  expect(excerpt(1,1)).toEqual(['1: first'])
+  expect(excerpt(2,3)).toEqual(['2: ','3: third'])
+  expect(excerpt(4,20)).toEqual(['4: last'])
+  expect(excerpt(undefined,1)).toEqual(['1: first'])
+  expect(()=>excerpt(5,5)).toThrow()
+  put(root,file,Array.from({length:1002},(_,i)=>'x'+(i+1)).join('\n'))
+  expect(excerpt(2)).toHaveLength(200)
+  expect(excerpt(2,1001).at(-1)).toBe('1001: x1001')
+  expect(()=>excerpt(2,1002)).toThrow()
+})
+
+test('numbered excerpts round trip through exact editing without changing surrounding Markdown or CRLF',async()=>{
+  const root=fixture(),file='review.md'
+  const prefix='\uFEFF# 综述\r\n\r\n## 第一节\r\n我的手写内容  \r\n\r\n'
+  const suffix='\r\n\r\n## 第三节\r\n[1]: https://example.invalid/article\r\n'
+  const original=prefix+'## 第二节\r\n旧段落 [1]'+suffix
+  put(root,file,original)
+  const excerpt=readTextFile(root,file,6,7)
+  const oldText=excerpt.split('\n').slice(1).map(line=>line.replace(/^\d+: /,'')).join('\n')
+  const {receipt}=await applyFileChanges(root,'edit_file',{path:file,oldText,newText:'## 第二节\n改写 [1]\n补充'},allow,signal())
+  expect(get(root,file)).toBe(prefix+'## 第二节\r\n改写 [1]\r\n补充'+suffix)
+  expect(receipt.files[0].stats).toEqual({added:2,removed:1})
+  await undoFileChange(root,receipt,allow,signal())
+  expect(get(root,file)).toBe(original)
+})
+test('single-line target expanded to several lines uses the host file EOL and preserves exact matching',async()=>{
+  const root=fixture(),file='code.ts'
+  put(root,file,'// keep\r\nconst n = 1\r\n')
+  const edits=[{path:file,operation:'replace',oldText:'const n = 1',newText:'const n = 2\nexport {n}'}]
+  await applyFileChanges(root,'apply_patch',{edits},allow,signal())
+  expect(get(root,file)).toBe('// keep\r\nconst n = 2\r\nexport {n}\r\n')
+  let approvals=0
+  const reject=async()=>{approvals++;return false}
+  for(const [source,fragment] of [['a\r\nb\r\na\r\nb','a\nb'],['a\r\nb\nc','a\nb'],['a \r\nb','a\nb']]){
+    put(root,file,source)
+    await expect(applyFileChanges(root,'edit_file',{path:file,oldText:fragment,newText:'other'},reject,signal())).rejects.toThrow()
+    expect(get(root,file)).toBe(source)
+  }
+  expect(approvals).toBe(0)
+})
+test('a stale full rewrite cannot erase a manual change, even after a narrow edit; a new full read refreshes it',async()=>{
+  const root=fixture(),file='draft.md',hooks={observedFiles:new Map()}
+  const read=(start,end)=>execute(root,'read_file',{path:file,startLine:start,endLine:end},allow,signal(),hooks)
+  let asks=0
+  const write=content=>execute(root,'write_file',{path:file,content},async()=>{asks++;return true},signal(),hooks)
+  put(root,file,'A\nB');await read()
+  put(root,file,'A user\nB');await read(2,2)
+  await expect(write('A\nC')).rejects.toThrow(/已变化/)
+  await execute(root,'edit_file',{path:file,oldText:'B',newText:'C'},allow,signal(),hooks)
+  await expect(write('A\nD')).rejects.toThrow(/已变化/)
+  expect(get(root,file)).toBe('A user\nC');expect(asks).toBe(0)
+  await read();await write('A user\nD');await write('A user\nE')
+  expect(get(root,file)).toBe('A user\nE');expect(asks).toBe(2)
+})
 
 test('exact unique edit preserves original BOM and CRLF, emits correct diff and receipt',async()=>{
   const root=fixture()

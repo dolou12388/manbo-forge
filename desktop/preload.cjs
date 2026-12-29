@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('manbo',{
       ipcRenderer.invoke('forge-capture','attach',s,{mime:'image/png',bytes:v.bytes}):Promise.resolve({error:'截图大小不支持'})
   },
   // Main owns paths, trusted versions, native dialogs and export bytes.
+  media:(op,s,payload)=>ipcRenderer.invoke('forge-media',op,s,payload),
   artifacts:{
     list:s=>ipcRenderer.invoke('forge-artifacts','list',s,{}),
     pick:s=>ipcRenderer.invoke('forge-artifacts','pick',s,{}),

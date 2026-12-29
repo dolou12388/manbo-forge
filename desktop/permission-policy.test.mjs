@@ -122,6 +122,9 @@ test('strict harmless terminal grammar and valid cwd accepted; everything else m
   const f=fixture()
   for(const command of ['Get-Location','get-location',"Write-Output 'hello 123'","Write-Output '你好 123'","Write-Output ''"])
     expect(decide(f,shell(f.root,command)).auto).toBe(true)
+  expect(decide(f,shell(f.root,'npm test | Out-File report.txt')).reason).toContain('管道')
+  expect(decide(f,shell(f.root,'npm test; npm run build')).reason).toContain('分隔符')
+  expect(decide(f,shell(f.root,'Write-Output $env:KEY')).reason).toContain('变量')
   expect(decide(f,shell(path.join(f.root,'src'),'Get-Location')).auto).toBe(true)
   for(const command of [
     'pwd','Get-Location -Verbose','Get-Location;whoami','Get-Location | Out-File bad.txt','Get-Location > bad.txt',

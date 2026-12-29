@@ -105,7 +105,10 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     console.log('P4 MULTIFILE CREATE/REPLACE/DELETE, SDK AND DIRECT GIT/SEARCH OK')
     await send('P4_TERMINAL');const shell=await approval();assert.match(shell.cwd,/sub$/);assert.equal(shell.timeoutSeconds,12);await decide(true)
     await until(()=>state().busy&&answer().tools.some(t=>t.live&&t.output.includes('P4_LIVE_FIRST')&&!t.output.includes('P4_LIVE_LAST')),'stream before completion',15000)
-    await until(()=>js('[...document.querySelectorAll("details[open] pre")].some(e=>e.textContent.includes("P4_LIVE_FIRST"))'),'visible streaming output')
+    // Compact operation previews no longer auto-expand during streaming.
+    await until(()=>js('!!document.querySelector(".operation-preview .tool-event summary")'),'live operation preview')
+    await js('document.querySelector(".operation-preview .tool-event summary").click()')
+    await until(()=>js('[...document.querySelectorAll("details[open] pre")].some(e=>e.textContent.includes("P4_LIVE_FIRST"))'),'visible streaming output after explicit expansion')
     await settled('P4_TERMINAL_OK')
     await send('P4_TERM_TIMEOUT');await approve();await settled('P4_TERM_TIMEOUT_OK');assert.equal(answer().tools[0].phase,'unknown')
     await send('P4_CANCEL');await approve();await until(()=>exists('sub/cancel-start.txt'),'terminal started');await js('document.querySelector("#send").click()');await until(()=>!state().busy,'cancel')
@@ -128,7 +131,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assertNoRawReceipt()
     await send('P4_APP_CRASH');await approve();await approval()
     assert.ok(!exists('crash-denied-a.txt')&&!exists('crash-denied-b.txt'))
-    const sealed=JSON.parse((await safeStorage.decryptStringAsync(encrypted())).result),last=sealed.sessions.find(x=>x.id===id).changes.at(-1)
+    const sealed=await require('./read-fixture-session.cjs')(store,safeStorage),last=sealed.sessions.find(x=>x.id===id).changes.at(-1)
     assert.equal(last.state,'approving');assert.equal(last.files[0].state,'approved')
     console.log('P4 INTENTIONAL APP CRASH WHILE PATCH AWAITING APPROVAL OK')
     app.exit(73);return

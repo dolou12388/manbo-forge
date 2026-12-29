@@ -10,6 +10,7 @@ import {artifactFor,bufferHash,fileHash,signLatest,parseVerifiedLatest,releaseTr
 import {inspectAuthenticode,acceptsReleaseSignature} from './installer-signature.mjs'
 import {sealPreparedRelease} from './seal-release.mjs'
 import {reserveBuildOutput} from './build-output.mjs'
+import {generateCatalog,attachReleaseNotes} from '../scripts/changelog-catalog.mjs'
 import {copyUpgrader,copyNotices,copyClientApp,appFiles} from './distribution-inputs.mjs'
 const require=createRequire(import.meta.url)
 const root=path.resolve(import.meta.dir,'..')
@@ -104,6 +105,7 @@ if(policy.enabled){
   }
   info.manboBlockMaps=maps
   info.manboTrust=releaseTrustFor(policy)
+  attachReleaseNotes(info,generateCatalog())
   // Enabled production stages cannot accidentally expose latest.yml before
   // independent offline sealing. Only the draft is retained.
   fs.writeFileSync(path.join(release,'latest.unsigned.yml'),dump(info,{lineWidth:-1,noRefs:true}),{flag:'wx'})

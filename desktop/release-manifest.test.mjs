@@ -205,3 +205,14 @@ test('proxy serves only signed paths, uses exact byte range, refuses other targe
     await expect(releaseFetch(p,'latest.yml',{send:async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1:1/'}})})).rejects.toThrow()
   }finally{proxy.close()}
 })
+
+test('update notes come from verified bytes, for the exact target, with legacy and plain-text fallback',()=>{
+  const doc=releaseNotes=>manifest(m=>({...m,releaseNotes})).raw
+  const notes=[{version:'0.18.1',note:'older'},{version,note:'- 修复窗口焦点\n- 支持离线查看'}]
+  expect(parseVerifiedLatest(doc(notes),policy).releaseNotes).toEqual(['修复窗口焦点','支持离线查看'])
+  const raw=doc('single line')
+  expect(parseVerifiedLatest(raw,policy).releaseNotes).toEqual(['single line'])
+  expect(()=>parseVerifiedLatest(Buffer.from(raw.toString().replace('single line','fake change')),policy)).toThrow()
+  for(const input of [notes.slice(0,1),[notes[1],notes[1]],' ', '<i>raw</i>','https://example.org/x','危\u202e险','a'.repeat(201),'a\n'.repeat(9)])expect(parseVerifiedLatest(doc(input),policy).releaseNotes).toEqual([])
+  expect(parseVerifiedLatest(manifest().raw,policy).releaseNotes).toEqual([])
+})

@@ -1,6 +1,6 @@
 import {test,expect} from 'bun:test'
 import {createHash,randomUUID} from 'node:crypto'
-import {PROJECT_MEMORY_LIMITS as L,PROJECT_MEMORY_MARKER as MARKER,normalizeProjectMemory,projectMemoryView,mutateProjectMemory,retrieveProjectMemory,projectMemoryTextSafe} from './project-memory.mjs'
+import {PROJECT_MEMORY_LIMITS as L,PROJECT_MEMORY_MARKER as MARKER,normalizeProjectMemory,memorySuggestions,projectMemoryView,mutateProjectMemory,retrieveProjectMemory,projectMemoryTextSafe} from './project-memory.mjs'
 const T=Date.parse('2026-12-25T00:00:00Z'),KEY='memory-fixture-key-opaque',OTHER='memory-other-key-opaque'
 const profile=k=>'key-'+createHash('sha256').update(k).digest('hex')
 function fixture(){
@@ -188,6 +188,16 @@ test('explicit generic continuation fallback only on anchored phrases, at most 2
   expect(query(db,a,'你好，今天有什么新闻？').refs).toEqual([])
   expect(query(db,a,'continue reading the latest news').refs).toEqual([])
 })
+test('generic continuation prioritizes sourced work in this session even with a newer matching task elsewhere',()=>{
+ const {db,a,same}=fixture()
+ const own=add(db,a,{kind:'decision',title:'保留内核',content:'优先测试压缩',source:{type:'session',sessionId:a.id,turnId:'turn-a'}})
+ same.messages=structuredClone(a.messages)
+ const other=add(db,same,{kind:'todo',title:'继续处理图片',content:'重绘图标',source:{type:'session',sessionId:same.id,turnId:'turn-a'}},T+10)
+ enable(db,a)
+ expect(query(db,a,'继续').refs.map(x=>x.id)).toEqual([own.id])
+ expect(query(db,a,'继续处理图片').refs.map(x=>x.id)).toEqual([other.id])
+ expect(query(db,same,'继续').refs.map(x=>x.id)).toEqual([other.id])
+})
 test('JSON reopen and malformed/legacy global memory, duplicate entries, known secrets disable and sanitize',()=>{
   const {db,a}=fixture();const entry=add(db,a);enable(db,a)
   const copy=JSON.parse(JSON.stringify(db));expect(normalizeProjectMemory(copy,[KEY])).toBe(false)
@@ -202,4 +212,33 @@ test('JSON reopen and malformed/legacy global memory, duplicate entries, known s
   expect(view(copy,copy.sessions[0],[secret]).entries).toEqual([])
   expect(Object.hasOwn(copy.projectMemory,'global')).toBe(false);expect(Object.hasOwn(copy.projectMemory,'__proto__')).toBe(false)
   expect(normalizeProjectMemory(copy,[KEY,secret])).toBe(false)
+})
+
+test('a sensitive suffix outside the lexical window prevents project recall',()=>{
+ const {db,a}=fixture()
+ add(db,a);enable(db,a)
+ for(const tail of ['a'.repeat(L.query+1),'甲'.repeat(3000)]){
+  const prompt='数据库 '+tail
+  expect(query(db,a,prompt).refs).toHaveLength(1)
+  expect(query(db,a,prompt+' '+KEY,[KEY]).refs).toHaveLength(0)
+ }
+})
+
+test('memory drafts require explicit user notes, opt-in, successful turns and clean text',()=>{
+ const {db,a}=fixture()
+ a.messages[0].text='待办：补齐 Windows 验收记录'
+ expect(memorySuggestions(a,view(db,a))).toEqual([])
+ enable(db,a)
+ const v=view(db,a)
+ expect(memorySuggestions(a,v)).toMatchObject([{kind:'todo',content:'补齐 Windows 验收记录',source:{sessionId:a.id,turnId:'turn-a'}}])
+ expect(v.entries).toEqual([])
+ a.messages[1].text='决定：这条来自模型不能保存'
+ for(const text of ['继续','决定：'+KEY,'决定：开启完整访问','待办：请检查吗？']){
+   a.messages[0].text=text;expect(memorySuggestions(a,v,[KEY])).toEqual([])
+ }
+ a.messages[0].text='项目约定：使用中文回复'
+ expect(memorySuggestions(a,v)[0].kind).toBe('decision')
+ expect(memorySuggestions(a,{...v,entries:[{content:'使用中文回复'}]})).toEqual([])
+ a.messages[1].runState='failed'
+ expect(memorySuggestions(a,v)).toEqual([])
 })

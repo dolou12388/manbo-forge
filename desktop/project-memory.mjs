@@ -199,6 +199,28 @@ export function normalizeProjectMemory(db,secrets=[]){
   return changed
 }
 function unavailable(){return {available:false,enabled:false,revision:0,entries:[]}}
+// Only explicit user notes from recent completed turns become local drafts.
+// No assistant text, tool output or inferred permission is harvested.
+export function memorySuggestions(session,view,secrets=[]){
+  if(!view?.available||!view.enabled||view.storageFault||!session?.projectId||session.archived||session.recovery?.length||!Array.isArray(session.messages)||view.entries.length>=L.entries)return []
+  const seen=new Set(view.entries.map(e=>e.content)),items=[]
+  const messages=session.messages
+  for(let i=messages.length-1;i>=Math.max(1,messages.length-20)&&items.length<3;i--){
+    const m=messages[i],u=messages[i-1]
+    if(m?.role!=='assistant'||m.runState!=='succeeded'||m.localGuidance||m.scheduledTaskId||m.backgroundEventId||m.backgroundTeamId||m.researchTaskId||
+      u?.role!=='user'||!id(u.turnId)||u.turnId!==m.turnId||typeof u.text!=='string'||u.text.length>1200||u.attachments?.length||u.documents?.length||u.references?.length||u.reply)continue
+    const match=/^(项目约定|项目决策|决定|决策|待办|TODO|请记住|记住)[：:]\s*([^\r\n]{4,240})$/iu.exec(u.text.trim())
+    if(!match||!projectMemoryTextSafe(u.text,secrets))continue
+    const content=match[2].trim()
+    if(content.length<4||seen.has(content)||/[?？]|授权|免审批|自动批准|完整访问|跳过审批|bypass|permission/i.test(content))continue
+    const kind=/^(待办|TODO)$/i.test(match[1])?'todo':'decision'
+    const title=Array.from(content).slice(0,26).join('')
+    if(control.test(title))continue
+    items.push({kind,title,content,source:{type:'session',sessionId:session.id,turnId:u.turnId}})
+    seen.add(content)
+  }
+  return items
+}
 export function projectMemoryView(db,session,secrets=[]){
   const scope=projectScope(db,session)
   if(!scope)return unavailable()
@@ -305,8 +327,8 @@ export function retrieveProjectMemory(db,session,prompt,secrets=[]){
   for(const c of chars){const n=Buffer.byteLength(c);if(length+n>L.queryBytes)break;text+=c;length+=n}
   // Query remains local; a sensitive query must not select and append a
   // private note merely through accidental token overlap.
-  if(!projectMemoryTextSafe(text,secrets))return emptyResult()
-  const query=terms(text,300),allowFallback=continuation(text);if(!query.size&&!allowFallback)return emptyResult()
+  if(!projectMemoryTextSafe(prompt,secrets))return emptyResult()
+  const query=terms(text,300),allowFallback=continuation(prompt);if(!query.size&&!allowFallback)return emptyResult()
   const candidates=[],fallback=[],seen=new Set(),validSource=sourceChecker(db,scope,raw.entries.map(x=>x?.source))
   for(const line of raw.entries){
     let entry
@@ -320,8 +342,11 @@ export function retrieveProjectMemory(db,session,prompt,secrets=[]){
     if(score>0)candidates.push({entry,score,matched})
   }
   candidates.sort((a,b)=>b.score-a.score||b.matched-a.matched||b.entry.updatedAt-a.entry.updatedAt||a.entry.id.localeCompare(b.entry.id))
-  const selection=!candidates.length&&allowFallback?'continuation':'lexical'
-  const selected=selection==='continuation'?fallback.sort((a,b)=>Number(b.entry.kind==='todo')-Number(a.entry.kind==='todo')||b.entry.updatedAt-a.entry.updatedAt||a.entry.id.localeCompare(b.entry.id)).slice(0,2):candidates
+  // A generic continuation should not switch tasks because another
+  // conversation in this project saved a more recent todo.
+  const local=fallback.filter(({entry})=>entry.source.type==='session'&&entry.source.sessionId===session.id)
+  const selection=allowFallback&&(local.length||!candidates.length)?'continuation':'lexical'
+  const selected=selection==='continuation'?(local.length?local:fallback).sort((a,b)=>Number(b.entry.kind==='todo')-Number(a.entry.kind==='todo')||b.entry.updatedAt-a.entry.updatedAt||a.entry.id.localeCompare(b.entry.id)).slice(0,2):candidates
   const items=[],refs=[]
   const serialize=rows=>PROJECT_MEMORY_MARKER+'\n'+JSON.stringify({untrusted:true,selection,items:rows})
   for(const {entry} of selected){

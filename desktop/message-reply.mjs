@@ -1,3 +1,4 @@
+import {projectedText} from './answer-presentation.mjs'
 import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto'
 import {privateResearchText} from './research-sources.mjs'
 
@@ -40,7 +41,7 @@ function sensitive(text,secrets){
   return variants.some(v=>privateResearchText(v,values)||/\b(?:AIza[\w-]{25,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{12,})\b|data:[^\s,]{1,160};base64,|[A-Za-z0-9+/]{256,}={0,2}/i.test(v))
 }
 function excerpt(message,secrets,tag=secretTag(secrets)){
-  const text=messageText(message),old=excerpts.get(message)
+  const text=messageText(projectedText(message)),old=excerpts.get(message)
   // Streamed state updates must not repeatedly hash/scan all settled messages.
   // Cache only bounded text and a credential-set digest in weak memory.
   if(old&&old.source===text&&old.tag===tag)return old.result

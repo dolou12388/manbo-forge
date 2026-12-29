@@ -8,7 +8,7 @@ New-Item -Path $dir -ItemType Directory -Force | Out-Null
 $prior=$env:MANBO_UPDATE_UI_FIXTURE;$oldTemp=$env:TEMP;$oldTmp=$env:TMP
 try {
  $env:MANBO_UPDATE_UI_FIXTURE=$dir;$env:TEMP=$dir;$env:TMP=$dir
- foreach($f in 'index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dir}
+ foreach($f in 'index.html','preload.cjs','style.css','workspace.css','team-workspace.css','agent-roster.css','snapshot-dialog.css'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dir}
  $bun=(Get-Command bun.exe -ErrorAction SilentlyContinue|Select-Object -First 1).Source
  if(!$bun){throw 'Install Bun 1.4.2 and add bun.exe to PATH'}
  & $bun build (Join-Path $PSScriptRoot 'ui.jsx') --target=browser --minify --outfile (Join-Path $dir 'ui.js')
@@ -17,7 +17,7 @@ try {
  $stdout=Join-Path $dir 'ui.log';$stderr=Join-Path $dir 'stderr.log'
  $p=Start-Process -FilePath $exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'verify-update-ui.cjs')+'"') -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
  $null=$p.Handle
- if(!$p.WaitForExit(60000)){throw "Fixture timeout; logs $dir"}
+ if(!$p.WaitForExit(60000)){if(!$p.HasExited){$p.Kill()};throw "Fixture timeout; logs $dir"}
  $p.Refresh();Get-Content -Encoding UTF8 -LiteralPath $stdout,$stderr
  if($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $stdout -SimpleMatch 'UPDATE RENDERER OK' -Quiet)){throw "Fixture failed; $dir"}
  "Synthetic renderer screenshots: $dir"

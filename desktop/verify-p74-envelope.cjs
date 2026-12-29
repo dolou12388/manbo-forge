@@ -53,7 +53,7 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
  const reply=(owner,text)=>until(()=>owner.messages.some(m=>m.role==='assistant'&&m.text===text&&m.runState==='succeeded')&&!state().tasks.some(r=>r.id===owner.id),'finished '+text)
  const checkStored=async(owner,row)=>{
   const version=owner.studioImages[0];assert.equal(version.turnId,row.originTurnId);assert.equal(version.callId,row.toolCallId)
-  const result=Buffer.from(version.data,'base64'),parsed=inspectImage(result,'image/png');await validatePngStream(parsed);assert.deepEqual([parsed.width,parsed.height],[1024,1024])
+  const result=require('./media-store.mjs').mediaBytes(db,version),parsed=inspectImage(result,'image/png');await validatePngStream(parsed);assert.deepEqual([parsed.width,parsed.height],[1024,1024])
   if(sourceMime==='image/png')assert.deepEqual(result,original)
   const selector='.studio-chat-image img'
   await until(()=>js('(()=>{const f=document.querySelector(".studio-chat-image");if(!f)return false;f.scrollIntoView({block:"center"});return true})()'),'original image card')
@@ -72,7 +72,7 @@ module.exports=async({win,db,store,action,update,state,app,studioNoticeRecords})
    const prev=JSON.parse(fs.readFileSync(path.join(ev,'receipt.json'),'utf8')),owner=s();assert.equal(db.active,prev.sid);assert.equal(owner.native.data.info.id,prev.native);assert.equal(owner.studioImages.length,1);assert.equal(owner.studioImages[0].versionId,prev.version)
    assert.equal(owner.backgroundRuns.find(x=>x.id===prev.id)?.eventState,'delivered');assert.equal(calls.length,0);assert.equal(illegal.length,0);if(device)assert.equal(db.key,B);assert.equal(owner.messages.filter(x=>x.backgroundEventId).length,1);assert.equal(studioNoticeRecords?.length||0,0)
    if(fs.existsSync(path.join(dir,'exported.png')))exported=path.join(dir,'exported-cold.png')
-   const stored=Buffer.from(owner.studioImages[0].data,'base64');await until(()=>js('(()=>{const f=document.querySelector(".studio-chat-image");if(!f)return false;f.scrollIntoView({block:"center"});return !!f})()'),'cold original card');await until(()=>js('document.querySelector(".studio-chat-image img")?.naturalWidth===1024'),'cold original PNG rendered')
+   const stored=require('./media-store.mjs').mediaBytes(db,owner.studioImages[0]);await until(()=>js('(()=>{const f=document.querySelector(".studio-chat-image");if(!f)return false;f.scrollIntoView({block:"center"});return !!f})()'),'cold original card');await until(()=>js('document.querySelector(".studio-chat-image img")?.naturalWidth===1024'),'cold original PNG rendered')
    assert.deepEqual(stored,fs.readFileSync(path.join(dir,'exported.png')));mark('Restart retained original image bytes, native session and single completion event; no new POST or notice')
   }else{
    if(device)await apply('browser');else await apply('login',key)

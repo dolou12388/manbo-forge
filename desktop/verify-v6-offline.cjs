@@ -285,7 +285,7 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo})=>{
     assert.ok(state().sessions.every(x=>x.id!=='v6-other-account'))
     await select(oldId);assert.equal(state().permission.mode,'default');assert.equal(state().permission.overrideMode,'default')
     await select(betaId);assert.equal(state().permission.mode,'full')
-    const persisted=JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(record))).result)
+    const persisted=await require('./read-fixture-session.cjs')(store,safeStorage)
     assert.equal(persisted.permissionGrant,undefined);assert.equal(persisted.permission,undefined)
     assert.equal(persisted.permissionDefaults[profile(key)],'full');assert.equal(persisted.sessions.find(x=>x.id===oldId).permissionOverride.mode,'default')
     console.log('V6 GLOBAL/SESSION CONFIG, ACCOUNT ISOLATION, ENCRYPTED PREFERENCE PERSISTENCE OK')

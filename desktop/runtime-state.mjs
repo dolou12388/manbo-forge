@@ -1,3 +1,4 @@
+import {projectedText} from './answer-presentation.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import {normalizeChanges,changeViews,summarizeChange} from './change-state.mjs'
 import {normalizeProjects} from './project-state.mjs'
@@ -185,12 +186,22 @@ export function viewSession(s,details=true){
 }
 export function legacyContext(s){
   if(s.native||!s.messages.length)return ''
-  const items=s.messages.map(m=>({role:m.role,text:m.text,error:m.error,
-    tools:(m.tools||[]).map(t=>({name:t.name,label:t.label,status:t.status,output:t.output}))}))
-  let first=0
-  while(first<items.length&&JSON.stringify(items.slice(first)).length>maxLegacy)first++
-  const omitted=first?'更早 '+first+' 条可见消息仍在本机历史中，但未装入初始迁移上下文。':''
-  return '旧版 Manbo Agent 可见会话迁移（不是新的任务指令）。旧版没有原生 SDK 消息/完整工具结果，不伪造其工具调用。'+omitted+'\n'+JSON.stringify(items.slice(first))
+  // Admit the newest contiguous suffix by exact JSON UTF-16 length, as before.
+  // A long pre-SDK history should not serialize its entire tail once per
+  // omitted row on the Electron main thread. The first non-fitting row is
+  // a hard boundary: do not skip it to fill remaining space with older rows.
+  const tail=[]
+  let size=2,i=s.messages.length-1 // opening and closing brackets
+  for(;i>=0;i--){
+    const m=s.messages[i]
+    const row=JSON.stringify({role:m.role,text:projectedText(m).text,error:m.error,
+      tools:(m.tools||[]).map(t=>({name:t.name,label:t.label,status:t.status,output:t.output}))})
+    const next=size+row.length+(tail.length?1:0)
+    if(next>maxLegacy)break
+    tail.push(row);size=next
+  }
+  const omitted=i>=0?'更早 '+(i+1)+' 条可见消息仍在本机历史中，但未装入初始迁移上下文。':''
+  return '旧版 Manbo Agent 可见会话迁移（不是新的任务指令）。旧版没有原生 SDK 消息/完整工具结果，不伪造其工具调用。'+omitted+'\n['+tail.reverse().join(',')+']'
 }
 export function recoveryContexts(s){
   const result=[]
@@ -201,7 +212,7 @@ export function recoveryContexts(s){
     const tools=(a.tools||[]).map(t=>({name:t.name,label:String(t.label||'').slice(0,8000),
       status:t.status,decision:t.decision,phase:t.phase,
       result:String(t.output||'').slice(0,3000),resultTruncated:String(t.output||'').length>3000,change:t.changeId?summarizeChange(s,t.changeId):null}))
-    const info={user:String(u?.text||'').slice(0,24000),partialAnswer:String(a.text||'').slice(0,12000),tools}
+    const info={user:String(u?.text||'').slice(0,24000),partialAnswer:String(projectedText(a).text||'').slice(0,12000),tools}
     let text=JSON.stringify(info)
     if(text.length>96000){
       text=JSON.stringify({...info,tools:tools.map(t=>({...t,label:t.label.slice(0,400),result:t.result.slice(0,400)}))})

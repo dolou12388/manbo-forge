@@ -18,6 +18,7 @@ export function createUpdates({app,policy,notify=()=>{},canInstall=()=>true,befo
   const fail=m=>set('error',m)
   const currentVersion=String(app.getVersion())
   const view=()=>({status,version,currentVersion,progress,message,trustMode,targetTrustMode:targetTrustMode(),
+    ...(!closed&&manifest&&manifest.version===version&&['available','downloading','ready'].includes(status)?{releaseNotes:manifest.releaseNotes}:{}),
     checkingAllowed:enabled&&!closed&&['idle','current','available','ready','error'].includes(status),
     downloadAllowed:enabled&&!closed&&status==='available',
     installAllowed:enabled&&!closed&&status==='ready'&&canInstall()})

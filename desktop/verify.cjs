@@ -111,7 +111,7 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   console.log('Second task',s.messages.at(-1).error,s.messages.at(-1).tools.map(t=>[t.name,t.status]))
   assert.ok(s.messages.at(-1).tools.some(t=>t.output?.includes('MANBO_OK')))
   await wait(800)
-  const restored=JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(path.join(store,'sessions.dat')))).result)
+  const restored=await require('./read-fixture-session.cjs')(store,safeStorage)
   assert.equal(restored.active,s.id)
   assert.equal(restored.sessions[0].root,dir)
   assert.equal(restored.sessions[0].model,s.model)

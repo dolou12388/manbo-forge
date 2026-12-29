@@ -71,7 +71,8 @@ export class DocumentVault{
     if(this.#queued>=24||this.#held+reserve>L.turnRaw)return Promise.reject(Error('文件处理正忙，请稍后重试'))
     this.#queued++;this.#held+=reserve
     const p=this.#tail.then(op).catch(e=>{throw Error(e instanceof VaultError?e.message:storage)}).finally(()=>{this.#queued--;this.#held-=reserve})
-    this.#tail=p.catch(()=>{});return p
+    // A settled queue must not keep the last decrypted payload alive.
+    this.#tail=p.then(()=>{},()=>{});return p
   }
   async #open(scope,create=false){
     const tag=scopeTag(scope)

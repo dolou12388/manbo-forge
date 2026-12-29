@@ -1,3 +1,8 @@
+import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
+import {publicNotes,timeline,phaseLabel,groupKey as disclosureKey,duration} from './transcript.mjs'
+import {acceptUpdate} from './stream-update.mjs'
+import {useThreadWindow} from './thread-window.mjs'
+import {byTurn} from './thread-index.mjs'
 import {SnapshotComposer} from './snapshot-dialog.jsx'
 import {ScanLine} from 'lucide-react'
 import {FORGE_NAME,Mark,Brand,ForgeLoginArt} from './forge-brand.jsx'
@@ -10,7 +15,7 @@ import {useReferenceDraft,usePromptPicker,PromptPicker,ReferenceDraftChips,Histo
 import {directCommand,referenceSendIssue} from './prompt-references.mjs'
 import {editMode} from './message-edit.mjs'
 import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,RetractionDialog,MessageEditor,PendingMessageEdit} from './reply-ui.jsx'
-import {sourceCitations} from './research-citations.mjs'
+import {AnswerMarkdown} from './answer-markdown.jsx'
 import {SourceList,turnSources} from './research-sources.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
 import {ArtifactDock,StudioImageCard} from './artifact-ui.jsx'
@@ -18,21 +23,23 @@ import {teamIssue,eligibleAgents} from './agent-roster.jsx'
 import {teamMode,selectTeamMode,teamConfigured} from './team-draft.mjs'
 import {Library,PermanentDeleteDialog} from './library.jsx'
 import {sessionDeletionPlan,pruneSessionMap} from './session-delete-ui.mjs'
-import {BackgroundSuggestion,BackgroundCard,BackgroundShelf,BackgroundManagerRow,backgroundRows,activeBackground,studioReceiptRows,receiptForTool} from './background-view.jsx'
+import {BackgroundSuggestion,BackgroundCard,BackgroundShelf,BackgroundManagerRow,backgroundRows,activeBackground,studioReceiptRows} from './background-view.jsx'
 import {TaskCenter,TaskLinks,TeamProgress} from './tasks.jsx'
 import {SettingsPage,freshTeam} from './settings.jsx'
+import {toolStatus,toolRunning,criticalKind,operationState} from './task-outcome.mjs'
 import {TaskProgressNotices} from './task-notices.jsx'
-import {ContextMeter} from './context-ui.jsx'
+import {ConversationMetrics} from './context-ui.jsx'
 import {MemoryRefs} from './project-memory.jsx'
 import {UsageHeatmap} from './usage-heatmap.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
+import {NavigationMenu} from './navigation-menu.jsx'
 import {Settings,Users,Pin,Monitor,Globe2,GitBranch,PanelRight} from 'lucide-react'
 import {McpPanel} from './mcp-panel.jsx'
+import {MediaLibrary} from './media-ui.jsx'
+import {Images as GalleryIcon} from 'lucide-react'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import Markdown from 'react-markdown'
-import gfm from 'remark-gfm'
 import {Plus,MessageSquare,FolderOpen,ExternalLink,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
   X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
 
@@ -70,6 +77,35 @@ function Models({state,s,run,open,onToggle,onClose}){
     <button id="model" aria-expanded={open} disabled={!!state.busy} onClick={()=>{onToggle();set('')}}><span className="dot"/><span className="model-label">{s.model||'暂无可用模型'}</span><ChevronDown className="tiny"/></button>
     {open&&<div className="menu"><div><Search/><input autoFocus placeholder="搜索模型" value={q} onChange={e=>set(e.target.value)}/><button title="刷新模型" disabled={!!state.tasks.length} onClick={()=>run('refresh')}><RefreshCw/></button></div>
       <section>{state.models.filter(m=>m.toLowerCase().includes(q.toLowerCase())).map(m=><button key={m} onClick={()=>{run('model',m);onClose()}}>{m}{s.model===m&&<Check/>}</button>)}</section>
+    </div>}
+  </div>
+}
+const effortLabels={default:'模型默认',none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高'}
+function ReasoningPicker({state,s,run,open,onToggle,onClose}){
+  const view=state.reasoningEffort,trigger=useRef(null),list=useRef(null)
+  useEffect(()=>{if(open){const el=list.current?.querySelector('[aria-checked=true]')||list.current?.querySelector('[role=menuitemradio]');el?.focus({preventScroll:true})}},[open])
+  if(!view)return null
+  const label=effortLabels[view.selection]||effortLabels.default
+  function key(e){
+    const items=Array.from(list.current?.querySelectorAll('[role=menuitemradio]')||[])
+    if(!items.length||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
+    e.preventDefault()
+    const i=items.indexOf(document.activeElement)
+    items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+  }
+  const choose=value=>{
+    if(value!==view.selection||view.reconfirm)void run('reasoningEffort',{sessionId:s.id,model:s.model,protocol:view.protocol,binding:view.binding,value})
+    onClose();trigger.current?.focus({preventScroll:true})
+  }
+  return <div className="effort-picker" data-composer-menu="effort">
+    <button ref={trigger} type="button" id="reasoning-effort" aria-label={'思考强度：'+label} title={'思考强度：'+label}
+      aria-haspopup="menu" aria-expanded={open} disabled={!!state.busy||!!state.backgroundUserWaiting||!view.binding} onClick={onToggle}>
+      {view.selection==='default'?'默认':label}{view.unavailable&&' · 待确认'}
+    </button>
+    {open&&<div ref={list} className="effort-menu" role="menu" aria-label="思考强度" onKeyDown={key}>
+      <strong>思考强度</strong>
+      {['default',...view.levels].map(v=><button type="button" role="menuitemradio" key={v} data-effort={v} aria-checked={v===view.selection&&!view.unavailable} onClick={()=>choose(v)}>{effortLabels[v]}{v===view.selection&&!view.unavailable&&<Check aria-hidden="true"/>}</button>)}
+      {(view.source==='standard'||!view.levels.length||view.unavailable)&&<p>{view.reconfirm?'目录已变更，请重新选择。':view.unavailable?'原选档位当前不可用，请重新选择。':view.source==='standard'?'网关转换，实际以模型为准。':view.source==='catalogue'?'此模型仅支持默认强度。':'当前没有可确认的档位。'}</p>}
     </div>}
   </div>
 }
@@ -114,26 +150,7 @@ function Wallet({state,run,close}){
     <button disabled={pending} onClick={()=>run('logout')}><LogOut/>{account?'退出登录':'退出并切换登录方式'}</button></footer>
   </article></div>
 }
-function toolStatus(t,change){
-  return ({undone:'已撤销',undo_unknown:'撤销结果未知',partial:'部分结果未知',unknown:'结果未知',rolled_back:'已回滚',conflict:'未执行 · 冲突',rejected:'未执行 · 已拒绝',interrupted:'未执行 · 中断'}[change?.state]||t.status||'已完成')
-}
-function toolRunning(t,status){
-  if(!t.live&&/^(已撤销|已回滚|部分结果未知|撤销结果未知|结果未知|未执行|失败)/.test(status))return false
-  return !!t.live||['requested','executing','awaiting_approval'].includes(t.phase)||/进行中|运行中|执行中|待审批|正在应用|正在回滚|申请中|准备中/.test(status)
-}
-function criticalKind(t,status){
-  if(status==='已撤销')return ''
-  if(status==='已回滚')return '已回滚'
-  if(/冲突/.test(status))return '冲突'
-  if(t.phase==='unknown'||/未知|未记录|请核对/.test(status))return '结果未知'
-  if(/超时/.test(status))return '超时'
-  if(/中断|停止|终止/.test(status))return '中断'
-  if(t.phase==='failed'||/失败|未成功|未启动/.test(status))return '失败'
-  if(t.phase==='not_executed'||/未执行|拒绝|未获审批/.test(status))return '未执行'
-  if(/回滚/.test(status)&&!toolRunning(t,status))return '已回滚'
-  return ''
-}
-function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false}){
+function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false,onExpand,verbose=false}){
   const change=changes.find(c=>c.id===t.changeId)
   const status=toolStatus(t,change)
   const critical=criticalKind(t,status),running=toolRunning(t,status)
@@ -141,60 +158,85 @@ function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false}){
   const approvals=t.approvals||[]
   const interaction=typeof t.name==='string'&&/^(browser|computer)_/.test(t.name)
   const toolName=t.name==='manbo_image'?'图像':labels[t.name]||(interaction?(t.name.startsWith('browser_')?'浏览器操作':'窗口操作'):t.name)
+  const protectedOutput=interaction||t.args?.private===true||t.name==='manbo_image'
+  const timing=duration(t.durationMs)
   const auto=!interaction&&approvals.some(x=>x.method==='full'&&x.decision==='allowed')
   const mixed=approvals.some(x=>x.method==='manual')
-  const expanded=view[detailKey]??!!t.live
+  // A live flag changes during every terminal invocation. Keep that flag
+  // separate from the user's disclosure state, including after it settles.
+  const expanded=!compact&&(view[detailKey]??false)
   return <details className={'tool-event'+(critical?' uncertain':'')} data-operation-tool={detailKey} open={expanded}>
-    <summary onClick={e=>{if(e.defaultPrevented)return;e.preventDefault();setView(detailKey,!expanded)}}><ChevronRight className="detail-chevron"/><span className="tool-name">{toolName}</span>{!interaction&&<code title={String(t.label||'')}>{String(t.label||'')}</code>}{auto&&<span className="auto-badge" title={mixed?'部分项目内操作自动批准，其他操作经确认':'按当前会话权限自动批准'}>{mixed?'部分自动':'自动批准'}</span>}<span className={'tool-status'+(running?' running':'')} title={status} aria-label={status}><Icon className={running?'spin':''} aria-hidden="true"/>{status!=='已完成'&&status}</span>
+    <summary onClick={e=>{if(e.defaultPrevented)return;e.preventDefault();if(compact)onExpand?.(detailKey);else setView(detailKey,!expanded)}}><ChevronRight className="detail-chevron"/><span className="tool-name">{toolName}</span>{!interaction&&<code title={String(t.label||'')}>{String(t.label||'')}</code>}{auto&&<span className="auto-badge" title={mixed?'部分项目内操作自动批准，其他操作经确认':'按当前会话权限自动批准'}>{mixed?'部分自动':'自动批准'}</span>}{verbose&&timing&&<small className="event-time" title="含等待审批的总耗时">{timing}</small>}<span className={'tool-status'+(running?' running':'')} title={status} aria-label={status}><Icon className={running?'spin':''} aria-hidden="true"/>{status!=='已完成'&&status}</span>
       {change?.undoable&&<button className="undo-action" data-undo={change.id} disabled={locked} title="审阅并撤销这项变更" onClick={e=>{e.preventDefault();e.stopPropagation();run('undo',change.id)}}>撤销</button>}</summary>
     {expanded&&<>
       {approvals.some(x=>x.method==='site_read'&&x.decision==='allowed')&&<div className="tool-grant-note"><ShieldCheck/>已按本轮网站读取授权执行。</div>}
       {auto&&<div className="tool-grant-note"><ShieldCheck/>已按本次会话的完整访问权限允许常规项目操作。</div>}
       {change&&<div className="change-files">{change.files.map(f=><div key={f.path}><code>{f.path}</code><small>{change.state==='undone'?'已撤销':({planned:'计划',approved:'已批准',writing:'写入中',applied:'已写入',not_applied:'未执行',rolled_back:'已回滚',unknown:'结果未知',rolling_back:'回滚中'}[f.state]||f.state)}</small></div>)}</div>}
-      {interaction?<div className="tool-details"><small>操作摘要</small><p>{toolName} · {status}</p></div>:<div className="tool-details">{(t.output||t.live)&&<><small>{t.live?'实时输出':'结果'}</small><pre className={t.live?'terminal-live-output':undefined}>{t.output||'正在等待输出…'}</pre></>}{t.args&&(!compact||!t.live||view[detailKey]!==undefined)&&<><small>调用参数</small><pre>{JSON.stringify(t.args,null,2)}</pre></>}{!t.args&&!t.output&&!t.live&&<pre>{String(t.label||'')}</pre>}</div>}
+      <div className="tool-details">{!protectedOutput&&!!(t.output||t.live)&&<OutputBlock title={t.live?'实时输出':critical?'执行详情':'结果'} text={t.output} live={t.live}/>}
+        {!protectedOutput&&t.args&&<details className="tool-arguments"><summary>调用参数</summary><OutputBlock title="参数" text={JSON.stringify(t.args,null,2)}/></details>}
+        {protectedOutput&&<small>{toolName} · {status}</small>}
+        {!protectedOutput&&!t.args&&!t.output&&!t.live&&!!t.label&&<code>{String(t.label)}</code>}
+      </div>
     </>}
   </details>
 }
-function OperationGroup({m,items,working,changes,locked,run,turnKey,view,setView,receipts=[]}){
-  const groupKey=turnKey+':group',expanded=view[groupKey]??false
+function OperationGroup({m,items,working,changes,locked,run,turnKey,view,setView,receipts=[],mode='normal'}){
+  const groupKey=disclosureKey(turnKey,mode),expanded=view[groupKey]??(mode!=='normal'),notes=publicNotes(m)
   const rows=items.map((t,i)=>{
-    const receipt=receiptForTool(receipts,t,m.turnId)
-    // The exact approval remains in the audit. A matching host receipt owns
-    // the live status and bounded terminal log, not the stale SDK tool result.
-    const row=receipt?{...t,...(receipt.kind==='terminal'?{output:undefined}:{}),live:false,phase:receipt.phase,status:({running:'执行中',completed:'已完成',failed:'失败',unknown:'结果未知',cancelled:'已停止'})[receipt.phase]||'结果未知'}:t
-    const status=toolStatus(row,changes.find(c=>c.id===t.changeId))
-    return {t:row,i,status,receipt,critical:criticalKind(row,status),running:receipt?receipt.phase==='running':toolRunning(row,status),detailKey:turnKey+':tool:'+i+':'+(t.callId||'')}
+    const detailKey=turnKey+':tool:'+i+':'+(t.callId||'')
+    return {...operationState(t,m,changes,receipts,working),i,detailKey,solo:!!view[detailKey+':solo']}
   })
+  const sections=expanded?timeline(rows,notes,mode!=='verbose'):[]
   const critical=rows.filter(r=>r.critical),active=rows.filter(r=>r.running)
   const kinds=[...new Set(critical.map(r=>r.critical))]
-  const isWorking=working&&m.runState!=='interrupted'&&m.runState!=='failed'
+  const isWorking=working&&m.runState!=='interrupted'&&m.runState!=='failed'&&m.runState!=='stopped'
   const unsettled=isWorking?[]:active.filter(r=>!r.critical&&!r.receipt)
   if(unsettled.length)kinds.push('状态未确认')
   const turnIssue=m.runState==='interrupted'?'会话中断':m.runState==='failed'?'会话失败':''
   if(turnIssue&&!kinds.includes(turnIssue))kinds.push(turnIssue)
-  const current=rows.filter(r=>r.t.live&&!r.receipt).at(-1)||active.filter(r=>!r.receipt).at(-1)
+  // A fast read can complete before the next call is admitted. Retain the
+  // most recent truthful status in that gap instead of removing/reinserting
+  // the preview on every tool. Detached tasks have their own cards.
+  const current=rows.filter(r=>r.t.live&&!r.receipt).at(-1)||active.filter(r=>!r.receipt).at(-1)||rows.findLast(r=>!r.receipt)
   const latestCritical=critical.filter(r=>r.i!==current?.i&&!r.receipt).at(-1)
   const preview=isWorking?[current,latestCritical].filter(Boolean).sort((a,b)=>a.i-b.i):[]
-  const renderRow=(r,compact=false)=><ToolEvent key={r.detailKey} t={r.t} changes={changes} locked={locked} run={run} detailKey={r.detailKey} view={view} setView={setView} compact={compact}/>
+  function inspectTool(key){
+    const trigger=document.activeElement
+    setView(groupKey,true);setView(key,true);setView(key+':solo',true)
+    const bundle=sections.find(s=>s.kind==='tools'&&s.rows.some(r=>r.detailKey===key));if(bundle?.rows.length>1)setView(turnKey+':bundle:'+bundle.rows[0].i,true)
+    // Inspect the actual clicked call, not whichever replaces the preview.
+    requestAnimationFrame(()=>{if(document.activeElement!==document.body&&document.activeElement!==trigger)return;const detail=document.querySelector('[data-operation-tool="'+CSS.escape(key)+'"] > summary');detail?.focus({preventScroll:true});detail?.scrollIntoView({block:'nearest'})})
+  }
+  const renderRow=(r,compact=false,bundled=false)=><ToolEvent key={r.detailKey} t={r.t} changes={changes} locked={locked} run={run} detailKey={r.detailKey} view={view} setView={(k,v)=>{if(!bundled)setView(k+':solo',true);setView(k,v)}} compact={compact} verbose={mode==='verbose'} onExpand={inspectTool}/>
   const attentionCount=critical.length+unsettled.length
   const attention=!!(attentionCount||turnIssue)
   const skillUses=[...new Map((m.skillUses||[]).filter(x=>x?.id&&['manual','model'].includes(x.method)).map(x=>[x.id,x])).values()]
-  return <div className={'operation-group'+(attention?' has-critical':'')+(isWorking?' is-working':'')} data-turn-key={turnKey}>
-    <button className="operation-toggle" aria-expanded={expanded} data-operation-turn={turnKey} onClick={()=>setView(groupKey,!expanded)}>
-      <ChevronRight className={expanded?'expanded':''}/><span className="operation-count">操作记录 · {items.length} 项</span>
-      {(isWorking||attention)&&<span className="operation-label">{isWorking?'处理中':'已结束'}</span>}
-      {!!skillUses.length&&<span className="operation-skills" title={skillUses.map(x=>(x.source==='project'?'项目 · ':'全局 · ')+(x.name||x.id)).join('；')}><Puzzle/>已加载 {skillUses.length} 项技能</span>}
-      {attention&&<span className="operation-critical" title={critical.map(r=>r.status).join('；')+(turnIssue?'；'+turnIssue:'')}><AlertCircle/>{attentionCount>0?attentionCount+' 项需注意 · ':''}{kinds.join(' / ')}</span>}
-      {!attention&&(isWorking?<LoaderCircle className="spin operation-icon" aria-label="处理中"/>:active.some(r=>r.receipt)?null:<CheckCircle2 className="operation-icon" role="img" aria-label="已完成"><title>已完成</title></CheckCircle2>)}
+  const waitingPhase=phaseLabel(m,isWorking,active.filter(r=>!r.receipt).at(-1))
+  const attentionRows=rows.filter(r=>r.critical||unsettled.includes(r)).filter(r=>!r.receipt&&!preview.includes(r))
+  const totals=new Map()
+  for(const r of rows){const name=labels[r.t.name]||(r.t.name==='manbo_image'?'图像':'工具');totals.set(name,(totals.get(name)||0)+1)}
+  const summary=[...totals].slice(0,2).map(([n,c])=>n+(c>1?' ×'+c:'')).join('、')+(totals.size>2?' 等':'')
+  return <div className={'operation-group'+(attention?' has-critical':'')+(isWorking?' is-working':'')} data-turn-key={turnKey} data-transcript-mode={mode}>
+    <button className="operation-toggle" aria-expanded={expanded} aria-label={'操作记录 · '+(items.length+notes.length)+' 项'} data-operation-turn={turnKey} onClick={()=>setView(groupKey,!expanded)}>
+      <ChevronRight className={expanded?'expanded':''}/><span className="operation-count">{isWorking?waitingPhase:summary||(notes.length?'思考摘要':'操作记录')}</span>
+      {!!items.length&&<span className="operation-label">{items.length} 项</span>}
+      {!!skillUses.length&&<span className="operation-skills" title={skillUses.map(x=>(x.source==='project'?'项目 · ':'全局 · ')+(x.name||x.id)).join('；')}><Puzzle/>{skillUses.length}</span>}
+      {attention&&<span className="operation-critical" title={critical.map(r=>r.status).join('；')+(turnIssue?'；'+turnIssue:'')}><AlertCircle/>{kinds.join(' / ')}</span>}
+      {!attention&&(isWorking?<LoaderCircle className="spin operation-icon" aria-label={waitingPhase}/>:active.some(r=>r.receipt)?null:<CheckCircle2 className="operation-icon" role="img" aria-label="已完成"/> )}
     </button>
-    {expanded?<div className="operation-list">{rows.map(r=>renderRow(r,false))}</div>:preview.length>0?<div className="operation-preview">{preview.map(r=>renderRow(r,true))}</div>:null}
+    {expanded?<div className="operation-list">{sections.map(section=>{
+      if(section.kind==='note')return <PublicNote key={'p'+section.note.start} note={section.note} {...{turnKey,mode,view,setView}}/>
+      if(section.rows.length===1)return renderRow(section.rows[0])
+      return <ToolBundle key={'b'+section.rows[0].detailKey} group={section} {...{turnKey,mode,view,setView,renderRow}}/>
+    })}{m.legacyNote&&<small className="legacy-note">历史思考记录 · 来源未标注</small>}{mode==='verbose'&&<RetryHistory count={m.timeoutRetries}/>}</div>:preview.length>0?<div className="operation-preview">{preview.map(r=>renderRow(r,true))}</div>:null}
+    {!expanded&&attentionRows.length>0&&<div className="operation-alerts">{attentionRows.map(r=><button type="button" key={r.detailKey} onClick={()=>inspectTool(r.detailKey)} title={r.status}><AlertCircle/><b>{r.critical||'状态未确认'}</b><span>{labels[r.t.name]||r.t.name}</span>{!r.t.args?.private&&!/^(browser|computer)_/.test(r.t.name)&&<code>{r.t.label}</code>}<ChevronRight/></button>)}</div>}
   </div>
 }
-function ChangeSummary({items,changes,run,turnKey,setView}){
+function ChangeSummary({items,changes,run,turnKey,setView,mode}){
   const applied=items.map((t,i)=>({t,i,c:changes.find(c=>c.id===t.changeId&&c.undoable)})).filter(r=>r.c)
   if(!applied.length)return null
   function reveal({t,i}){
-    setView(turnKey+':group',true)
+    setView(disclosureKey(turnKey,mode),true)
     setView(turnKey+':tool:'+i+':'+(t.callId||''),true)
     requestAnimationFrame(()=>document.querySelector('[data-undo="'+CSS.escape(t.changeId)+'"]')?.scrollIntoView({block:'center'}))
   }
@@ -203,7 +245,22 @@ function ChangeSummary({items,changes,run,turnKey,setView}){
     {row.c.files.map(f=><div key={f.path}><span>{f.path}</span>{f.stats&&<small><b>+{f.stats.added}</b> −{f.stats.removed}</small>}</div>)}
   </div>)}</div>
 }
-function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked,backgroundItems=[],suggestions=[]}){
+const emptyRows=Object.freeze([])
+const Message=React.memo(MessageRow)
+// Event handlers must see the latest draft and access checks even when the
+// message itself did not change. Never share their targets across sessions.
+function useThreadActions(sessionId,handlers){
+  const latest=useRef(null)
+  React.useLayoutEffect(()=>{
+    latest.current={sessionId,handlers}
+    return ()=>{latest.current=null}
+  })
+  return React.useMemo(()=>Object.fromEntries(Object.keys(handlers).map(key=>[key,(...args)=>{
+    const current=latest.current
+    if(current?.sessionId===sessionId)return current?.handlers[key]?.(...args)
+  }])),[sessionId])
+}
+function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked,backgroundItems=[],suggestions=[]}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -222,26 +279,34 @@ function Message({m,working,changes,locked,run,turnKey,sessionId,view,setView,on
     <HistoryReferences refs={m.references}/>
 
     {failedImageTurn&&m.text&&<button type="button" className="mf-restore-text" disabled={!!draftLength} title={draftLength?'已有未发送文字，不会覆盖。':'复制本轮文字到当前草稿，不会发送。'} onClick={()=>restoreImageText(m.text)}><RotateCcw/>恢复本轮文字</button>}</div>}{!editor&&<MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked} onEdit={onEdit} editBlocked={editBlocked}/>}</div>
-  const items=m.tools||[]
+  const items=m.tools||[],mode=view[sessionId+':mode']||'normal'
+  const hasLog=!!(items.length||m.summarySpans?.length||m.legacyNote||m.timeoutRetries)
   return <section className="answer" data-run={m.turnId} data-message-index={messageIndex} tabIndex={-1}><div className="author"><Mark/><strong>{FORGE_NAME}</strong><small>{m.model}</small>{m.scheduledTaskId&&<small title="此轮由定时任务触发">定时任务</small>}{m.contextCompaction?.outcome==='succeeded'&&<small title={m.contextCompaction.reason==='auto'?'自动上下文压缩记录':'手动上下文压缩记录'}>上下文已压缩</small>}{!!m.elapsed&&<small>用时 {m.elapsed} 秒</small>}</div>
-    <TeamProgress answer={m} researchSources={sources} live={working} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
-    {!!items.length&&<OperationGroup receipts={backgroundItems} m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
+    <TeamProgress answer={m} researchSources={sources} live={working||backgroundItems.some(t=>t.kind==='team'&&t.phase==='running')} model={m.model} rows={m.team} stop={index=>run('stopAssistant',{turnId:m.turnId,index})} retryGraph={latestGraph&&!locked&&!draftLength?()=>run('graphResume',{turnId:m.turnId}):null}/>
+    {hasLog&&<OperationGroup mode={mode} receipts={backgroundItems} m={m} items={items} working={working} changes={changes} locked={locked} run={run} turnKey={turnKey} view={view} setView={setView}/>}
     {suggestions.map(t=><BackgroundSuggestion key={t.id} item={t} run={run}/>)}
     {!backgroundItems.length&&!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
     {m.plain&&<div className="search-output">{m.text}</div>}
-    {!m.plain&&m.text&&<div className="message-text"><Markdown remarkPlugins={[gfm]} rehypePlugins={[[sourceCitations,sources]]} components={{img:()=>null,span:({node,children})=>{const id=node?.properties?.['data-source-citation'],source=sources.find(s=>s.id===id);return source?<button type="button" className="source-citation" aria-label={'查看来源 '+id+'：'+source.title} title={'查看本轮来源 '+id+'：'+source.title} onClick={()=>showCitation(id)}>{children}</button>:<span>{children}</span>},a:({href,children})=>{let url=null;try{const parsed=new URL(href);if(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href}catch{}return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:<span>{children}</span>}}}>{m.text}</Markdown></div>}
+    {!m.plain&&m.text&&<div className="message-text"><AnswerMarkdown text={m.text} sources={sources} showCitation={showCitation} onBrowserLink={onBrowserLink} browserLinkAllowed={browserLinkAllowed}/></div>}
     {backgroundItems.map(t=><BackgroundCard key={t.id} task={t} run={run}/>)}
     {!!backgroundItems.length&&!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
     <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} onCandidate={onCandidate} draftLength={draftLength}/>
     <MemoryRefs refs={m.memoryRefs}/>
-    {!locked&&<ChangeSummary items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
-    {working&&<div className="working"><LoaderCircle className="spin"/><span>正在处理</span></div>}
-    {m.error&&<p className="message-error"><AlertCircle/>{studioImages?.length?'图片已保存；后续对话未完成。'+m.error:m.error}</p>}
+    {!locked&&<ChangeSummary mode={mode} items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
+    {working&&!hasLog&&<div className="working"><LoaderCircle className="spin"/><span>{phaseLabel(m,true,null)}</span></div>}
+    {m.error&&<TurnError m={m} saved={!!studioImages?.length}/>}
     <MessageActions message={m} index={messageIndex} target={replyTarget} onReply={onReply} retraction={retraction} onRetract={onRetract} locked={locked}/>
   </section>
 }
 
-function WorkspaceInspector({state,run,close}){
+function DirectoryControls({s,project,run,locked,inDialog=false}){
+  return <>
+            <button id={inDialog?'workspace-folder':'folder'} className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic||s.pendingDirectory?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择目录')}</span><ChevronDown className="tiny"/></button>
+            {s.automatic&&<button aria-label="打开会话目录" title="打开会话目录" className="icon-btn detach" disabled={locked} onClick={()=>run('openChatDirectory')}><ExternalLink/></button>}
+            {s.root&&!s.automatic&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
+  </>
+}
+function WorkspaceInspector({state,run,close,s,project}){
   const [tab,setTab]=useState('search'),[mode,setMode]=useState('text'),[query,setQuery]=useState(''),[scope,setScope]=useState('.'),[sensitive,setSensitive]=useState(false),[staged,setStaged]=useState(false),[pending,wait]=useState(false)
   const text=state.inspection?.kind===tab?state.inspection.text:''
   async function inspect(){
@@ -252,11 +317,12 @@ function WorkspaceInspector({state,run,close}){
   }
   return <div className="shade"><article className="workspace-panel" role="dialog" aria-modal="true" aria-label="工作区">
     <h2>工作区<button title="关闭" onClick={close}><X/></button></h2>
+    <div className="workspace-directory"><DirectoryControls s={s} project={project} run={run} locked={!!state.busy||pending} inDialog/></div>
     <div className="inspect-tabs"><button id="inspect-search" className={tab==='search'?'selected':''} onClick={()=>setTab('search')} disabled={pending}>搜索</button><button id="inspect-git" className={tab==='git'?'selected':''} onClick={()=>setTab('git')} disabled={pending}>Git Diff</button></div>
     <label>目录 <input aria-label="相对目录" value={scope} onChange={e=>setScope(e.target.value)} placeholder="."/></label>
     {tab==='search'?<div className="inspect-controls"><select aria-label="搜索模式" value={mode} onChange={e=>setMode(e.target.value)}><option value="name">文件名</option><option value="text">全文</option><option value="regex">正则</option></select><input id="inspect-query" placeholder="搜索内容" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&query.trim())inspect()}}/><label><input type="checkbox" checked={sensitive} onChange={e=>setSensitive(e.target.checked)}/>区分大小写</label></div>:
     <label><input type="checkbox" checked={staged} onChange={e=>setStaged(e.target.checked)}/>查看暂存区差异</label>}
-    <button id="inspect-run" className="primary" disabled={pending||(tab==='search'&&!query.trim())} onClick={inspect}>{pending?'正在读取…':tab==='search'?'搜索':'查看差异'}</button>
+    <button id="inspect-run" className="primary" disabled={pending||!s.root||(tab==='search'&&!query.trim())} onClick={inspect}>{pending?'正在读取…':tab==='search'?'搜索':'查看差异'}</button>
     <pre id="inspect-result">{text||'搜索或查看本地差异，不消耗模型额度。'}</pre>
   </article></div>
 }
@@ -328,6 +394,16 @@ function SkillSelection({skills,locked,onOpen}){
 
 function RenameDialog({target,run,close}){
   const [value,setValue]=useState(target.name),[saving,setSaving]=useState(false)
+  const dialog=useRef(null),composing=useRef(false),imeEscape=useRef(false)
+  React.useLayoutEffect(()=>{const el=dialog.current;el.showModal();return()=>el.close()},[])
+  function keepTab(e){
+    if(e.key==='Escape')imeEscape.current=composing.current||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229
+    if(composing.current||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
+    if(e.key!=='Tab')return
+    const nodes=Array.from(dialog.current.querySelectorAll('input:not(:disabled),button:not(:disabled)'))
+    const from=e.shiftKey?nodes[0]:nodes.at(-1),to=e.shiftKey?nodes.at(-1):nodes[0]
+    if(from&&document.activeElement===from){e.preventDefault();to.focus()}
+  }
   const max=target.kind==='project'?80:120
   async function submit(e){
     e.preventDefault()
@@ -337,20 +413,47 @@ function RenameDialog({target,run,close}){
     setSaving(false)
     if(ok)close()
   }
-  return <div className="shade"><article className="rename-dialog" role="dialog" aria-modal="true"><h2>{target.kind==='project'?'重命名项目':'重命名会话'}</h2>
-    <form onSubmit={submit}><label htmlFor="rename-input">名称</label><input id="rename-input" autoFocus value={value} maxLength={max} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')close()}}/>
+  return <dialog ref={dialog} className="rename-modal" aria-labelledby="rename-title" onCancel={e=>{e.preventDefault();if(!composing.current&&!imeEscape.current)close();imeEscape.current=false}} onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onKeyDown={keepTab}><article className="rename-dialog"><h2 id="rename-title">{target.kind==='project'?'重命名项目':'重命名会话'}</h2>
+    <form onSubmit={submit}><label htmlFor="rename-input">名称</label><input id="rename-input" autoFocus value={value} maxLength={max} onChange={e=>setValue(e.target.value)}/>
       <footer><button type="button" onClick={close}>取消</button><button id="rename-save" type="submit" className="primary" disabled={!value.trim()||saving}>{saving?'保存中…':'保存'}</button></footer>
-    </form></article></div>
+    </form></article></dialog>
 }
 function ContextMenu({target,run,rename,remove,deleteReason,close}){
   const project=target.kind==='project'
-  return <div className="side-context" role="menu" aria-label={project?'项目操作':'会话操作'} style={{left:target.x,top:target.y}}>
-    {!target.archived&&<button data-action="rename" role="menuitem" onClick={()=>{rename(target);close()}}><Pencil/>重命名</button>}
-    {!project&&!target.archived&&<button data-action="pin" role="menuitem" onClick={()=>{run('pinSession',target.id);close()}}><Pin/>{target.pinned?'取消置顶':'置顶'}</button>}
-    <button data-action={target.archived?'restore':'archive'} role="menuitem" onClick={()=>{run(project?'archiveProject':'archiveSession',{id:target.id,archived:!target.archived});close()}}>
+  const handoff=action=>{const {trigger,...item}=target;trigger.focus({preventScroll:true});close();action(item)}
+  function change(type,value){
+    const rail=target.trigger.closest('.side')
+    handoff(async()=>{
+      await run(type,value)
+      requestAnimationFrame(()=>{
+        if(!rail?.isConnected||target.trigger.isConnected||document.activeElement!==document.body)return
+        const selector='[data-'+(project?'project':'session')+'-menu="'+CSS.escape(target.id)+'"]'
+        const next=rail.querySelector(selector)||rail.querySelector('.nav-label[aria-current="page"]')||rail.querySelector('#new')
+        next?.focus({preventScroll:true})
+      })
+    })
+  }
+  return <NavigationMenu className="side-context" trigger={target.trigger} close={close} aria-label={project?'项目操作':'会话操作'} style={{left:target.x,top:target.y}}>
+    {!target.archived&&<button data-action="rename" role="menuitem" onClick={()=>handoff(rename)}><Pencil/>重命名</button>}
+    {!project&&!target.archived&&<button data-action="pin" role="menuitem" onClick={()=>change('pinSession',target.id)}><Pin/>{target.pinned?'取消置顶':'置顶'}</button>}
+    <button data-action={target.archived?'restore':'archive'} role="menuitem" onClick={()=>change(project?'archiveProject':'archiveSession',{id:target.id,archived:!target.archived})}>
       {target.archived?<ArchiveRestore/>:<Archive/>}{target.archived?'恢复':'归档'}
     </button>
-    {!project&&<button data-action="delete" role="menuitem" className="context-danger" disabled={!!deleteReason} title={deleteReason||'永久删除会话'} onClick={()=>{remove(target);close()}}><Trash2/>删除</button>}
+    {!project&&<button data-action="delete" role="menuitem" className="context-danger" disabled={!!deleteReason} title={deleteReason||'永久删除会话'} onClick={()=>handoff(remove)}><Trash2/>删除</button>}
+  </NavigationMenu>
+}
+// Stable component identities preserve focus and a press/release pair across streamed state broadcasts.
+function SidebarMenuButton({kind,item,name,locked,menu,showMenu}){
+  const isProject=kind==='project'
+  return <button className="context-trigger icon-btn" aria-label={name+'的操作'} aria-haspopup="menu" aria-expanded={menu?.kind===kind&&menu.id===item.id}
+    {...(isProject?{'data-project-menu':item.id}:{'data-session-menu':item.id})} disabled={locked} title="更多操作" onClick={e=>showMenu(kind,item,name,e)}><MoreHorizontal/></button>
+}
+function SidebarChatRow({chat,indent=false,archived=false,s,view,state,run,locked,menu,showMenu}){
+  const current=chat.id===s.id&&!archived&&!view
+  return <div className={'nav-row chat-row'+(indent?' indent':'')+(current?' active':'')+(archived?' archived-row':'')}>
+    <button data-session-select={chat.id} className="nav-label" aria-current={current?'page':undefined} disabled={archived} onClick={()=>run('select',chat.id)} title={chat.title}>
+      {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
+    <SidebarMenuButton {...{locked,menu,showMenu}} kind="session" item={chat} name={chat.title||'新会话'}/>
   </div>
 }
 function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTasks,view,showLibrary,localDeleteBusy}){
@@ -370,34 +473,23 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
   const activeProjects=projects.filter(p=>!p.archived)
   const general=sessions.filter(x=>(!x.projectId||x.automatic)&&!x.pinned&&!x.archived&&matches(x))
   function showMenu(kind,item,name,e){
-    const rect=e.currentTarget.getBoundingClientRect()
-    setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(kind==='session'?(item.archived?92:172):(item.archived?54:102))))})
+    const trigger=e.currentTarget,rect=trigger.getBoundingClientRect()
+    setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,trigger,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(kind==='session'?(item.archived?92:172):(item.archived?54:102))))})
   }
-  function MenuButton({kind,item,name}){
-    const isProject=kind==='project'
-    return <button className="context-trigger icon-btn" aria-label={name+'的操作'} aria-expanded={menu?.kind===kind&&menu.id===item.id}
-      {...(isProject?{'data-project-menu':item.id}:{'data-session-menu':item.id})} disabled={locked} title="更多操作" onClick={e=>showMenu(kind,item,name,e)}><MoreHorizontal/></button>
-  }
-  function ChatRow({chat,indent=false,archived=false}){
-    const current=chat.id===s.id&&!archived&&!view
-    return <div className={'nav-row chat-row'+(indent?' indent':'')+(current?' active':'')+(archived?' archived-row':'')}>
-      <button data-session-select={chat.id} className="nav-label" aria-current={current?'page':undefined} disabled={archived} onClick={()=>run('select',chat.id)} title={chat.title}>
-        {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
-      <MenuButton kind="session" item={chat} name={chat.title||'新会话'}/>
-    </div>
-  }
+  const rowProps={s,view,state,run,locked,menu,showMenu}
   return <aside className="side" aria-label="项目与会话">
     <div className="side-brand"><Brand/><button id="close-sidebar" className="icon-btn close-sidebar" aria-label="关闭侧栏" title="关闭侧栏" onClick={onClose}><X/></button></div>
     <div className="side-actions"><button id="new" className="new-thread" onClick={()=>run('new')}><Plus/>新建对话</button></div>
     <div className="side-top-destinations">
       <button id="library-open" className={'side-destination'+(view==='search'?' selected':'')} onClick={()=>showLibrary('search')}><Search/>搜索<kbd>Ctrl K</kbd></button>
+      <button id="media-open" className={'side-destination'+(view==='media'?' selected':'')} onClick={()=>showLibrary('media')}><GalleryIcon/>媒体库</button>
       <TaskLinks state={state} open={openTasks}/>
     </div>
     {state.legacyAvailable&&<button id="import-legacy" className="legacy-import" disabled={locked} onClick={()=>run('importLegacy')}>导入旧版会话记录</button>}
     <nav className="side-nav" onScroll={()=>setMenu(null)}>
       {sessions.some(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c))&&<>
         <div className="nav-heading">置顶</div>
-        {sessions.filter(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c)).map(c=><ChatRow key={c.id} chat={c}/>)}
+        {sessions.filter(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c)).map(c=><SidebarChatRow key={c.id} {...rowProps} chat={c}/>)}
       </>}
       <div className="nav-heading"><span>项目</span><button id="add-project" className="icon-btn" disabled={locked} title="添加项目" aria-label="添加项目" onClick={()=>run('addProject')}><FolderPlus/></button></div>
       {!activeProjects.length&&!q&&<button className="empty-project" disabled={locked} onClick={()=>run('addProject')}><FolderOpen/>打开一个本地文件夹</button>}
@@ -411,17 +503,17 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
             <button className="nav-label project-toggle" data-project-toggle={p.id} aria-expanded={expanded} title={p.root} disabled={!!q} onClick={()=>!q&&run('toggleProject',p.id)}>
               <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span></button>
             <button className="icon-btn project-new" data-project-new={p.id} aria-label={'在'+p.name+'中新建会话'} title="在此项目中新建会话" onClick={()=>{run('projectNew',p.id)}}><Plus/></button>
-            <MenuButton kind="project" item={p} name={p.name}/>
+            <SidebarMenuButton {...{locked,menu,showMenu}} kind="project" item={p} name={p.name}/>
           </div>
-          {expanded&&<div className="project-chats">{filtered.length?filtered.filter(chat=>!chat.pinned||!matches(chat)).map(chat=><ChatRow key={chat.id} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
+          {expanded&&<div className="project-chats">{filtered.length?filtered.filter(chat=>!chat.pinned||!matches(chat)).map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
         </div>
       })}
       <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="在默认目录中新建独立聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
-      {general.map(chat=><ChatRow key={chat.id} chat={chat}/>)}
+      {general.map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat}/>)}
       {q&&!general.length&&!activeProjects.some(p=>projectMatches(p)||sessions.some(c=>c.projectId===p.id&&!c.archived&&matches(c)))&&<p className="search-empty">没有匹配的项目或会话</p>}
     </nav>
     <RailResize/>
-    {menu&&<ContextMenu target={menu} run={run} rename={onRename} remove={onDelete} deleteReason={localDeleteBusy?'请等待正在提交的任务或附件处理完成。':sessionDeletionPlan(state,{id:menu.id}).reason} close={()=>setMenu(null)}/>}
+    {menu&&<ContextMenu key={menu.kind+':'+menu.id} target={menu} run={run} rename={onRename} remove={onDelete} deleteReason={localDeleteBusy?'请等待正在提交的任务或附件处理完成。':sessionDeletionPlan(state,{id:menu.id}).reason} close={()=>setMenu(null)}/>}
     <AccountMenu state={state} locked={!!state.tasks.length} navigate={navigate} run={run}/>
   </aside>
 }
@@ -476,11 +568,11 @@ function TeamPicker({state,activeMode,chooseMode,openSettings,open,onToggle,onCl
 }
 // A single open menu state for the three adjacent controls. Keyboard and
 // mouse interactions cannot leave multiple overlapping composer popovers.
-function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,openContext}){
+function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,attachmentItems}){
   const [menu,setMenu]=useState(null),root=useRef()
   useEffect(()=>{
     if(!menu)return
-    const trigger=menu==='model'?'#model':menu==='permission'?'#permission':'#team-mode'
+    const trigger=menu==='model'?'#model':menu==='effort'?'#reasoning-effort':menu==='permission'?'#permission':menu==='more'?'#composer-more':'#team-mode'
     const pointer=e=>{
       if(!root.current?.querySelector('[data-composer-menu="'+menu+'"]')?.contains(e.target))setMenu(null)
     }
@@ -489,13 +581,19 @@ function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,o
     document.addEventListener('keydown',key)
     return()=>{document.removeEventListener('pointerdown',pointer,true);document.removeEventListener('keydown',key)}
   },[menu])
-  useEffect(()=>{if(state.busy&&(menu==='team'||menu==='model'))setMenu(null)},[state.busy,menu])
+  useEffect(()=>{if(state.busy&&['team','model','effort'].includes(menu))setMenu(null)},[state.busy,menu])
+  useEffect(()=>setMenu(m=>m==='effort'?null:m),[s.id,s.model,state.reasoningEffort?.binding])
   const control=key=>({open:menu===key,onToggle:()=>setMenu(current=>current===key?null:key),onClose:()=>setMenu(current=>current===key?null:current)})
   return <div className="composer-tools" ref={root}>
+    <div className="composer-more" data-composer-menu="more">
+      <button type="button" id="composer-more" aria-label="添加附件或截图" title="添加附件或截图" aria-expanded={menu==='more'} aria-controls="composer-add-menu" onClick={control('more').onToggle}><Plus aria-hidden="true"/></button>
+      <div className="composer-add-menu" id="composer-add-menu" role="group" aria-label="添加附件或截图" hidden={menu!=='more'} onClick={e=>{if(e.target.closest('button'))setMenu(null)}}>{attachmentItems}</div>
+    </div>
+    <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
+    <div className="composer-spacer" aria-hidden="true"/>
     <TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>
     <Models state={state} s={s} run={run} {...control('model')}/>
-    <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
-    <ContextMeter context={state.context} model={s.model} onOpen={()=>{setMenu(null);openContext()}}/>
+    <ReasoningPicker state={state} s={s} run={run} {...control('effort')}/>
   </div>
 }
 function TeamConfigDialog({mode,close,configure}){
@@ -651,12 +749,12 @@ function Desktop({state,run}){
   const pending=state.tasks.filter(t=>t.approvalId)
   const nextTask=pending.find(t=>t.id!==s?.id)||state.tasks.find(t=>t.id!==s?.id)
   const background=!!nextTask
+  const visitTurn=useRef(null)
   async function visit(t){
     if(t.id!==state.active&&!await run('select',t.id))return
     openTasks(null);defer(null);navigate(null);setWorkspacePanel(false);conversation()
     if(!t.approvalId)requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      const target=feed.current?.querySelector('[data-run="'+CSS.escape(t.runId)+'"]')
-      if(target)target.scrollIntoView({block:'center'})
+      visitTurn.current?.(t.id,t.runId)
     }))
     if(narrow)collapse(true)
   }
@@ -671,6 +769,20 @@ function Desktop({state,run}){
   const showArtifacts=!snapshotOpen&&!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
   useEffect(()=>{setArtifactOwner(null)},[artifactScope])
   function closeArtifacts(){setArtifactOwner(null);requestAnimationFrame(()=>artifactButton.current?.focus({preventScroll:true}))}
+  const [mediaTarget,setMediaTarget]=useState(null)
+  async function visitMedia(row,edit){
+    if(row.sessionId!==s.id&&!await run('select',row.sessionId))return
+    setMediaTarget({row,edit})
+    conversation()
+  }
+  useEffect(()=>{
+    if(!mediaTarget||view||s?.id!==mediaTarget.row.sessionId)return
+    const {row,edit}=mediaTarget
+    setMediaTarget(null)
+    if(!state.studioArtifacts?.some(x=>x.versionId===row.versionId))return
+    if(edit)editStudioImage(row.reference)
+    else requestAnimationFrame(()=>jumpReply(s.messages.findIndex(m=>m.role==='assistant'&&m.turnId===row.turnId)))
+  },[mediaTarget,view,s?.id])
   function editStudioImage(ref){
     if(locked||s.recoveryAvailable||!state.imageStudio?.enabled||!/^I-[a-f0-9]{16}$/.test(ref))return
     draft((drafts[s.id]?drafts[s.id]+'\n':'')+'编辑图片 '+ref+'：');setArtifactOwner(null);requestAnimationFrame(()=>document.querySelector('textarea')?.focus())
@@ -689,16 +801,31 @@ function Desktop({state,run}){
   const text=s?drafts[s.id]||'':''
   const version=useRef(new Map()),sendLocks=useRef(new Set())
   const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
-  const input=useRef(),feed=useRef(),follow=useRef(true)
+  const input=useRef()
+  const {feed,follow,indices,first,earlier,scrollHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0)
   const referenceDraft=useReferenceDraft(state,s)
   const replyDraft=useReplyDraft(state,s)
   const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
   function selectReply(index){if(replyDraft.choose(index))input.current?.focus()}
-  function jumpReply(index){
-    if(!Number.isSafeInteger(index)||index<0)return
-    const target=feed.current?.querySelector('[data-message-index="'+index+'"]')
-    if(target){follow.current=false;target.scrollIntoView({block:'center'});target.focus({preventScroll:true})}
-  }
+  React.useLayoutEffect(()=>{
+    visitTurn.current=(sessionId,runId)=>{
+      if(!s||s.id!==sessionId||!runId)return
+      const index=s.messages.findIndex(m=>m.role==='assistant'&&m.turnId===runId)
+      if(index>=0)jumpReply(index)
+    }
+    return ()=>{visitTurn.current=null}
+  })
+  // Only an explicit edit should focus the field. Paging a saved draft
+  // back into view must not scroll to it or steal focus from the composer.
+  const editFocus=useRef(null)
+  React.useLayoutEffect(()=>{
+    const request=editFocus.current
+    editFocus.current=null
+    if(!request||request.id!==s?.id||request.index!==editDraft?.index)return
+    const field=feed.current?.querySelector('.message-editor textarea')
+    field?.focus()
+    field?.setSelectionRange(field.value.length,field.value.length)
+  },[s?.id,editDraft?.index])
   const canEdit=!!s&&!locked&&modelReady&&!state.messageRetraction?.busy&&!state.pendingMessageEdit&&!attachmentWorking&&!sendLocks.current.has(s.id)
   function patchEdit(id,patch){setEditDrafts(prev=>prev[id]?{...prev,[id]:{...prev[id],...patch}}:prev)}
   function clearEdit(id){setEditDrafts(prev=>{const next={...prev};delete next[id];return next})}
@@ -707,6 +834,7 @@ function Desktop({state,run}){
     const m=s.messages?.[index],target=state.replyTargets?.[index],mode=editMode(s.messages,index,state.messageRetraction)
     if(!target||!mode)return
     const text=String(m.text||'')
+    editFocus.current={id:s.id,index}
     setEditDrafts(prev=>({...prev,[s.id]:{index,token:target.token,turnId:m.turnId,mode,original:text,text,pending:false,error:''}}))
   }
   const staleEdit=!!editDraft&&(state.replyTargets?.[editDraft.index]?.token!==editDraft.token||(!state.messageRetraction?.busy&&editMode(s.messages,editDraft.index,state.messageRetraction)!==editDraft.mode))
@@ -779,7 +907,7 @@ function Desktop({state,run}){
   const refIssue=referenceSendIssue(referenceDraft.entries,command,team.enabled||team.auto)
   const replyIssue=replySendIssue(replyDraft.target,command,team.enabled||team.auto)
   const queueReady=running&&state.backgroundQueueEligible===true&&!state.backgroundUserWaiting&&modelReady&&!!text.trim()&&!text.trimStart().startsWith('/')&&!command&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&!team.enabled&&!team.auto&&!picker.open&&!attachmentWorking&&!imageIssue&&!documentIssue&&!refIssue&&!replyIssue&&!teamProblem&&!visibleRetract&&!state.pendingMessageEdit&&!editDraft?.pending&&!state.awaiting&&!state.approval
-  async function send(){
+  async function send(background=false){
     const id=s?.id,stamp=version.current.get(id)||0
     if(!id||(locked&&!queueReady)||state.backgroundUserWaiting||visibleRetract||state.pendingMessageEdit||editDraft?.pending||picker.open||intakeLocks.current.has(id)||images.isBusy()||documents.isBusy()||imageIssue||documentIssue||refIssue||replyIssue||graphProblem||sendLocks.current.has(id))return
     sendLocks.current.add(id)
@@ -796,7 +924,7 @@ function Desktop({state,run}){
       if(!command[2])return
       const params={name:command[1].toLowerCase()==='github'?'github_lookup':'web_search',query:command[2],engine:override||state.searchEngine}
       setFailedSearch(null)
-      if(await run('lookup',params))clearSentText()
+      if(await run('lookup',background===true?{...params,background:true}:params))clearSentText()
       else if(params.name==='web_search'&&validSessionsRef.current.has(id))setFailedSearch({params,text,id:s.id})
       return
     }
@@ -812,7 +940,7 @@ function Desktop({state,run}){
         if(referenceTokens.length)referenceDraft.fail(message||'引用发送失败，请检查选择。')
         if(replyToken)replyDraft.fail(replyScope,replyToken,message||'回复发送失败，请重新检查引用。')
       }
-      if(await (team.auto?run('autoSend',graphTurn?{text,limit:team.limit,mode:'graph',budget:team.budget||128000}:rosterTurn?{text,...attachments,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,...attachments,limit:team.limit,model:team.model||s.model},failed):team.enabled?run('teamSend',{tasks,text,...attachments},failed):run('send',refs.length||docRefs.length||referenceTokens.length||replyToken?{text,...attachments}:text,failed))){
+      if(await (team.auto?run('autoSend',graphTurn?{text,limit:team.limit,mode:'graph',budget:team.budget||128000}:rosterTurn?{text,...attachments,limit:team.limit,mode:'roster',...(peerTurn?{peerCollaboration:true}:{})}:{text,...attachments,limit:team.limit,model:team.model||s.model},failed):team.enabled?run(background==='team'?'backgroundTeam':'teamSend',{tasks,text,...attachments},failed):run('send',refs.length||docRefs.length||referenceTokens.length||replyToken?{text,...attachments}:text,failed))){
         clearSentText()
         if(referenceTokens.length)referenceDraft.consume(referenceScope,referenceTokens)
         if(replyToken)replyDraft.consume(replyScope,replyToken)
@@ -821,25 +949,30 @@ function Desktop({state,run}){
     }
     }finally{sendLocks.current.delete(id)}
   }
+  const threadActions=useThreadActions(s?.id,{onEditStudio:editStudioImage,run,setView,onCandidate:candidateDraft,reuseImage:images.reuse,previewImage,reuseDocument:documents.reuse,previewDocument,restoreImageText,onReply:selectReply,jumpReply,onRetract:requestRetraction,onEdit:selectEdit,onBrowserLink:browserLink})
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
   const localDeleteBusy=attachmentWorking||Object.values(intaking).some(Boolean)||sendLocks.current.size>0
   const deletionState=localDeleteBusy&&state.sessionDeletion?{...state,sessionDeletion:{...state.sessionDeletion,busy:true,blockedReason:'请等待正在提交的任务或附件处理完成。'}}:state
-  const messages=s.messages||[]
+  const messages=s.messages||[],newConversation=!messages.length&&!(s.messageCount>0)
   const activeBackgroundTasks=activeBackground(state),sessionBackground=backgroundRows(state).filter(t=>t.sessionId===s.id),sessionSuggestions=(state.backgroundSuggestions||[]).filter(t=>t.sessionId===s.id),sessionReceipts=studioReceiptRows(state,s.id)
+  const receiptsByTurn=byTurn(sessionReceipts,'originTurnId'),suggestionsByTurn=byTurn(sessionSuggestions,'originTurnId'),imagesByTurn=byTurn(state.studioArtifacts||[],'turnId')
   const runningAnswer=running&&!state.localBusy?messages.findLast(m=>m.role==='assistant'&&m.turnId===state.tasks.find(t=>t.id===s.id)?.runId):null
   const activeTeamMode=running?(runningAnswer?.autoLimit?'auto':runningAnswer?.team?'manual':'off'):teamMode(team)
   const full=state.permission?.mode==='full'
+  const manualSend=!running&&!locked&&team.enabled&&!team.auto&&!teamProblem&&!command
+  const sendDisabled=state.stopping||(!locked&&(!!state.backgroundUserWaiting||!!state.pendingMessageEdit||!!editDraft?.pending||!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))
+  const backgroundBlocked=refs.length||docRefs.length||referenceDraft.entries.length||replyDraft.target?'后台分工仅支持纯文字':s.recoveryAvailable?'请先处理会话恢复':activeBackgroundTasks.some(t=>t.kind==='team')?'已有后台分工运行中':''
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')+(showArtifacts?' af-docked':'')}>
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
-    <main className={view?'show-library':!messages.length?'new-conversation':'reading-conversation'}>
-      {view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
+    <main className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
+      {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
-        <div className="header-tools"><button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
+        <div className="header-tools">{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
         {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
-        {s.root&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
+        {(s.root||messages.length>0)&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
       </header>
       {(background||state.awaiting)&&!reviewing&&<div className="job-strip" role="status">
         <span>{pending.length?pending.length+' 项待审批':state.tasks.length+' 个会话运行中'} · {original?.title}</span>
@@ -849,25 +982,33 @@ function Desktop({state,run}){
       {state.warning&&<div className="top-warning"><AlertCircle/>{state.warning}</div>}
       <div className={'conversation-stage'+(drop.over?' mf-drop-active':'')} key={s.id} data-drop-session={s.id} {...drop.props}>
         {drop.over&&<div className="mf-drop-overlay" role="status"><Paperclip/>松开添加附件</div>}
-        <section className="feed" ref={feed} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<90}}>
-        {!messages.length?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
-          {s.root&&<div className="welcome-suggestions">{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
-            <button key={label} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
-        </div>:<div className="thread">{messages.map((m,i)=>{
+        <section className="feed" ref={feed} onScroll={scrollHistory}>
+        {newConversation?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
+          {/* Keep the centered composer still when starter suggestions leave the tab order. */}
+          {s.root&&<div className="welcome-suggestions" aria-hidden={text?true:undefined} style={text?{visibility:'hidden'}:undefined}>{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
+            <button key={label} disabled={!!text} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
+        </div>:<div className="thread">
+          {first>0&&<button type="button" className="earlier-messages" onClick={earlier}>查看更早的消息</button>}
+          {indices.map(i=>{
+          if(i===null)return <div key="gap" ref={gap} aria-hidden="true" style={{height:space}}/>
+          const m=messages[i]
           const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
-          return <Message backgroundItems={m.role==='assistant'?sessionReceipts.filter(t=>t.originTurnId===m.turnId):[]} suggestions={m.role==='assistant'?sessionSuggestions.filter(t=>t.originTurnId===m.turnId):[]} key={s.id+':'+(m.id||i)} m={m} studioImages={m.role==='assistant'?(state.studioArtifacts||[]).filter(x=>x.turnId===m.turnId):[]} onEditStudio={editStudioImage} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||[]} locked={locked} run={run} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} setView={setView} onBrowserLink={browser?.embedded?browserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} onCandidate={candidateDraft} draftLength={text.length} reuseImage={images.reuse} previewImage={previewImage} reuseDocument={documents.reuse} previewDocument={previewDocument} attachmentBlocked={attachmentWorking} restoreImageText={restoreImageText} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} onReply={selectReply} jumpReply={jumpReply} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} onRetract={requestRetraction} onEdit={selectEdit} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+          const candidate=Array.isArray(m.sources)&&m.sources.some(source=>source?.kind==='candidate')
+          const draftLength=candidate?text.length:(failed||i===messages.length-1&&m.team)?Number(!!text):0
+          return <Message key={s.id+':'+(m.id||i)} {...threadActions} backgroundItems={m.role==='assistant'?receiptsByTurn.get(m.turnId)||emptyRows:emptyRows} suggestions={m.role==='assistant'?suggestionsByTurn.get(m.turnId)||emptyRows:emptyRows} m={m} studioImages={m.role==='assistant'?imagesByTurn.get(m.turnId)||emptyRows:emptyRows} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||emptyRows} locked={locked} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} onBrowserLink={browser?.embedded?threadActions.onBrowserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} draftLength={draftLength} attachmentBlocked={attachmentWorking} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
         })}</div>}
       </section>
       <div className="bottom">
         {state.backgroundUserWaiting&&<div className="bg-user-waiting" role="status"><Clock3 aria-hidden="true"/>消息等待发送</div>}
-        <BackgroundShelf key={s.id} tasks={sessionBackground.filter(t=>t.phase==='running')} jump={t=>{const target=feed.current?.querySelector('[data-bg-task="'+CSS.escape(t.id)+'"]');if(target){follow.current=false;target.scrollIntoView({block:'center'});target.querySelector('button')?.focus({preventScroll:true})}}}/>
+        <BackgroundShelf key={s.id} tasks={sessionBackground.filter(t=>t.phase==='running')} jump={t=>jumpReply(messages.findIndex(m=>m.turnId===t.originTurnId&&m.role==='assistant'),'[data-bg-task="'+CSS.escape(t.id)+'"]')}/>
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
         {state.pendingMessageEdit&&<PendingMessageEdit key={state.pendingMessageEdit.id} pending={state.pendingMessageEdit} blocked={locked||attachmentWorking||state.messageRetraction?.busy} run={run}/>}
         {state.messageRetraction?.recovery&&<div className="resume-notice" role="status"><span><AlertCircle/>上次撤回结果需要核对。</span><button id="retract-recovery" onClick={()=>requestRetraction(state.messageRetraction.turnId)}>核对结果</button></div>}
         {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
-        <div className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
+        {newConversation&&<div className="composer-location" data-workspace-strip=""><span><Monitor/>此计算机</span><DirectoryControls s={s} project={project} run={run} locked={locked}/></div>}
+        <div onClick={e=>{if(e.target===e.currentTarget||e.target.classList.contains('prompt-entry'))input.current?.focus({preventScroll:true})}} className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
           {(refs.length>0||docRefs.length>0||images.view.note||documents.view.note)&&<div className="composer-attachments">
             <ImageDraft key={s.id} refs={refs} sessionId={s.id} images={images} preview={previewImage} blocked={attachmentWorking}/>
             <DocumentDraft key={s.id+':documents'} refs={docRefs} documents={documents} preview={previewDocument} blocked={attachmentWorking}/>
@@ -876,33 +1017,49 @@ function Desktop({state,run}){
           <ReplyDraft draft={replyDraft} issue={replyIssue} jump={jumpReply}/>
           <ReferenceDraftChips draft={referenceDraft} issue={refIssue} blocked={false}/>
           <SkillSelection skills={state.skills} locked={locked} onOpen={()=>navigate('skills')}/>
-          {!locked&&(team.enabled||team.auto)&&<div className="team-chip team-compact-note" role="status">
+          {manualSend&&<section className="team-chip manual-dispatch" aria-label="手动分工">
+            <button type="button" className="manual-assignments" onClick={openTeamSettings} title="查看或修改两位助手的分工">
+              {team.tasks.map((r,i)=><span key={i}><b>助手 {i+1}</b>{r.task}</span>)}<Settings aria-hidden="true"/>
+            </button>
+            <div className="manual-options"><small>额外计费 · {backgroundBlocked||'前台由主模型汇总，后台可继续聊天'}</small>
+              <button type="button" id="send" disabled={sendDisabled} onClick={()=>send()} title="等待两位助手返回，再由主模型汇总">前台分工 ↵</button>
+              <button type="button" id="background-team" title={backgroundBlocked||'每位助手最多 4 次请求、64K Token 本地预算。报告留在原消息，不自动汇总。'} disabled={sendDisabled||!!backgroundBlocked} onClick={()=>send('team')}>后台分工</button>
+            </div>
+          </section>}
+          {!manualSend&&!locked&&(team.enabled||team.auto)&&<div className="team-chip team-compact-note" role="status">
             {teamProblem?<button type="button" className="team-config-needed" onClick={openTeamSettings}><AlertCircle/>{teamProblem}<Settings/></button>:<span>{graphTurn?'依赖调度 · '+(team.budget||128000)/1000+'K Token · ':peerTurn?'成员联调 · ':rosterTurn?'按能力分工 · ':''}{team.auto?'最多 '+(rosterTurn||graphTurn?rosterLimit:team.limit):'2'} 名助手 · 额外计费</span>}
           </div>}
           {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&!attachmentWorking&&!images.view.failed&&!documents.view.failed&&!locked&&failedSearch?.id===s.id&&failedSearch.text===text&&<button className="command-tip" onClick={()=>run('openSearchPage',failedSearch.params)}>在浏览器中用{engines[failedSearch.params.engine].label}搜索</button>}
-          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息</div>}
+          {!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target&&command&&<div className="command-tip">发送至 {command[1].toLowerCase()==='github'?'GitHub（项目名或 owner/repo）':engines[override||state.searchEngine].label+'（公开关键词）'} · 不调用模型，请勿输入私密信息 <button type="button" className="research-send" disabled={locked||!command[2]} onClick={()=>send(true)}>后台检索</button></div>}
           <div className="prompt-entry" ref={picker.wrapper}>
             <PromptPicker picker={picker} inline={window.innerHeight<650}/>
-            <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder="描述任务，/ 技能与命令，@ 引用项目文件…" {...picker.fieldProps} onPaste={images.paste}
-              onKeyDown={e=>{if(picker.key(e))return;if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){e.preventDefault();send()}}}/>
+            <textarea ref={input} maxLength={24000} rows="2" value={text} aria-label="输入消息" placeholder={manualSend?"输入两位助手共用的背景或要求…":"描述任务，/ 技能与命令，@ 引用项目文件…"} {...picker.fieldProps} onPaste={images.paste}
+              onKeyDown={e=>{if(picker.key(e))return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}}/>
           </div>
           <footer className="composer-controls">
-            <ImagePicker images={images} blocked={attachmentWorking} intake={ingestMixed}/>
-            <DocumentPicker documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
-            {api.capture&&<button className="icon-btn media-shot-trigger" data-testid="snapshot-open" type="button" title="截图" aria-label="截图" aria-haspopup="dialog" disabled={locked||attachmentWorking} onClick={()=>setSnapshotOwner(mediaScope)}><ScanLine/></button>}
-            <button id="folder" className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择项目')}</span><ChevronDown className="tiny"/></button>
-            {s.automatic&&<button aria-label="打开会话目录" title="打开会话目录" className="icon-btn detach" disabled={locked} onClick={()=>run('openChatDirectory')}><ExternalLink/></button>}
-            {s.root&&!s.automatic&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
-            <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} openContext={()=>navigate('context')}/>
+            <ComposerTools state={state} s={s} project={project} run={run} activeMode={activeTeamMode} chooseMode={chooseTeamMode} openSettings={openTeamSettings} attachmentItems={<>
+            <ImagePicker showLabel images={images} blocked={attachmentWorking} intake={ingestMixed}/>
+            <DocumentPicker showLabel documents={documents} blocked={attachmentWorking} intake={ingestMixed}/>
+            {api.capture&&<button className="icon-btn media-shot-trigger" data-testid="snapshot-open" type="button" title="截图" aria-label="截图" aria-haspopup="dialog" disabled={locked||attachmentWorking} onClick={()=>setSnapshotOwner(mediaScope)}><ScanLine/><span>截图</span></button>}
+            </>}/>
             {queueReady&&<button type="button" className="primary bg-queue-send" data-bg-queue-send="" title="发送消息（当前回复结束后处理）" aria-label="发送消息" onClick={send}><ArrowUp aria-hidden="true"/></button>}
-            <button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止当前回复'):'发送'} aria-label={running?((state.backgroundQueueEligible||state.backgroundUserWaiting||sessionBackground.some(t=>t.phase==='running'))?'停止当前回复':'停止任务'):'发送消息'} disabled={state.stopping||(!locked&&(!!state.backgroundUserWaiting||!!state.pendingMessageEdit||!!editDraft?.pending||!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))} onClick={()=>running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()}>{running?<Square/>:<ArrowUp/>}</button>
+            {!manualSend&&<button id="send" className="primary" title={running?(state.stopping?'正在停止':'停止当前回复'):'发送'} aria-label={running?((state.backgroundQueueEligible||state.backgroundUserWaiting||sessionBackground.some(t=>t.phase==='running'))?'停止当前回复':'停止任务'):'发送消息'} disabled={sendDisabled}
+              onKeyDown={e=>{if(e.repeat&&e.key==='Enter')e.preventDefault()}}
+              onClick={e=>{
+                // The same physical control changes from Send to Stop. Ignore
+                // only subsequent clicks in Chromium's current multi-click;
+                // a new click or keyboard activation works without a timeout.
+                if(e.detail>1)return
+                return running?run('stopTask',{id:s.id,runId:state.tasks.find(t=>t.id===s.id)?.runId}):send()
+              }}>{running?<Square/>:<ArrowUp/>}</button>}
           </footer>
         </div>
-        {(!modelReady||full||(!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className={'composer-hint'+(full?' elevated':'')} role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':full?'常规文件变更和开发命令自动批准，高风险操作仍需确认。':s.recoveryAvailable?'恢复期间按默认权限执行。':'请使用新会话启用默认目录。'}</div>}
+        {(!modelReady||(!s.pendingDirectory&&!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className="composer-hint" role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':s.recoveryAvailable?'恢复期间按默认权限执行。':'请使用新会话启用默认目录。'}</div>}
+        <ConversationMetrics metrics={state.turnMetrics} context={state.context} model={s.model} onOpen={()=>navigate('context')}/>
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
     </main>
-    {snapshotOpen&&<SnapshotComposer key={mediaScope} sessionId={s.id} onClose={()=>{setSnapshotOwner(null);requestAnimationFrame(()=>document.querySelector('[data-testid="snapshot-open"]')?.focus({preventScroll:true}))}} onAttach={async file=>{
+    {snapshotOpen&&<SnapshotComposer key={mediaScope} sessionId={s.id} onClose={()=>{setSnapshotOwner(null);requestAnimationFrame(()=>document.getElementById('composer-more')?.focus({preventScroll:true}))}} onAttach={async file=>{
       if(mediaRef.current!==mediaScope||file.type!=='image/png')return false
       const bytes=new Uint8Array(await file.arrayBuffer())
       try{
@@ -917,7 +1074,7 @@ function Desktop({state,run}){
     {taskTab&&<TaskCenter renderBackground={task=><BackgroundManagerRow key={task.id} task={task} state={state} visit={visit} run={run}/>} state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}
     {!inlineReview&&review}
     
-    {workspacePanel&&<WorkspaceInspector state={state} run={run} close={()=>setWorkspacePanel(false)}/>}
+    {workspacePanel&&<WorkspaceInspector s={s} project={project} state={state} run={run} close={()=>setWorkspacePanel(false)}/>}
     {page&&<SettingsPage page={page} navigate={navigate} close={()=>navigate(null)} session={s} state={page==='archive'?deletionState:state} run={run} team={team} setTeam={setTeam} onOpenBrowser={showBrowser}>
       {page==='mcp'&&!!state.tasks.length&&<p>任务期间暂停管理连接。当前会话有 {state.mcp.length} 项服务配置。</p>}
       {page==='mcp'&&!state.tasks.length&&<McpPanel state={state} run={run} project={!!s.root} close={()=>navigate(null)}/>}
@@ -931,13 +1088,24 @@ function Desktop({state,run}){
     {rename&&<RenameDialog target={rename} run={run} close={()=>setRename(null)}/>}
     {visibleDelete&&<PermanentDeleteDialog key={visibleDelete.id} target={visibleDelete} state={deletionState} run={navRun} close={()=>setDeletion(null)}/>}
     {visibleRetract&&<RetractionDialog key={visibleRetract.sessionId+':'+visibleRetract.turnId} sessionId={visibleRetract.sessionId} turnId={visibleRetract.turnId} state={state} run={run} edit={visibleRetract.edit} finish={()=>clearEdit(visibleRetract.sessionId)} onEditError={error=>patchEdit(visibleRetract.sessionId,{error})} close={()=>openRetraction(null)}/>}
-    <TaskProgressNotices state={state} run={run} visit={visit}/>
+    <TaskProgressNotices state={state} run={run} visit={visit} visibleApproval={reviewing}/>
   </div>
 }
 function App(){
   const [state,set]=useState(),[err,error]=useState('')
   const timer=useRef()
-  function accept(next){set(previous=>previous&&Number.isFinite(previous.revision)&&Number.isFinite(next?.revision)&&previous.revision>next.revision?previous:next)}
+  const latest=useRef(),resync=useRef(false)
+  function accept(next){
+    const merged=acceptUpdate(latest.current,next)
+    if(merged===null){
+      if(!resync.current){
+        resync.current=true
+        api.invoke('state').then(r=>{if(r?.state)accept(r.state)}).catch(()=>error('会话同步失败，请重新打开会话')).finally(()=>{resync.current=false})
+      }
+      return
+    }
+    if(merged!==latest.current){latest.current=merged;set(merged)}
+  }
   async function run(type,value,onError){
     try{
       const r=await api.invoke(type,value,state?.active)

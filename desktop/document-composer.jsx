@@ -56,9 +56,9 @@ export function useDocumentComposer(sessionId,refs,validSessions){
     notice:note=>tell(sessionId,{note,failed:false}),fail:note=>tell(sessionId,{note,failed:true})}
 }
 
-export function DocumentPicker({documents,blocked,intake}){
+export function DocumentPicker({documents,blocked,intake,showLabel=false}){
   return <><input ref={documents.picker} id="document-picker" type="file" hidden tabIndex={-1} multiple accept={DOCUMENT_ACCEPT} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void intake(files)}}/>
-    <button type="button" className="mf-add-document" aria-label="添加文件" title="添加文件（也可粘贴或拖入）" disabled={blocked||documents.view.working} onClick={()=>documents.picker.current?.click()}><Paperclip/></button></>
+    <button type="button" className="mf-add-document" aria-label="添加文件" title="添加文件（也可粘贴或拖入）" disabled={blocked||documents.view.working} onClick={()=>documents.picker.current?.click()}><Paperclip/>{showLabel&&<span>添加文件</span>}</button></>
 }
 
 function FileCard({refItem,index,preview,remove,reuse,disabled}){

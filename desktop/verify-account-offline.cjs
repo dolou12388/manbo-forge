@@ -155,7 +155,7 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   // Only inspect this isolated synthetic file, never the installed app's data.
   const encrypted=fs.readFileSync(record)
   assert.equal(encrypted.includes(Buffer.from(key)),false)
-  const restored=JSON.parse((await safeStorage.decryptStringAsync(encrypted)).result)
+  const restored=await require('./read-fixture-session.cjs')(store,safeStorage)
   assert.equal(restored.profile,keyId)
   assert.ok(restored.profiles['user-101'].sessions.some(s=>s.id===aId))
   assert.equal(restored.key,key)

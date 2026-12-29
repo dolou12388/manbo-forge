@@ -94,3 +94,17 @@ test('Git refuses configured external clean/process filters before status or dif
   expect(fs.existsSync(path.join(root,'clean-marker.txt'))).toBe(false)
   expect(hash(path.join(root,'.git','index'))).toBe(before)
 },10000)
+
+test('real non-repository reports a typed host issue; other Git failures do not',async()=>{
+  const base=fs.realpathSync.native(os.tmpdir())
+  const root=fs.mkdtempSync(path.join(base,'manbo-p4-git-'))
+  dirs.push(root)
+  const noRepo=await gitInspect(root,{},sig()).catch(e=>e)
+  expect(noRepo).toBeInstanceOf(Error)
+  expect(noRepo.code).toBe('FORGE_GIT_NO_REPOSITORY')
+  git(root,['init','--quiet'])
+  fs.writeFileSync(path.join(root,'.git','config'),'[invalid')
+  const broken=await gitInspect(root,{},sig()).catch(e=>e)
+  expect(broken).toBeInstanceOf(Error)
+  expect(broken.code).not.toBe('FORGE_GIT_NO_REPOSITORY')
+},10000)

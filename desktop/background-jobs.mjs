@@ -9,6 +9,13 @@ export const hiddenStudioVersion=(s,version)=>!!s?.backgroundRuns?.some(r=>publi
 export function committedBackgroundView(s,view){
   if(!view.messages?.length||!s.backgroundRuns?.some(r=>publishingImages.has(r)||publishingSummaries.has(r)))return view
   return {...view,messages:view.messages.map(m=>{
+    if(m.backgroundTeamId&&s.backgroundRuns.some(r=>r.id===m.backgroundTeamId&&publishingImages.has(r))){
+      return {...m,team:m.team.map(({result,thinking,...member})=>({...member,status:'待保存'}))}
+    }
+    if(m.researchTaskId&&s.backgroundRuns.some(r=>r.id===m.researchTaskId&&publishingImages.has(r))){
+      const {sources,sourceOverflow,...view}=m
+      return {...view,text:''}
+    }
     const r=s.backgroundRuns.find(r=>m.role==='assistant'&&((publishingImages.has(r)&&!r.source&&m.turnId===r.originTurnId)||(publishingSummaries.has(r)&&m.turnId===r.summaryTurnId)))
     if(!r)return m
     if(publishingSummaries.has(r))return {...m,runState:'running'}
@@ -19,8 +26,14 @@ const rows=s=>Array.isArray(s.backgroundRuns)?s.backgroundRuns:[]
 const groups=db=>[db,...Object.values(db.profiles||{})].flatMap(x=>x.sessions||[])
 const fail=m=>{throw Error(m)}
 export function reserveBackground(db,s,{originTurnId,toolCallId,scope,model,label,source=null,kind='image',referenceDigest='',promptDigest='',referenceVersion='',at=Date.now()}){
-  if(!db.sessions.includes(s)||!scope||!db.profile||!s.id||!['image','terminal'].includes(kind)||!originTurnId||!Number.isSafeInteger(toolCallId)||!model||!['model',null].includes(source))fail('任务范围不可用')
+  const direct=kind==='research'||kind==='team'
+  if(!db.sessions.includes(s)||!scope||!db.profile||!s.id||!['image','terminal','research','team'].includes(kind)||!originTurnId||!Number.isSafeInteger(toolCallId)||!model||(direct?source!=='user':!['model',null].includes(source)))fail('任务范围不可用')
   const all=groups(db),live=(q)=>rows(q).filter(r=>r.phase==='running')
+  if(kind==='team'&&all.some(q=>live(q).some(r=>r.kind==='team')))fail('已有后台分工正在运行，请等待完成或停止后再试')
+  if(kind==='research'){
+    const active=all.flatMap(live).filter(r=>r.kind==='research')
+    if(active.length>=3||active.some(r=>r.sessionId===s.id&&r.promptDigest===promptDigest))fail('相同检索正在运行或已达到 3 个并发检索上限')
+  }
   if(rows(s).some(r=>r.originTurnId===originTurnId&&(r.toolCallId===toolCallId||(kind==='image'&&r.kind!=='terminal')))||live(s).length>=3||all.reduce((a,q)=>a+live(q).length,0)>=6)fail('本轮已提交或后台任务已满，未再次提交')
   if(rows(s).length>=cap){
     const drop=rows(s).findIndex(r=>terminal.has(r.phase)&&(!r.eventState||['delivered','failed','unknown','cancelled'].includes(r.eventState))&&!r.unread&&!r.artifactVersion)
@@ -38,7 +51,7 @@ export function finishBackground(row,phase,detail,{version='',unread=false,at=Da
   if(!terminal.has(phase)||row.phase!=='running')return false
   row.phase=phase;row.detail=detail;row.finishedAt=at;row.unread=!!(row.source&&unread);row.suggestionClosed=true
   if(version)row.artifactVersion=version
-  if(row.source&&(phase==='completed'||row.kind==='terminal'&&phase==='failed'&&Number.isInteger(row.exitCode))){row.eventId=id();row.eventState='pending'}
+  if(row.kind!=='research'&&row.kind!=='team'&&row.source&&(phase==='completed'||row.kind==='terminal'&&phase==='failed'&&Number.isInteger(row.exitCode))){row.eventId=id();row.eventState='pending'}
   return true
 }
 export function summaryReady(db,s,ownsWriter){
@@ -48,6 +61,21 @@ export function summaryReady(db,s,ownsWriter){
 export function recoverBackground(db){
   let changed=false
   for(const s of groups(db))for(const r of rows(s)){
+    if(r.kind==='team'&&r.phase==='running'){
+      const answer=s.messages?.find(m=>m.role==='assistant'&&m.backgroundTeamId===r.id&&m.turnId===r.originTurnId)
+      for(const member of answer?.team||[]){
+        if(member.status==='待保存')member.status='未保存'
+        else if(['等待中','分析中'].includes(member.status))member.status='已停止'
+      }
+      finishBackground(r,r.submitted?'unknown':'cancelled',r.submitted?'客户端退出，分工结果待确认，可能已产生用量，不会重试。':'未提交分工。')
+      changed=true
+      continue
+    }
+    if(r.kind==='research'&&r.phase==='running'){
+      finishBackground(r,'cancelled','客户端已退出，检索已中断，不会自动重试。')
+      changed=true
+      continue
+    }
     if(r.phase==='running'){finishBackground(r,r.submitted?'unknown':'cancelled',r.kind==='terminal'?(r.submitted?'客户端在终端结算前退出；请核对命令副作用，不会再次执行。':'命令未启动，已取消。'):r.submitted?'请求已提交，结果待确认；可能已计费，不会重试。':'未提交，已取消。');changed=true}
     if(r.eventState==='dispatching'){
       const proof=s.messages.some(m=>m.role==='assistant'&&m.backgroundEventId===r.eventId&&m.turnId===r.summaryTurnId&&m.runState==='succeeded')
@@ -65,11 +93,11 @@ export function publicBackground(db){
   const backgroundTasks=[],backgroundSuggestions=[],studioTaskReceipts=[],terminalTaskReceipts=[]
   if(db.key)for(const s of db.sessions)for(const r of rows(s)){
     if(!r||r.profile!==db.profile||r.sessionId!==s.id||s.archived||db.projects?.some(p=>p.id===s.projectId&&p.archived))continue
-    const {id,sessionId,originTurnId,toolCallId,label,startedAt}=r,base={kind:r.kind==='terminal'?'terminal':'image',id,sessionId,originTurnId,toolCallId,label,startedAt}
+    const {id,sessionId,originTurnId,toolCallId,label,startedAt}=r,base={kind:r.kind==='team'?'team':r.kind==='research'?'research':r.kind==='terminal'?'terminal':'image',id,sessionId,originTurnId,toolCallId,label,startedAt}
     const {phase,source,finishedAt,eventState,unread,detail,submitted}=r
     const safeSource=movingTasks.has(r)?null:source
     const current=publishingImages.has(r)?{...base,source:safeSource,phase:'running',submitted:!!submitted,unread:false}:{...base,phase,source:safeSource,finishedAt,eventState:publishingSummaries.has(r)?'dispatching':eventState,unread,submitted:!!submitted,detail:db.active===s.id?detail:undefined}
-    if(s.id===db.active&&originExists(s,r)){
+    if(r.kind!=='research'&&r.kind!=='team'&&s.id===db.active&&originExists(s,r)){
       if(r.kind==='terminal')terminalTaskReceipts.push({...current,taskId:id,runId:r.runId,exitCode:publishingImages.has(r)?null:r.exitCode??null,truncated:!!r.truncated,output:typeof r.output==='string'?r.output.slice(-16000):''})
       else studioTaskReceipts.push(current)
     }
@@ -87,7 +115,7 @@ function originExists(s,r){
 }
 export function studioContext(db,s,at=Date.now()){
   if(!db.key||!db.sessions.includes(s)||s.archived||s.retractJournal||db.projects?.some(p=>p.id===s.projectId&&p.archived))return []
-  const recent=rows(s).filter(r=>r.kind!=='terminal'&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&originExists(s,r)).slice(-16)
+  const recent=rows(s).filter(r=>r.kind!=='team'&&r.kind!=='research'&&r.kind!=='terminal'&&r.profile===db.profile&&r.sessionId===s.id&&r.projectId===(s.projectId||'')&&r.root===(s.root||'')&&originExists(s,r)).slice(-16)
   return recent.map(r=>{
     const committing=publishingImages.has(r),phase=committing?'running':r.phase
     const artifactSaved=phase==='completed'&&!!s.studioImages?.some(v=>v.versionId===r.artifactVersion&&v.turnId===r.originTurnId&&v.callId===r.toolCallId)
@@ -108,7 +136,7 @@ export function planStudioCredentialRotation(db,prior,next,scopeOf,liveAllowed){
     const before=scopeOf(s)
     if(!before)continue
     for(const r of rows(s)){
-      if((!r.source&&r.kind!=='terminal')||r.profile!==db.profile||r.sessionId!==s.id||r.projectId!==(s.projectId||'')||r.root!==(s.root||'')||r.scope!==before||!originExists(s,r))continue
+      if(r.kind==='team'||r.kind==='research'||(!r.source&&r.kind!=='terminal')||r.profile!==db.profile||r.sessionId!==s.id||r.projectId!==(s.projectId||'')||r.root!==(s.root||'')||r.scope!==before||!originExists(s,r))continue
       const active=r.phase==='running'&&r.submitted&&liveAllowed(r)
       const stored=(r.kind==='terminal'?['completed','failed'].includes(r.phase)&&Number.isInteger(r.exitCode):r.phase==='completed')&&['pending','failed','dispatching'].includes(r.eventState)&&(r.kind==='terminal'||!!s.studioImages?.some(v=>v.turnId===r.originTurnId&&v.callId===r.toolCallId&&v.versionId===r.artifactVersion))
       if(active||stored)candidates.push({s,r,before})
@@ -136,7 +164,7 @@ export function planStudioCredentialRotation(db,prior,next,scopeOf,liveAllowed){
 }
 
 export function studioReservations(db,s,exclude){
-  const all=groups(db),reserved=(q)=>rows(q).filter(r=>r.kind!=='terminal'&&r!==exclude&&r.phase==='running').length
+  const all=groups(db),reserved=(q)=>rows(q).filter(r=>r.kind!=='team'&&r.kind!=='research'&&r.kind!=='terminal'&&r!==exclude&&r.phase==='running').length
   return {session:reserved(s),global:all.reduce((sum,q)=>sum+reserved(q),0)}
 }
 

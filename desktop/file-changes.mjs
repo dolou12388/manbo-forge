@@ -75,7 +75,17 @@ function makeReceipt(root,plans,kind,sourceId){
   return {version:changeVersion,id:randomUUID(),root,kind,sourceId,createdAt:Date.now(),state:'prepared',
     files:plans.map(p=>({path:p.relative,before:withData(p.before),after:info(p.after),state:'planned'}))}
 }
-function buildPlan(root,tool,args){
+// A numbered read uses LF between displayed lines. In a uniform CRLF
+// file only, translate LF fragments back before exact matching and diffing.
+// Mixed line endings and delete operations must still match byte for byte.
+function editFragments(source,oldText,newText){
+  if(source.includes('\r\n')&&!/\r(?!\n)|(?<!\r)\n/.test(source)){
+    const windows=text=>text.includes('\r')?text:text.replaceAll('\n','\r\n')
+    return [windows(oldText),windows(newText)]
+  }
+  return [oldText,newText]
+}
+function buildPlan(root,tool,args,observedFiles){
   const inputs=tool==='write_file'?[{path:args.path,operation:'write',newText:args.content}]:
     tool==='edit_file'?[{path:args.path,operation:'replace',oldText:args.oldText,newText:args.newText}]:args.edits
   check(Array.isArray(inputs)&&inputs.length>0&&inputs.length<=maxEdits,'补丁需要 1 至 '+maxEdits+' 项精确修改')
@@ -85,6 +95,9 @@ function buildPlan(root,tool,args){
     const operation=edit.operation||'replace'
     check(['replace','create','delete','write'].includes(operation)&&(tool==='write_file'||operation!=='write'),'不支持的补丁操作')
     const initial=snapshot(root,edit.path,true),key=initial.relative.toLowerCase()
+    if(operation==='write'&&observedFiles?.has(key)&&observedFiles.get(key)!==(initial.info?.sha256??null)){
+      throw new Conflict('文件自上次读取后已变化，未覆盖：'+initial.relative+'。请重新读取完整文件，保留其他修改，优先使用 edit_file 局部替换。')
+    }
     let p=map.get(key)
     if(!p){
       check(map.size<maxFiles,'单个补丁最多涉及 '+maxFiles+' 个文件')
@@ -98,10 +111,11 @@ function buildPlan(root,tool,args){
       const old=edit.oldText,newText=edit.newText
       check(typeof old==='string'&&old.length>0,'精准编辑必须提供非空、唯一匹配的原片段')
       textBytes(old,'原片段');textBytes(newText,'新片段')
-      const source=utf8.decode(p.after),index=source.indexOf(old)
+      const source=utf8.decode(p.after),[match,replacement]=editFragments(source,old,newText)
+      const index=source.indexOf(match)
       check(index!==-1,'找不到精确原片段：'+p.relative+'；请先读取文件并保留原换行')
-      check(source.indexOf(old,index+1)===-1,'原片段出现多次：'+p.relative+'；请提供足够上下文以唯一匹配')
-      p.after=textBytes(source.slice(0,index)+newText+source.slice(index+old.length),'编辑结果')
+      check(source.indexOf(match,index+1)===-1,'原片段出现多次：'+p.relative+'；请提供足够上下文以唯一匹配')
+      p.after=textBytes(source.slice(0,index)+replacement+source.slice(index+match.length),'编辑结果')
     }else if(operation==='create'){
       check(p.after===null,'文件已存在，不能创建：'+p.relative)
       p.after=textBytes(edit.newText,'新文件')
@@ -196,6 +210,15 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
       f.state='writing';await durable()
       signal.throwIfAborted()
       assertUnchanged(root,p,p.before.info)
+      // The host can revoke stale project-guidance consent before the
+      // first physical side effect, after all awaited approval/journal
+      // writes. Once applying, the original transaction settles normally.
+      if(i===0&&hooks.beforeEffects&&hooks.beforeEffects()!==true){
+        receipt.state='conflict'
+        for(const file of receipt.files)file.state='not_applied'
+        discardBackups(receipt);await durable()
+        return {text:'项目说明已变化，未执行任何写入；请重新审查说明和审批。',receipt}
+      }
       operationAttempted=true
       replaceFile(root,p,p.before.info,p.after)
       const after=snapshot(root,p.relative,true)
@@ -256,8 +279,16 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
 }
 export async function applyFileChanges(workspace,tool,args,ask,signal,hooks){
   signal.throwIfAborted()
-  const root=workspaceRoot(workspace),plans=buildPlan(root,tool,args)
+  const root=workspaceRoot(workspace),plans=buildPlan(root,tool,args,hooks?.observedFiles)
   const result=await transact(root,plans,tool,ask,signal,hooks)
+  if(result.receipt?.state==='applied'&&hooks?.observedFiles){
+    // Don't silently bless unrelated manual changes after a narrow edit.
+    const seen=hooks.observedFiles
+    for(const file of result.receipt.files){
+      const key=file.path.toLowerCase()
+      if(!seen.has(key)||seen.get(key)===(file.before?.sha256??null))seen.set(key,file.after?.sha256??null)
+    }
+  }
   if(result.receipt?.state==='applied'&&tool==='write_file')result.text='已写入 '+plans[0].relative
   if(result.receipt?.state==='applied'&&tool==='edit_file')result.text='已编辑 '+plans[0].relative
   if(result.receipt&&!['applied','rejected'].includes(result.receipt.state))throw Object.assign(Error(result.text),{changeReceipt:result.receipt})
@@ -333,12 +364,17 @@ export function verifyTurnRollback(workspace,receipt,unchanged=[]){
   }
   return true
 }
-export function readTextFile(workspace,name,startLine,endLine){
+export function readTextFile(workspace,name,startLine,endLine,observedFiles){
   const root=workspaceRoot(workspace),s=snapshot(root,name,false)
   const text=utf8.decode(s.bytes)
-  if(startLine===undefined&&endLine===undefined)return text
+  const key=s.relative.toLowerCase()
+  if(startLine===undefined&&endLine===undefined){
+    observedFiles?.set(key,s.info.sha256)
+    return text
+  }
   const lines=text.split(/\r\n|\n|\r/)
   const first=startLine??1,last=endLine??Math.min(lines.length,first+199)
   check(Number.isInteger(first)&&Number.isInteger(last)&&first>0&&last>=first&&last-first<1000&&first<=lines.length,'行号范围无效（一次最多 1000 行）')
-  return '文件 '+s.relative+'，第 '+first+'-'+Math.min(last,lines.length)+' / '+lines.length+' 行（显示行号，不属于原文本）\n'+lines.slice(first,last).map((l,i)=>(first+i)+': '+l).join('\n')
+  if(observedFiles&&!observedFiles.has(key))observedFiles.set(key,s.info.sha256)
+  return '文件 '+s.relative+'，第 '+first+'-'+Math.min(last,lines.length)+' / '+lines.length+' 行（显示行号，不属于原文本）\n'+lines.slice(first-1,last).map((l,i)=>(first+i)+': '+l).join('\n')
 }

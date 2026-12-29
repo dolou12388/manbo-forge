@@ -135,6 +135,8 @@
 
 /* Inline citations only arise from trusted message-local source IDs. */
 .message-text .source-citation{display:inline-flex;align-items:center;padding:0 4px;margin:0 1px;font:600 11px/1.7 Consolas,monospace;vertical-align:baseline;white-space:nowrap;border:1px solid #dbe1d6;border-radius:4px;color:#40583b;background:#f0f3ed;cursor:pointer}
+.message-text .citation-unbound,.message-text .citation-note{font-size:.85em;color:#8b5012}
+.message-text .source-citation.citation-review{color:#76420d;background:#fff5df;border-color:#ddc8a0}
 .message-text .source-citation:hover{background:#dfe8d9;color:#30452b}
 .message-text .source-citation:focus-visible{outline:2px solid #40623c;outline-offset:2px}
 .source-card:focus{outline:2px solid #728b66;outline-offset:-2px;border-radius:5px;background:#f7f9f5}
@@ -188,3 +190,139 @@
 .update-settings .update-actions{justify-content:flex-end;gap:7px;margin:10px 0}
 .update-settings .update-confirm{margin:10px 0}
 .update-settings .update-note{border:0;margin:8px 0 0;padding:0;font-size:12px}
+
+
+/* Conversation composer: choose a location before the first turn. After it
+   joins the project, the same controls live in the workspace inspector. */
+.composer-location,.workspace-directory{display:flex;align-items:center;min-width:0;gap:12px}
+.composer-location{margin:0 8px -5px;padding:5px 10px 9px;border-radius:14px 14px 0 0;background:#f5f5f3;color:#51534e;font-size:12px}
+.composer-location>span,.composer-location .composer-folder,.workspace-directory .composer-folder{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+.composer-location svg,.workspace-directory svg{width:15px;height:15px;flex:none;color:inherit}
+.composer-location .composer-folder,.workspace-directory .composer-folder{padding:3px 5px;color:inherit;font-size:inherit}
+.composer-location .composer-folder span,.workspace-directory .composer-folder span{max-width:32ch!important;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.composer-location .composer-folder .tiny{width:11px;height:11px}
+.composer-location .detach{width:23px;height:23px;padding:2px;color:#858780}
+.workspace-directory{padding:7px 0 10px;font-size:13px}
+.composer{position:relative;background:white;border-radius:19px}
+.composer.composer-elevated{border-color:#dcded7}
+.composer-controls,.composer-controls .composer-tools{display:flex;align-items:center;flex-wrap:nowrap;min-width:0;gap:4px}
+.composer-controls .composer-tools{margin:0;flex:1}
+.composer-tools .composer-spacer{flex:1 1 8px;min-width:0}
+.composer-tools .permission-picker{flex:0 1 auto}
+.composer-tools .permission-button{max-width:100%;white-space:nowrap}
+.composer-tools .permission-button.elevated{color:#a14c1d;background:transparent}
+.composer-tools .permission-button.elevated:hover{background:#fbf0e7}
+.composer-tools .permission-menu{left:0;right:auto;max-width:min(310px,calc(100vw - 96px))}
+.composer-tools .models{min-width:0}
+.composer-tools .models #model{max-width:min(100%,230px)}
+.composer-tools .models .model-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-tools .models .menu{right:0}
+.composer-tools .effort-picker{flex:none;position:relative}
+.composer-tools #reasoning-effort{color:#667066;font-size:12px;white-space:nowrap;padding-inline:4px}
+.composer-tools .effort-menu{position:absolute;right:0;bottom:calc(100% + 7px);z-index:14;width:164px;max-width:calc(100vw - 50px);padding:5px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 6px 26px #252a331b}
+.composer-tools .effort-menu strong,.composer-tools .effort-menu p{display:block;margin:4px 7px 6px;font-size:11px;line-height:1.45;color:#667066}
+.composer-tools .effort-menu button{width:100%;display:flex;align-items:center;justify-content:space-between;height:30px;padding:4px 7px;border-radius:6px;color:var(--ink);font-size:12px}
+.composer-tools .effort-menu button:hover,.composer-tools .effort-menu button:focus-visible{background:#f0f2ee}
+.composer-tools .effort-menu svg{width:14px;height:14px}
+.composer-more{position:relative;flex:none}
+.composer-more #composer-more{display:grid;place-items:center;width:29px;height:29px;padding:0;border-radius:50%;background:#f4f5f2;color:#3a3b37}
+.composer-more #composer-more:hover,.composer-more #composer-more[aria-expanded=true]{background:#e8ebe5}
+.composer-more #composer-more svg{width:18px;height:18px}
+.composer-add-menu{position:absolute;bottom:calc(100% + 7px);left:0;z-index:14;width:152px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 28px #0002}
+.composer-add-menu[hidden]{display:none}
+.composer-controls .composer-add-menu button{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:32px;padding:5px 9px;white-space:nowrap;border-radius:7px;font-size:12px;color:var(--ink)}
+.composer-controls .composer-add-menu button:hover,.composer-controls .composer-add-menu button:focus-visible{background:#f0f2ee}
+.composer-controls .composer-add-menu svg{width:15px;height:15px}
+/* The three independent readings share the same horizontal rhythm as the composer.
+   Only actual slots are rendered: a fresh conversation has one centered context control. */
+.conversation-metrics{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:center;justify-items:center;gap:clamp(4px,1cqw,12px);width:min(100%,630px);margin-inline:auto;min-height:28px;padding-block-start:4px;font-size:11px;line-height:17px;color:#68716b;font-variant-numeric:tabular-nums}
+.conversation-metrics .metric-group{min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 7px;text-align:center}
+.conversation-metrics .metric-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.conversation-metrics .metric-item svg{width:13px;height:13px;stroke-width:1.6}
+.conversation-metrics .composer-context{align-self:stretch;display:grid;place-items:center;min-width:0}
+.conversation-metrics .context-meter{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 3px;max-width:100%;padding:2px 4px;min-height:26px;min-width:48px;height:auto;width:auto;border-radius:6px;color:#5f685f;background:transparent;font-size:11px;line-height:1.45;font-variant-numeric:tabular-nums}
+.conversation-metrics .context-meter svg{width:16px;height:16px;flex:none}
+.cm-meter-label,.cm-meter-pair{white-space:nowrap}
+.conversation-metrics .context-meter:focus-visible,.conversation-metrics .context-meter:hover{background:#f0f1ee}
+.conversation-metrics .context-meter:focus-visible{outline:2px solid #6883a3;outline-offset:0}
+.context-meter .cm-ring-value{stroke:#627b95}.context-meter.pressured .cm-ring-value{stroke:#aa723c}
+.composer-context-popup{position:absolute;z-index:15;right:0;bottom:calc(100% + 2px);width:min(278px,100%);padding:12px 13px;color:var(--ink);background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 26px #252a331b;font-size:12px;line-height:1.6}
+.composer-context:only-child .composer-context-popup{right:50%;transform:translateX(50%)}
+.composer-context-popup::after{content:"";position:absolute;inset:100% 0 auto;height:8px}
+.context-popup-top,.composer-context-popup dl>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.context-popup-top b,.context-popup-top strong{font-weight:600}
+.composer-context-popup small{display:block;color:#737873;font-size:11px}
+.context-popup-track{height:5px;margin:7px 0;line-height:0}
+.context-popup-track progress{height:5px;width:100%;appearance:none;border:0;border-radius:4px;overflow:hidden}
+.context-popup-track progress::-webkit-progress-bar{background:#eff0ee}
+.context-popup-track progress::-webkit-progress-value{background:#6987b8;border-radius:4px}
+.composer-context-popup dl{margin:8px 0 0;border-top:1px solid var(--line);padding-top:6px}
+.composer-context-popup dt{display:inline-flex;align-items:center;gap:6px;color:#61665e}
+.composer-context-popup dd{margin:0}.composer-context-popup dt i{width:8px;height:8px;border-radius:2px;background:#a6aaa9}
+.composer-context-popup dt .c-tools{background:#aa91c4}.composer-context-popup dt .c-messages{background:#799ac7}
+.composer-context-popup dd{white-space:nowrap;font-variant-numeric:tabular-nums}
+.composer-context-popup dd small{display:inline-block;min-width:34px;text-align:right}
+.composer-context-popup .cm-parts-caption{margin-top:4px}
+.cm-window-details{border-top:1px solid var(--line);margin-top:9px;padding-top:7px;color:#5b635c;font-size:12px}
+.cm-window-details summary{cursor:pointer;width:fit-content;padding:3px 0;border-radius:3px}
+.cm-window-details summary:focus-visible{outline:2px solid #6883a3;outline-offset:2px}
+.cm-window-details dl{margin:8px 0;font-variant-numeric:tabular-nums}
+.cm-window-details dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:2px 0}
+.cm-window-details dd{margin:0}
+.cm-window-editor{margin:11px 0 2px;padding:10px 0 0;border-top:1px solid var(--line);display:grid;gap:5px}
+.cm-window-editor>label{font-size:13px;font-weight:500;color:#3c483e}
+.cm-window-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cm-window-controls select,.cm-window-controls input{min-width:0;max-width:100%;height:32px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
+.cm-window-controls select{flex:1 1 112px}
+.cm-window-controls input{flex:1 1 95px;width:95px;font-variant-numeric:tabular-nums}
+.cm-window-controls button{height:32px;padding:4px 11px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.cm-window-controls button:disabled{opacity:.48}
+.cm-window-editor>small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.cm-window-editor>.cm-note{margin:0}
+.response-note pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 8px 8px 25px;color:#666c64;max-height:240px;overflow:auto;font:inherit}
+.bottom{container-type:inline-size}
+@container(max-width:610px){
+ .conversation-metrics .cm-meter-pair{flex-basis:100%;font-size:10.5px}
+ .conversation-metrics .cm-meter-separator{display:none}
+ .composer-context:only-child .cm-meter-pair{flex-basis:auto}
+}
+@container(max-width:490px){
+ .composer-controls .composer-tools{gap:1px}
+ .composer-controls .composer-tools .team-picker #team-mode span{display:none}
+ .composer-controls .composer-tools .permission-button{padding-inline:4px;font-size:11px}
+ .composer-controls .composer-tools .permission-button>svg:first-child,.composer-controls .composer-tools #model>.dot{display:none}
+ .composer-controls .composer-tools .models #model{max-width:clamp(54px,25cqw,136px)}
+ .conversation-metrics{font-size:11px;line-height:15px}
+ .conversation-metrics .metric-group{column-gap:4px}
+}
+@container(max-width:335px){
+ .conversation-metrics .cm-meter-pair{white-space:normal;text-align:center;overflow-wrap:anywhere}
+ .composer-controls .composer-tools .models #model{max-width:78px}
+ .composer-tools .permission-menu{left:-30px}
+ .composer-controls .composer-tools .model-label{font-size:11px}
+}
+
+/* Plain-text, signed update highlights and bundled version history. */
+.update-current{flex-wrap:wrap}
+.update-current .update-version{margin-left:auto}
+.update-settings .log-link{appearance:none;border:0;background:none;color:var(--muted);cursor:pointer;padding:4px 0;font:inherit;font-size:13px;text-underline-offset:3px}
+.update-settings .log-link:is(:hover,:focus-visible){text-decoration:underline;color:inherit}
+.update-settings .incoming-notes{margin-top:6px}
+dialog.release-log{box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-height:min(72vh,600px);padding:0;border:1px solid var(--line);border-radius:14px;background:var(--paper,#fff);color:inherit;box-shadow:0 16px 64px #20281f24;overflow:hidden}
+dialog.release-log[open]{display:flex;flex-direction:column}
+.release-log::backdrop{background:#19201940}
+.release-log header{display:flex;align-items:center;justify-content:space-between;padding:16px 19px;border-bottom:1px solid var(--line)}
+.release-log header h2{margin:0;font-size:17px}
+.release-log .log-close,.release-log button.edition-title{font:inherit;border:0;background:none;color:inherit;cursor:pointer}
+.release-log .log-close{display:grid;place-items:center;width:30px;height:30px;border-radius:6px}
+.release-log svg{width:16px;height:16px;flex:none}.release-log .log-close:hover,.release-log button.edition-title:hover{background:#74816f12}
+.release-log-list{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px}
+.release-edition+.release-edition{border-top:1px solid var(--line)}
+.release-log .edition-title{display:flex;align-items:baseline;gap:10px;padding:12px 4px;margin:0;width:100%;text-align:left;box-sizing:border-box}
+.edition-title strong{font-size:14px;font-variant-numeric:tabular-nums}
+.edition-title span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.edition-title svg{align-self:center;margin-left:auto;color:var(--muted)}.edition-title svg.opened{transform:rotate(180deg)}
+.edition-body ul{padding:0 8px 12px 24px;margin:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.edition-body li+li{margin-top:4px}.release-log .release-empty{padding:0 4px 12px;margin:0;font-size:13px;color:var(--muted)}
+.release-log button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+@media (forced-colors:active){dialog.release-log,.release-edition+.release-edition{border-color:CanvasText}}

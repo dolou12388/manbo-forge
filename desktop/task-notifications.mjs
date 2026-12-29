@@ -31,13 +31,20 @@ const messages=Object.freeze({
   milestone:'任务已进入下一阶段',
   approval:'任务等待你的审批',
   succeeded:'任务已完成',
+  verifiedEdit:'修改已写入，验证命令通过；其他检查见操作记录',
+  denied:'操作已拒绝',
+  skipped:'操作未执行',
+  unconfirmed:'操作结果待核对',
+  toolFailed:'操作失败，请查看记录',
+  mixed:'部分操作未完成，请查看记录',
+  rolledBack:'操作已回滚',
   failed:'任务未能完成，请查看记录',
   interrupted:'任务已中断，请核对记录',
   stopped:'任务已停止'
 })
 export const taskNoticeText=kind=>Object.hasOwn(messages,kind)?messages[kind]:null
 const progressAfter=30_000,longAfter=120_000,approvalGap=60_000,maxVisible=3
-const terminalKinds=new Set(['succeeded','failed','interrupted','stopped'])
+const terminalKinds=new Set(['succeeded','verifiedEdit','failed','interrupted','stopped','denied','skipped','unconfirmed','toolFailed','mixed','rolledBack'])
 
 // The broker is ephemeral. A run is tracked only after real admission and
 // explicitly settled by main; merely loading old history never emits notices.
@@ -153,12 +160,14 @@ export function createTaskNotices({context,valid,presentNative,open,changed=()=>
     if(!t)return
     forget(t);sync()
     // Disabling/identity switching clears previous popups and blocks finish.
-    if(terminalKinds.has(outcome))publish(t,outcome,true)
+    // Detached operations already have a live card and their own terminal notice.
+    if(outcome==='background')removeMany(e=>e.target.job===job)
+    else if(terminalKinds.has(outcome))publish(t,outcome,true)
   }
   return {
     track,observe,finish,take,dismiss,
     clear(){removeMany()},
-    view(){sync();return [...notices.values()].filter(e=>e.channel==='app').map(({id,kind,text,at})=>({id,kind,text,at}))},
+    view(activeApprovalId){sync();return [...notices.values()].filter(e=>e.channel==='app').map(({id,kind,text,at,target})=>({id,kind,text,at,...(activeApprovalId&&target.approvalId===activeApprovalId?{currentApproval:true}:{})}))},
     close(){closed=true;sync()}
   }
 }

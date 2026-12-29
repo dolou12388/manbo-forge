@@ -1,29 +1,30 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {Settings,Wallet,LogOut,UserRound,KeyRound,ChevronUp,ArrowUpCircle,Download} from 'lucide-react'
 import {updateBadge} from './update-badge.mjs'
+import {NavigationMenu} from './navigation-menu.jsx'
 export function Avatar({name}){
   return <span className="identity">{name?Array.from(name).slice(0,2).join('').toUpperCase():<KeyRound/>}</span>
 }
 export function AccountMenu({state,locked,navigate,run}){
-  const [open,toggle]=useState(false),ref=useRef()
+  const [open,toggle]=useState(false),ref=useRef(),trigger=useRef()
   useEffect(()=>{
-    function close(e){if(e.key==='Escape'||(!e.key&&!ref.current?.contains(e.target)))toggle(false)}
+    if(!open)return
+    function close(e){if(!ref.current?.contains(e.target))toggle(false)}
     document.addEventListener('pointerdown',close)
-    document.addEventListener('keydown',close)
-    return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)}
-  },[])
-  function go(page){toggle(false);navigate(page)}
+    return ()=>document.removeEventListener('pointerdown',close)
+  },[open])
+  function go(page){if(open&&ref.current?.querySelector('.identity-menu')?.contains(document.activeElement))trigger.current?.focus({preventScroll:true});toggle(false);navigate(page)}
   const name=state.account||'API Key'
   const badge=updateBadge(state.updates)
   return <div className="identity-footer" ref={ref}>
-    {open&&<div className="identity-menu">
+    {open&&<NavigationMenu id="account-actions" className="identity-menu" aria-label="账户操作" trigger={trigger.current} close={()=>toggle(false)}>
       <div><Avatar name={state.account}/><strong>{name}</strong></div>
-      <button onClick={()=>go('profile')}><UserRound/>个人资料</button>
-      <button id="usage-open" disabled={locked} onClick={()=>go('account')}><Wallet/>余额与用量</button>
-      <button onClick={()=>go('general')}><Settings/>设置<small>Ctrl+,</small></button>
-      <button disabled={locked} onClick={()=>{toggle(false);run('logout')}}><LogOut/>退出登录</button>
-    </div>}
-    <button id="wallet" aria-expanded={open} onClick={()=>toggle(!open)}><Avatar name={state.account}/><span>{name}</span><ChevronUp/></button>
+      <button role="menuitem" onClick={()=>go('profile')}><UserRound/>个人资料</button>
+      <button role="menuitem" id="usage-open" disabled={locked} onClick={()=>go('account')}><Wallet/>余额与用量</button>
+      <button role="menuitem" onClick={()=>go('general')}><Settings/>设置<small>Ctrl+,</small></button>
+      <button role="menuitem" disabled={locked} onClick={()=>{toggle(false);run('logout')}}><LogOut/>退出登录</button>
+    </NavigationMenu>}
+    <button id="wallet" ref={trigger} aria-haspopup="menu" aria-controls={open?'account-actions':undefined} aria-expanded={open} onClick={()=>toggle(!open)}><Avatar name={state.account}/><span>{name}</span><ChevronUp/></button>
     {badge&&<button id="account-update-badge" type="button" className={'account-update-badge '+badge.status} title={badge.title} aria-label={badge.title} onClick={()=>go('updates')}>
       {badge.status==='downloading'?<Download aria-hidden="true"/>:<ArrowUpCircle aria-hidden="true"/>}<span>{badge.label}</span>
     </button>}

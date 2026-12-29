@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test'
 import {createHash,randomUUID} from 'node:crypto'
-import {contextPolicy,setAutoContextPreference} from './models/context-policy.mjs'
+import {contextPolicy,setAutoContextPreference,refreshContextCapabilities,workerContextPolicy,CAPACITY_TTL} from './models/context-policy.mjs'
 import {safeContextUsage,contextView,recordCompaction,normalizeContextSessions,verifyNativeCompaction,newCompactionCount,nativeCompactionProviderUsage} from './context-state.mjs'
 const key='synthetic-context-key',profile='key-'+createHash('sha256').update(key).digest('hex'),now=Date.now()
 const make=()=>{const s={id:'abc',model:'m',messages:[{role:'user',text:'hello'},{role:'assistant',runState:'succeeded'}],native:{data:{messages:[{type:'user'}]}},recovery:[]};return {s,db:{profile,key,models:['m','n'],sessions:[s],profiles:{}}}}
@@ -59,4 +59,35 @@ test('unknown latest provider receipt does not relabel prior measured tokens; co
   const after={info:old.info,messages:[...old.messages,row]}
   expect(nativeCompactionProviderUsage(old,after,'m','manual')).toEqual({providerInput:65,providerOutput:12,providerKind:'compaction'})
   expect(nativeCompactionProviderUsage(old,{...after,messages:[...old.messages,{...row,tokens:undefined}]},'m','manual')).toBeNull()
+})
+
+test('an input-only model limit change invalidates the previous threshold and usage',()=>{
+ const {db,s}=make(),p=contextPolicy(db,s.model)
+ const raw={...usage(db,s),input:p.input-1024,trigger:p.input-2048}
+ s.contextUsage=raw
+ expect(contextView(db,s).used).toBeNull()
+ expect(contextView(db,s).trigger).toBeUndefined()
+ expect(safeContextUsage({...raw,input:p.input,trigger:p.input+1},s.model,p)).not.toHaveProperty('trigger')
+})
+
+test('an old Chat context measurement is not reused as a Responses measurement with identical numeric caps',()=>{
+ const {db,s}=make();s.contextUsage=usage(db,s)
+ db.protocolPreferences={[db.profile]:'responses'}
+ expect(contextView(db,s)).toMatchObject({used:null,usageSource:'unknown',capacityProtocol:'responses',knownWindow:false})
+ s.contextUsage={...usage(db,s),capacityProtocol:'responses',estimatedTotal:82}
+ expect(contextView(db,s)).toMatchObject({estimatedTotal:82,providerInput:89,used:100})
+})
+
+test('active admitted route stays pinned while the cache ages; not after completion, credential or protocol switch',()=>{
+ const {db,s}=make()
+ refreshContextCapabilities(db,[{id:'m',context_window:128000,max_input_tokens:120000,max_output_tokens:8192}],db.models,[],1)
+ const worker=workerContextPolicy(db,'m'),job={contextPolicy:worker}
+ const genuine=usage(db,s);s.contextUsage=genuine
+ db.modelContextFacts.checkedAt-=CAPACITY_TTL+1
+ expect(contextView(db,s,job)).toMatchObject({limit:128000,knownWindow:true,used:100})
+ expect(contextView(db,s)).toMatchObject({limit:260096,knownWindow:false,used:null})
+ db.protocolPreferences={[db.profile]:'responses'}
+ expect(contextView(db,s,job).knownWindow).toBe(false)
+ delete db.protocolPreferences;db.key='different';expect(contextView(db,s,job).knownWindow).toBe(false)
+ expect(JSON.stringify(worker)).not.toContain(db.profile)
 })

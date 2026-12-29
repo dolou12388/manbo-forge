@@ -10,6 +10,23 @@ export const cleanEnv=terminalEnvironment
 export const toolNames=['list_files','read_file','search_files','write_file','edit_file','apply_patch','git_diff','run_terminal']
 export const mutatingTools=['write_file','edit_file','apply_patch','run_terminal']
 
+// Derive only from host-owned tool state after its durable outcome.
+export function workspaceFact(item,changes,terminalExit){
+  if(item.name==='run_terminal'){
+    if(item.status==='已移交后台')return 'detached'
+    if(item.phase==='completed'&&item.status==='已完成')return 'commandOk'
+    if(item.status==='未成功'&&(item.phase==='completed'||(item.phase==='failed'&&Number.isInteger(terminalExit)&&terminalExit!==0)))return 'commandFailed'
+    return 'blocked'
+  }
+  if(!['write_file','edit_file','apply_patch'].includes(item.name))return
+  if(item.phase!=='completed')return 'blocked'
+  if(!item.changeId)return // identical content
+  const change=changes?.find(c=>c.id===item.changeId)
+  if(change?.state!=='applied'||!change.files?.length)return 'blocked'
+  const docs=change.files.filter(f=>/\.(?:md|mdx|markdown|txt|rst|tex|adoc|bib)$/i.test(f.path)).length
+  return docs===0?'other':docs===change.files.length?'document':'mixed'
+}
+
 export async function execute(workspace,name,args,ask,signal,hooks={}){
   signal.throwIfAborted()
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数无效')
@@ -33,13 +50,13 @@ export async function execute(workspace,name,args,ask,signal,hooks={}){
     }finally{handle.closeSync()}
     return (results.join('\n')||'(empty)')+(truncated?'\n[目录列表已截断]':'')
   }
-  if(name==='read_file')return readTextFile(root,args.path,args.startLine,args.endLine)
+  if(name==='read_file')return readTextFile(root,args.path,args.startLine,args.endLine,hooks.observedFiles)
   if(name==='search_files')return searchWorkspace(root,args,signal)
   if(name==='git_diff')return gitInspect(root,args,signal)
   if(['write_file','edit_file','apply_patch'].includes(name)){
     const result=await applyFileChanges(root,name,args,ask,signal,hooks)
     return result.text
   }
-  if(name==='run_terminal')return runTerminal(root,args,ask,signal,{onOutput:hooks.onOutput})
+  if(name==='run_terminal')return runTerminal(root,args,ask,signal,{onOutput:hooks.onOutput,beforeEffects:hooks.beforeEffects,verificationIntent:hooks.verificationIntent})
   throw Error('未知工具')
 }
