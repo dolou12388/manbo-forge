@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.1 · 附件、权限与交付体验
 
-本地候选，尚未公开发布。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/9a00a631c88186d2bc3832925561d7706e758fb7/release-keys/v0.32.1-bootstrap.json)。
 
 <!-- client-notes -->
 - 文件选择支持更多类型和大文件。本地文件引用可按需分块读取；未解析的内容不会自动上传或冒充已解析内容。
