@@ -76,8 +76,8 @@ export function AgentTeamSettings({state,session,team,setTeam,run}){
     <section className="ar-turn" aria-labelledby="ar-turn-title"><h2 id="ar-turn-title">下一条消息</h2>
       <div className="ar-choice" role="radiogroup" aria-labelledby="ar-turn-title">
         <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>不协同</span></label>
-        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
-        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
+        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
+        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
       </div>
       {team.auto&&<div className="ar-mode-fields">
         <label className="pref-row">调度方式<select id="auto-route" value={team.route} onChange={e=>edit({route:e.target.value,peerCollaboration:false})}><option value="roster">按成员能力分工</option><option value="graph">依赖调度</option><option value="model">统一使用同一模型</option></select></label>

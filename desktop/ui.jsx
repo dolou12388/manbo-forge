@@ -1,4 +1,5 @@
 import {useRouteMotion} from './route-motion.mjs'
+import {AddMember,MemberRow,MemberEditor,blankMember} from './agent-home.jsx'
 import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
@@ -286,9 +287,9 @@ function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView
 
 function DirectoryControls({s,project,run,locked,inDialog=false}){
   return <>
-            <button id={inDialog?'workspace-folder':'folder'} className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic||s.pendingDirectory?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择目录')}</span><ChevronDown className="tiny"/></button>
+            <button id={inDialog?'workspace-folder':'folder'} className="composer-folder" disabled={locked||!!s.agentId} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic||s.pendingDirectory?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择目录')}</span>{!s.agentId&&<ChevronDown className="tiny"/>}</button>
             {s.automatic&&<button aria-label="打开会话目录" title="打开会话目录" className="icon-btn detach" disabled={locked} onClick={()=>run('openChatDirectory')}><ExternalLink/></button>}
-            {s.root&&!s.automatic&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
+            {s.root&&!s.automatic&&!s.agentId&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
   </>
 }
 function WorkspaceInspector({state,run,close,s,project}){
@@ -455,6 +456,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
   },[])
   useEffect(()=>{setMenu(null)},[s.id,locked])
   const q=''
+  const [editor,openEditor]=useState(null)
   const projects=state.projects||[],sessions=state.sessions||[]
   const matches=(t)=>!q||String(t.title||'').toLocaleLowerCase().includes(q)
   const projectMatches=(p)=>!q||String(p.name||'').toLocaleLowerCase().includes(q)||String(p.root||'').toLocaleLowerCase().includes(q)
@@ -475,6 +477,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
       <TaskLinks state={state} open={openTasks}/>
     </div>
     {state.legacyAvailable&&<button id="import-legacy" className="legacy-import" disabled={locked} onClick={()=>run('importLegacy')}>导入旧版会话记录</button>}
+    {editor&&<MemberEditor state={state} {...editor} close={()=>openEditor(null)} run={run}/>}
     <nav className="side-nav" onScroll={()=>setMenu(null)}>
       {sessions.some(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c))&&<>
         <div className="nav-heading">置顶</div>
@@ -491,10 +494,15 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
           <div className={'nav-row project-row'+(s.projectId===p.id?' active-project':'')}>
             <button className="nav-label project-toggle" data-project-toggle={p.id} aria-expanded={expanded} title={p.root} disabled={!!q} onClick={()=>!q&&run('toggleProject',p.id)}>
               <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span></button>
+            <AddMember locked={locked} open={()=>openEditor({project:p,initial:blankMember(state.models[0])})}/>
             <button className="icon-btn project-new" data-project-new={p.id} aria-label={'在'+p.name+'中新建会话'} title="在此项目中新建会话" onClick={()=>{run('projectNew',p.id)}}><Plus/></button>
             <SidebarMenuButton {...{locked,menu,showMenu}} kind="project" item={p} name={p.name}/>
           </div>
-          {expanded&&<div className="project-chats">{filtered.length?filtered.filter(chat=>!chat.pinned||!matches(chat)).map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
+          {expanded&&<div className="project-chats">{
+            (state.agentHomes||[]).filter(a=>a.projectId===p.id).map(a=><MemberRow key={a.id} member={a} state={state} run={run} locked={locked} edit={()=>openEditor({project:p,initial:state.member})}>
+              {filtered.filter(c=>c.agentId===a.id).map(c=><SidebarChatRow key={c.id} {...rowProps} chat={c.id===a.homeId?{...c,title:'主会话'}:c} indent/>)}
+            </MemberRow>)}
+            {filtered.length?filtered.filter(chat=>!chat.agentId&&(!chat.pinned||!matches(chat))).map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
         </div>
       })}
       <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="在默认目录中新建独立聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
@@ -580,7 +588,7 @@ function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,a
     </div>
     <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
     <div className="composer-spacer" aria-hidden="true"/>
-    <TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>
+    {!s.agentId&&<TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>}
     <Models state={state} s={s} run={run} {...control('model')}/>
     <ReasoningPicker state={state} s={s} run={run} {...control('effort')}/>
   </div>
@@ -720,7 +728,7 @@ function Desktop({state,run}){
   function conversation(){setDestination(null);if(narrow)collapse(true);requestAnimationFrame(()=>input.current?.focus())}
   async function navRun(type,value,onError){
     const ok=await run(type,value,onError)
-    if(ok&&['new','newChat','projectNew','select','addProject'].includes(type))conversation()
+    if(ok&&['new','newChat','projectNew','memberCreate','memberChat','select','addProject'].includes(type))conversation()
     if(ok&&['archiveProject','archiveSession'].includes(type)&&value.archived)setFeedback({text:type==='archiveProject'?'项目已移至归档':'对话已移至归档',link:true})
     if(ok&&type==='deleteSession'){if(value.id===s?.id)conversation();setFeedback({text:'会话已永久删除',link:false})}
     return ok
@@ -960,7 +968,7 @@ function Desktop({state,run}){
     <main ref={surface} className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
-        <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
+        <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{state.member&&state.member.name+' · '}{s.title||'新会话'}</strong></div>
         <div className="header-tools">{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
         {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
         {(s.root||messages.length>0)&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
@@ -974,7 +982,7 @@ function Desktop({state,run}){
       <div className={'conversation-stage'+(drop.over?' mf-drop-active':'')} key={s.id} data-drop-session={s.id} {...drop.props}>
         {drop.over&&<div className="mf-drop-overlay" role="status"><Paperclip/>松开添加附件</div>}
         <section className="feed" ref={feed} onScroll={scrollHistory}>
-        {newConversation?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
+        {newConversation?<div className="welcome"><h1>{state.member?'与 '+state.member.name+' 对话':project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
           {/* Keep the centered composer still when starter suggestions leave the tab order. */}
           {s.root&&<div className="welcome-suggestions" aria-hidden={text?true:undefined} style={text?{visibility:'hidden'}:undefined}>{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
             <button key={label} disabled={!!text} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
@@ -1109,4 +1117,3 @@ function App(){
     {err&&<div className="toast">{err}</div>}</>
 }
 createRoot(document.getElementById('root')).render(<App/>)
-

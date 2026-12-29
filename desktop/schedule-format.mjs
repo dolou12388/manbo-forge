@@ -43,7 +43,7 @@ export function scheduleDate(ms,zone){
   return localDateInput(ms,zone).replace('T',' ')
 }
 export function eligibleScheduleSessions(state){
-  return (state.sessions||[]).filter(s=>!s.archived&&!state.projects?.some(p=>p.id===s.projectId&&p.archived)&&(state.models||[]).includes(s.model))
+  return (state.sessions||[]).filter(s=>!s.agentId&&!s.archived&&!state.projects?.some(p=>p.id===s.projectId&&p.archived)&&(state.models||[]).includes(s.model))
 }
 export function scheduleEligibility(row,state){
   const target=eligibleScheduleSessions(state).find(s=>s.id===row.sessionId)

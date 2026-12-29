@@ -403,6 +403,21 @@ export function fixtureTransport(){
 
     // P70: the actual SDK's transient context hook delivers an exact quoted
     // message to the selected primary model, including tool continuation.
+    if(model==='fixture-home-p761'){
+      if(last.includes('ORDINARY_CONTROL')){
+        expect(!/SOUL_[AB]_ONLY|FACT_A_ONLY/.test(all),'ordinary chat leaked member data')
+        await new Promise(r=>setTimeout(r,3000))
+        return emit([{delta:{role:'assistant',content:'MEMBER_OK'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      }
+      const beta=last.includes('MEMBER_B')
+      expect(all.includes(beta?'SOUL_B_ONLY':'SOUL_A_ONLY'),'identity missing')
+      expect(!all.includes(beta?'SOUL_A_ONLY':'SOUL_B_ONLY'),'wrong identity')
+      expect(all.includes('FACT_A_ONLY')===(!beta&&!last.includes('FORGOTTEN')),'memory mismatch')
+      if(last.includes('RESUME'))expect(all.includes('HOME_SEED'),'missing native history')
+      if(last.includes('THREAD'))expect(!all.includes('HOME_SEED'),'home history leaked')
+      if(last.includes('HOLD'))await new Promise(r=>setTimeout(r,3000))
+      return emit([{delta:{role:'assistant',content:'MEMBER_OK'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    }
     if(model==='fixture-reply-p70'){
       const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
       const currentIndex=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))

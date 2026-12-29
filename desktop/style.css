@@ -1476,3 +1476,21 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 @container (max-width:495px){.wallet section{gap:8px}.wallet section div{padding:12px}.wallet b{font-size:20px}.wallet .ledger th,.wallet .ledger td{font-size:12px;padding-inline:3px}}
 
 .mf-ref-paging,.mf-document-preview>footer{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}.mf-ref-paging{justify-content:space-between}.mf-document-preview>footer{padding:.8rem 1rem;justify-content:flex-end;border-top:1px solid var(--line)}
+.member-group{margin-left:5px}
+.member-group>.nav-row .nav-label{font-weight:550}
+.member-group>.nav-row .icon-btn{width:26px;justify-content:center}
+.member-group>.chat-row.indent{padding-left:14px}
+.member-editor{margin:auto;max-height:88vh;width:min(520px,92vw);padding:22px;border:1px solid #deded9;border-radius:18px;background:#fff;color:#252620;box-shadow:0 14px 80px #1819111f;overflow:auto;-webkit-app-region:no-drag}
+.member-editor::backdrop{background:#20251c55}
+.member-editor header,.member-editor footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.member-editor footer{justify-content:flex-end;margin-top:18px}
+.member-editor footer button{padding:8px 15px;border-radius:8px}
+.member-editor h2{font-size:19px;margin:4px 0 8px}
+.member-editor small{color:#70736d;overflow-wrap:anywhere}
+.member-editor fieldset{border:0;margin:0;padding:0;min-width:0}
+.member-editor label,.member-editor summary{font-size:13px;display:grid;gap:6px;margin:12px 0;min-width:0}
+.member-editor summary{display:list-item;cursor:pointer}
+.member-editor :is(input:not([type=checkbox]),select,textarea){display:block;font:inherit;width:100%;padding:8px 10px;background:#fafaf8;color:inherit;border:1px solid #dbddd7;border-radius:8px;resize:vertical;min-width:0}
+.member-editor .member-options{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.2fr);gap:8px}
+.member-editor .member-check{display:flex;align-items:center;overflow-wrap:anywhere}
+.member-editor [role=alert]{color:#ae3118;font-size:13px}
