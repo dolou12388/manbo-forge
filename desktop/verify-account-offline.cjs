@@ -11,6 +11,7 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   let id=101,version=1,models=[],revoked=[],opened=0,failRevoke=false,slowRefresh=false,startedRefresh,failKeyBill=false
   const localDay=offset=>{const d=new Date();d.setDate(d.getDate()-offset);d.setHours(12,0,0,0);return {seconds:Math.floor(d.getTime()/1000),key:[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}}
   const aDay=localDay(2),bDay=localDay(3),keyDay=localDay(4),unknownDay=localDay(1)
+  let posted=0,ref,credited=false
   const billingCalls=[]
   const issued=()=>({access_token:'mba_'+String(version).repeat(52),refresh_token:String(version+1).repeat(52),expires_in:1800,user_id:id,username:'fixture-'+id})
   const auth=()=>issued().access_token
@@ -38,6 +39,25 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
       assert.equal(body.refresh,issued().refresh_token)
       revoked.push(id)
       return Response.json({revoked:!failRevoke})
+    }
+    if(route==='/api/agent/wallet'||route==='/api/agent/gifts'){
+      assert.equal(header,'Bearer '+auth())
+      if(id===101)return new Response('',{status:404})
+      if(route.endsWith('/gifts'))return Response.json({total:0,recent:[]})
+      return Response.json({user_id:id,enable_redemption:true,allow_redeem:true,quota:credited?1500000:500000})
+    }
+    if(route.startsWith('/api/agent/redeem')){
+      assert.equal(header,'Bearer '+auth())
+      assert.equal(body.user_id,202)
+      if(route.endsWith('/redeem')){
+        assert.equal(body.key,'c'.repeat(32))
+        ref=body.request_id;posted++
+        throw Error('simulated lost response')
+      }
+      assert.equal(route,'/api/agent/redeem/receipt')
+      assert.deepEqual(body,{user_id:id,request_id:ref})
+      credited=true
+      return Response.json({...body,state:'credited',quota:1000000,created_at:bDay.seconds})
     }
     if(route==='/api/agent/billing'){
       assert.equal(header,'Bearer '+auth())
@@ -132,6 +152,26 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   await browserSignIn()
   assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'&&s.id!==aId))
   await wallet()
+  const {dialog}=require('electron'),show=dialog.showMessageBox
+  const scope=state().rendererScope
+  try{
+    dialog.showMessageBox=async(_,options)=>{
+      assert.ok(options.message.includes('fixture-202'))
+      assert.equal(options.defaultId,0)
+      return {response:1}
+    }
+    await action('redeem',{scope,code:'c'.repeat(32)})
+    assert.equal(state().bill.checking,true)
+    assert.equal(state().bill.result.state,'unknown')
+    assert.equal(db.walletRequests[db.profile],ref)
+    assert.ok(!JSON.stringify(db).includes('c'.repeat(32)))
+    await action('receipt',{scope})
+    assert.equal(state().bill.balance,'¥3.00')
+    assert.equal(state().bill.result.text,'已到账 ¥2.00')
+    assert.equal(state().bill.checking,false)
+    assert.equal(posted,1)
+    console.log('OFFLINE ACCOUNT CONFIRMATION, LOST RESPONSE, RECEIPT AND BALANCE OK')
+  }finally{dialog.showMessageBox=show}
   failRevoke=true
   await logout()
   assert.match(state().warning,/远程撤销失败/)

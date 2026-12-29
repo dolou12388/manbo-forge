@@ -1,3 +1,4 @@
+import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
 import {publicNotes,timeline,phaseLabel,groupKey as disclosureKey,duration} from './transcript.mjs'
@@ -31,7 +32,6 @@ import {toolStatus,toolRunning,criticalKind,operationState} from './task-outcome
 import {TaskProgressNotices} from './task-notices.jsx'
 import {ConversationMetrics} from './context-ui.jsx'
 import {MemoryRefs} from './project-memory.jsx'
-import {UsageHeatmap} from './usage-heatmap.jsx'
 import {engines} from './search-engines.mjs'
 import {AccountMenu,RailResize} from './account-menu.jsx'
 import {NavigationMenu} from './navigation-menu.jsx'
@@ -42,7 +42,7 @@ import {Images as GalleryIcon} from 'lucide-react'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Plus,MessageSquare,FolderOpen,ExternalLink,ArrowUp,Square,ChevronDown,Check,Terminal,FilePenLine,Paperclip,
-  X,ShieldCheck,RefreshCw,LogOut,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
+  X,ShieldCheck,RefreshCw,KeyRound,Eye,EyeOff,ArrowRight,PanelLeft,Search,BookOpen,CodeXml,Files,Folder,ChevronRight,LoaderCircle,MoreHorizontal,FolderPlus,Archive,ArchiveRestore,Pencil,MessagesSquare,ShieldAlert,CheckCircle2,AlertCircle,Clock3,Puzzle,RotateCcw,Trash2} from 'lucide-react'
 
 const api=window.manbo
 function Login({run,local,device,warning}){
@@ -131,26 +131,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
 }
 const interactionLabels={browser_open:'打开网页',browser_read:'读取网页',browser_follow:'访问链接',browser_screenshot:'截取网页画面',browser_click_at:'按坐标点击网页',browser_request_takeover:'请求手动接管',browser_click:'点击网页控件',browser_type:'向网页输入',browser_select:'选择网页选项',browser_scroll:'滚动网页',browser_key:'网页按键',browser_back:'网页后退',browser_forward:'网页前进',browser_reload:'刷新网页',browser_tab:'管理浏览器标签页',browser_tabs:'列出浏览器标签页',browser_new_tab:'新建浏览器标签页',browser_switch_tab:'切换浏览器标签页',browser_close_tab:'关闭浏览器标签页',computer_observe:'读取窗口控件',computer_click:'点击窗口控件',computer_type:'向窗口输入',computer_scroll:'滚动窗口'}
 const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
-function Wallet({state,run,close}){
-  const [pending,wait]=useState(false),[failed,fail]=useState(false)
-  const {account,bill}=state
-  const wrongScope=!!bill?.usage&&bill.usage.scope!==(account?'account':'key')
-  async function refresh(){wait(true);fail(!await run('billing'));wait(false)}
-  useEffect(()=>{refresh()},[])
-  return <div className="shade"><article className="wallet" role="dialog" aria-modal="true">
-    <h2>{account||'API Key'}<button title="刷新账单" disabled={pending} onClick={refresh}><RefreshCw className={pending?'spin':''}/></button>
-      <button title="关闭" onClick={close}><X/></button></h2>
-    {failed||wrongScope?<><p className="error">{wrongScope?'账单与当前登录方式不一致，请刷新。':'账单暂不可用，请刷新重试。'}</p><UsageHeatmap account={account} unavailable/></>:!bill?<UsageHeatmap account={account} loading/>:<>
-      <section><div>{account?'账户余额':'密钥剩余额度'}<b>{bill.balance}</b></div><div>{account?'账户累计用量':'密钥累计用量'}<b>{bill.used}</b></div></section>
-      <UsageHeatmap bill={bill} account={account}/>
-      <strong>{account?'账户近期消费':'此密钥近期消费'}</strong>
-      <div className="ledger">{!bill.items.length?<p>暂无消费记录</p>:<table><thead><tr><th>时间</th><th>模型</th><th>输入 / 输出 Token</th><th>消费</th></tr></thead>
-      <tbody>{bill.items.map((row,i)=><tr key={i}><td>{Number.isFinite(row.time)&&row.time>0?new Date(row.time).toLocaleString('zh-CN',{hour12:false}):'—'}</td><td>{row.model}</td><td>{row.input??'—'} / {row.output??'—'}</td><td>{row.price}</td></tr>)}</tbody></table>}</div></>}
-    {state.legacyAvailable&&<button type="button" onClick={()=>run('importLegacy')}>导入旧版 API Key 会话</button>}
-    <footer><small>{account?'授权自动刷新 · 退出将撤销此设备授权':'API Key 仅显示密钥用量'}</small>
-    <button disabled={pending} onClick={()=>run('logout')}><LogOut/>{account?'退出登录':'退出并切换登录方式'}</button></footer>
-  </article></div>
-}
+
 function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false,onExpand,verbose=false}){
   const change=changes.find(c=>c.id===t.changeId)
   const status=toolStatus(t,change)

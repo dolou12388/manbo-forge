@@ -17,6 +17,11 @@ ipcMain.handle('action',async(_,type,value,owner)=>{
   if(failBilling)return {error:'合成账单无权限'}
   state.bill=nextBill;update();return {state:snap()}
  }
+ if(type==='redeem'||type==='receipt'){
+  assert.equal(value.code,type==='redeem'?'a'.repeat(32):undefined)
+  state.bill={...nextBill,checking:type==='redeem'}
+  return {state:snap()}
+ }
  throw Error('Unexpected synthetic operation '+type)
 })
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),js=code=>win.webContents.executeJavaScript(code),node=s=>'document.querySelector('+JSON.stringify(s)+')'
@@ -40,6 +45,7 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  const raw=[{created_at:Math.floor(now/1000)-1,prompt_tokens:40,completion_tokens:10,quota:500000},{created_at:Math.floor(now/1000)-1,prompt_tokens:60,completion_tokens:20,quota:250000},{created_at:Math.floor((now-3*86400000)/1000),prompt_tokens:3,completion_tokens:9,quota:10000}]
  const bill=(rows,scope='account',settings=currency,balance='¥98.50')=>({balance,used:'¥1.50',items:rows.map(row=>({time:row.created_at*1000,model:'fixture-gpt',price:'示例金额',input:row.prompt_tokens??null,output:row.completion_tokens??null})),usage:usageLedger(rows,settings,scope,now)})
  nextBill=bill(raw)
+ nextBill.wallet={enabled:true,allowed:true,shop:true,first:'¥1.50',total:'¥8.50',streak:{days:7,progress:4,today:true,next:'¥1.00'},gifts:[{time:now,label:'QQbot 绑定',price:'¥2.00'}],receipts:[{time:now,label:'兑换码',price:'¥6.50'}]}
  const preload=path.join(out,'ui-preload.cjs')
  fs.writeFileSync(preload,`const {contextBridge,ipcRenderer}=require('electron')
  contextBridge.exposeInMainWorld('manbo',{invoke:(...args)=>ipcRenderer.invoke('action',...args),subscribe:fn=>{const h=(_,v)=>fn(v);ipcRenderer.on('state',h);return()=>ipcRenderer.removeListener('state',h)}})`,{flag:'wx'})
@@ -49,6 +55,32 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  await win.loadFile(path.join(out,'index.html'));await until(()=>has('#wallet'),'account footer')
  await openWallet();await until(()=>has('.usage-hm-grid.yearly'),'actual Wallet usage calendar')
  assert.ok((await contents('.wallet')).includes('¥98.50'));assert.equal(await js('document.querySelectorAll(".ledger tbody tr").length'),3)
+ assert.equal(await js('document.querySelector(".wallet-topup input").type'),'password')
+ assert.ok((await contents('.wallet-rewards')).includes('4 / 7'))
+ await click('.wallet-tabs button:nth-child(2)');assert.ok((await contents('.ledger')).includes('QQbot 绑定'))
+ await click('.wallet-tabs button:nth-child(3)');assert.ok((await contents('.ledger')).includes('兑换码'))
+ await click('.wallet-tabs button:first-child')
+ for(const width of [1240,760]){
+  win.setContentSize(width,790)
+  await until(()=>js('innerWidth==='+width),'wallet size')
+  await js('document.querySelector(".pref-scroll").scrollTop=0')
+  await wait(250)
+  assert.ok(await js('document.querySelector(".pref-scroll").scrollWidth<=document.querySelector(".pref-scroll").clientWidth+2'))
+  const img=await win.webContents.capturePage()
+  fs.writeFileSync(path.join(out,'wallet-'+width+'.png'),img.resize({width}).toPNG())
+ }
+ pass('wallet sections, masked input, separate consumption, reward and redemption records')
+ await js(node('.wallet-topup input')+'.focus()')
+ await win.webContents.insertText('a'.repeat(31))
+ assert.equal(await js(node('.wallet-topup .primary')+'.disabled'),true)
+ await win.webContents.insertText('a')
+ await until(()=>js('!'+node('.wallet-topup .primary')+'.disabled'),'complete code')
+ for(const type of ['keyDown','char','keyUp'])win.webContents.sendInputEvent({type,keyCode:'Enter'})
+ await until(async()=>(await contents('.wallet-topup')).includes('核对结果'),'keyboard submit')
+ await click('.wallet-topup .wallet-row button')
+ await until(()=>has('.wallet-topup input'),'receipt checked')
+ assert.equal(await js(node('.wallet-topup input')+'.value'),'')
+ pass('keyboard submit once and mouse receipt check without resending code')
  const date=s=>'[data-usage-day="'+s+'"]'
  await hover(date(today));const data=await contents('#usage-day-detail')
  assert.ok(data.includes(today)&&data.includes('2 条')&&data.includes('100 / 30')&&data.includes('130')&&data.includes('¥1.50'),data)
@@ -94,7 +126,7 @@ const pass=name=>{checks.push(name);console.log('USAGE PASS '+name)}
  pass('scope mismatch, API key partial/unknown currency, new account empty loads without prior balance/day data')
  failBilling=true;await click('.wallet [title="刷新账单"]');await until(()=>has('.usage-hm-unavailable'),'billing error safe unavailable')
  assert.ok((await contents('.usage-hm-unavailable')).includes('无权限'));assert.equal(await has('.usage-hm-grid'),false)
- assert.equal(network,0);assert.deepEqual(errors,[]);assert.ok(calls.every(c=>c==='billing'))
+ assert.equal(network,0);assert.deepEqual(errors,[]);assert.deepEqual(calls.filter(c=>c!=='billing'),['redeem','receipt'])
  pass('unavailable credentials hide calendar/previous day detail; no network or automatic extra endpoints')
  fs.writeFileSync(path.join(out,'usage-renderer.json'),JSON.stringify({checks,network,calls:calls.length},null,2))
  console.log('USAGE HEATMAP RENDERER OK');app.quit()

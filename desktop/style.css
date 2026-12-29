@@ -1451,3 +1451,24 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .skills-page .skills-manager{flex:1 1 auto;min-height:0;max-height:none;overflow:hidden}
 .skills-page .skills-content{min-height:0;overflow-y:auto}
 @media(max-width:780px){.skills-page .pref-content{padding-top:14px;padding-bottom:12px}}
+
+.wallet{container-type:inline-size}
+.wallet-topup,.wallet-topup form,.wallet-row,.wallet-tabs{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.wallet-topup{margin:0 0 14px;font-size:13px}
+.wallet-topup form,.wallet-topup>.wallet-row{flex:1 1 250px}
+.wallet-topup input{flex:1 1 120px;border:1px solid var(--line);border-radius:8px;padding:9px 11px;height:36px}
+.wallet-topup button{height:36px}
+.wallet-topup .wallet-shop{color:var(--accent);padding-inline:5px}
+.wallet-shop svg{height:14px;width:14px}
+.wallet-rewards{border-block:1px solid var(--line);padding:13px 0;margin:12px 0 17px;display:grid;gap:9px;font-size:13px;font-variant-numeric:tabular-nums}
+.wallet-row>:last-child{margin-left:auto}
+.wallet-rewards progress{width:100%;height:5px;border:0;appearance:none}
+.wallet-rewards progress::-webkit-progress-bar{background:var(--sidebar);border-radius:9px}
+.wallet-rewards progress::-webkit-progress-value{background:var(--accent);border-radius:9px}
+.wallet-result{color:#945522;font-size:13px;margin:0 0 12px}
+.wallet-result.credited{color:#30724e}
+.wallet-tabs{gap:15px;border-bottom:1px solid var(--line);margin-top:18px}
+.wallet-tabs button{color:var(--muted);border-radius:0;padding:8px 0;border-bottom:2px solid transparent;font-size:13px}
+.wallet-tabs button[aria-pressed=true]{border-color:var(--accent);color:inherit;font-weight:600}
+.wallet .ledger td:last-child,.wallet .ledger th:last-child{text-align:right}
+@container (max-width:495px){.wallet section{gap:8px}.wallet section div{padding:12px}.wallet b{font-size:20px}.wallet .ledger th,.wallet .ledger td{font-size:12px;padding-inline:3px}}

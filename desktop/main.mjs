@@ -1,3 +1,4 @@
+import {walletSummary,shopTarget,transact} from './wallet.mjs'
 import {registerTextEditContextMenu} from './edit-context-menu.mjs'
 import {distribution,isInstallerFixture,isUpdateFixture,LEGACY_IDENTITY,BRAND_NAME} from './release-policy.mjs'
 import {createUpdates} from './update-runtime.mjs'
@@ -432,7 +433,7 @@ function currentReasoning(){
 function state(){
   auditMedia()
   const observed=db.key?db.profile:null
-  if(observed!==rendererOwner){rendererOwner=observed;rendererScope=randomUUID()}
+  if(observed!==rendererOwner){bill=null;rendererOwner=observed;rendererScope=randomUUID()}
   const autoIds=new Set(db.projects?.filter(p=>p.automatic).map(p=>p.id))
   const sessionDeletion=sessionDeletionView(db,deletionAdmission())
   const messageRetraction=currentRetractionView(),retractPreview=retractionPreview&&retractionPreview.internal.scope.profile===db.profile&&retractionPreview.internal.scope.session===db.active&&retractionPreview.view.turnId===messageRetraction.turnId&&retractionPreview.view.revision===messageRetraction.revision&&Date.now()-retractionPreview.internal.createdAt<=120000?retractionPreview.view:null
@@ -828,6 +829,16 @@ function doneChanging(){
 async function revoke(refresh){
   const result=await request('/api/agent/revoke',{body:{refresh}})
   if(result.revoked!==true)throw Error('远程撤销未确认')
+}
+async function readWallet(){
+  const {key,account,profile}=db
+  const current=await billing(key,account)
+  if(account){
+    current.wallet=await walletSummary(key,account.id,current)
+    current.checking=!!db.walletRequests?.[profile]
+  }
+  if(db.profile!==profile||db.key!==key)throw Error('账号已变化，请刷新账单')
+  return current
 }
 async function browserLogin(){
   pairing=new AbortController()
@@ -2944,7 +2955,7 @@ async function action(type,value){
     if(jobs.size&&type.startsWith('interaction'))throw Error('请先结束运行中的任务，再修改浏览器与电脑授权')
     if(jobs.size&&['saveAgentProfile','removeAgentProfile'].includes(type))throw Error('请先结束正在运行的任务，再修改助手档案')
     if(jobs.size&&type.startsWith('mcp'))throw Error('任务运行中，暂时不能修改 MCP 连接')
-    if(jobs.size&&['logout','browser','login','refresh','billing','importLegacy','archiveProject','archiveSession','searchEngine'].includes(type))throw Error('请先结束正在运行的任务')
+    if(jobs.size&&['logout','browser','login','refresh','billing','redeem','receipt','shop','importLegacy','archiveProject','archiveSession','searchEngine'].includes(type))throw Error('请先结束正在运行的任务')
     if(['send','continue','teamSend','autoSend','lookup','undo','graphResume'].includes(type))jobs.admit(db.active)
     if(job&&!['permission','globalPermission','select','new','newChat','projectNew','toggleProject','pinSession','workspaceSearch','workspaceGit'].includes(type))
       throw Error('任务进行中，暂时不能修改此项')
@@ -3066,11 +3077,34 @@ async function action(type,value){
       })
       db.key='';db.models=[];db.account=null;bill=null;modelWarning=''
     }
+    else if(['redeem','receipt','shop'].includes(type)){
+      const scope=rendererScope,owner=db.profile
+      const valid=()=>!quitting&&!jobs.size&&!!db.account&&scope===rendererScope&&owner===db.profile
+      if(!valid()||value?.scope!==scope)throw Error('请刷新当前账号账单')
+      await renew(false,false)
+      if(!valid())throw Error('账号已变化')
+      if(type==='shop'){
+        const url=await shopTarget(db.key,db.account.id)
+        if(!valid())throw Error('账号已变化')
+        try{await shell.openExternal(url)}catch{throw Error('无法打开系统浏览器')}
+        return
+      }
+      const result=await transact({db,save,bill,valid,confirm:async user=>{
+        const {response}=await trustedDialog('showMessageBox',win,{type:'question',message:'确认兑换至 '+user+'？',detail:'额度将计入此 ManboAPI 账号，兑换成功后不能转移。',buttons:['取消','确认兑换'],defaultId:0,cancelId:0})
+        return response===1
+      }},type,value.code)
+      if(result&&valid()){
+        if(result.state==='credited'||result.state==='unknown'){
+          try{bill=await readWallet()}catch{bill={...bill,balance:'请刷新余额'}}
+        }
+        bill={...bill,result,checking:!!db.walletRequests?.[owner]}
+      }
+    }
     else if(type==='billing'||type==='refresh'){
       await renew(false,type!=='refresh')
       const read=async()=>{
         if(type==='refresh')await login(db.key,db.account)
-        else bill=await billing(db.key,db.account)
+        else bill=await readWallet()
       }
       try{await read()}catch(e){
         if(type==='refresh'&&(e.status===401||e.status===403)){denyReasoningCatalogue(db);await save();update()}
