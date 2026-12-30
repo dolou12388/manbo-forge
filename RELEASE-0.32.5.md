@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.5 · 完整访问权限修复
 
-本版为待发布 Windows x64 预览候选。实际可下载版本以[统一预览下载入口](https://dl.manbo.cloud/preview)为准。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，并核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/c3a805c7fda762ebf4f305791554b1626788d27a/release-keys/v0.32.5-bootstrap.json)。
 
 <!-- client-notes -->
 - 修复完整访问下只读磁盘扫描的排除名单误判，不再将跳过凭证目录视为访问凭证。
