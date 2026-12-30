@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef} from 'react'
 
-// Animate the existing destination after React commits it. Do not cross-fade
+// Animate only local settings/task panels after React commits them. Do not cross-fade
 // two live chats, defer navigation, clone controls, remount the composer,
 // force layout or subscribe to streaming revisions / status counters.
 export function useRouteMotion(route,{enter=false,offset=0}={}){
@@ -12,8 +12,9 @@ export function useRouteMotion(route,{enter=false,offset=0}={}){
     if(!changed||route==null||!target||typeof target.animate!=='function')return
     const media=window.matchMedia('(prefers-reduced-motion: reduce)')
     if(media.matches)return
-    // Main contains viewport-positioned menus and native surfaces. Fade only
-    // there; use the small vertical offset only for a local content panel.
+    // Never animate the persistent main input surface: Chromium can lose its
+    // entire hit-test/accessibility subtree after an opacity animation and a
+    // native dialog or route transition. Keep motion local to these panels.
     const frames=offset?[{opacity:.78,transform:'translateY('+offset+'px)'},{opacity:1,transform:'none'}]:[{opacity:.78},{opacity:1}]
     const anim=target.animate(frames,{duration:145,easing:'cubic-bezier(.2,.65,.25,1)'})
     const stop=()=>{if(media.matches)anim.cancel()}

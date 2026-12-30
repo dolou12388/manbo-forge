@@ -1,6 +1,15 @@
 const {contextBridge,ipcRenderer,webUtils}=require('electron')
 contextBridge.exposeInMainWorld('manbo',{
   invoke:(type,value,sessionId)=>ipcRenderer.invoke('action',type,value,sessionId),
+  clickDiagnostics:{
+    status:scope=>ipcRenderer.invoke('click-diagnostic-control','status',scope),
+    start:scope=>ipcRenderer.invoke('click-diagnostic-control','start',scope),
+    stop:scope=>ipcRenderer.invoke('click-diagnostic-control','stop',scope),
+    export:scope=>ipcRenderer.invoke('click-diagnostic-control','export',scope),
+    sample:(scope,data)=>ipcRenderer.invoke('click-diagnostic-sample',scope,data),
+    subscribe:fn=>{const h=(_event,data)=>fn(data);ipcRenderer.on('click-diagnostic-status',h);return()=>ipcRenderer.removeListener('click-diagnostic-status',h)},
+    onMark:fn=>{const h=(_event,scope)=>fn(scope);ipcRenderer.on('click-diagnostic-mark',h);return()=>ipcRenderer.removeListener('click-diagnostic-mark',h)}
+  },
   skillFiles:(sid,mode,scope,draft)=>ipcRenderer.invoke('skill-files',sid,mode,scope,draft),
   capture:{
     list:s=>ipcRenderer.invoke('forge-capture','list',s),

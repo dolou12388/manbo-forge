@@ -1,3 +1,4 @@
+import {createClickDiagnostic,WINDOW_EVENTS} from './click-diagnostic-host.mjs'
 import {walletSummary,shopTarget,transact,pendingReceipt} from './wallet.mjs'
 import {registerTextEditContextMenu} from './edit-context-menu.mjs'
 import {distribution,isInstallerFixture,isUpdateFixture,LEGACY_IDENTITY,BRAND_NAME} from './release-policy.mjs'
@@ -193,6 +194,26 @@ app.on('second-instance',()=>{win?.restore();win?.focus()})
 const localKey=installerFixture?undefined:offlineTesting?'offline-fixture-key':process.env.MANBO_API_KEY || process.env.MANBO_IMAGE_API_KEY
 const record=path.join(store,'sessions.dat')
 const home=path.join(app.getAppPath(),'index.html')
+// Optional interaction diagnostics remain in memory, with no user data,
+// remote debugger, network request, automatic repair or persistent tracing.
+let clickDiagnosticListeners=[],clickDiagnosticExportBusy=false
+function syncClickDiagnosticNative(enabled){
+  for(const [source,event,listener] of clickDiagnosticListeners)source.removeListener(event,listener)
+  clickDiagnosticListeners=[]
+  if(!enabled||!win||win.isDestroyed())return
+  const bind=(source,event,listener)=>{source.on(event,listener);clickDiagnosticListeners.push([source,event,listener])}
+  bind(win.webContents,'before-mouse-event',(_event,input)=>clickDiagnostic.noteNative(input?.type))
+  bind(win.webContents,'before-input-event',(_event,input)=>{
+    clickDiagnostic.noteNative(input?.type)
+    // The fixed explicit diagnostic marker does not intercept normal input.
+    // Never store a key's value, modifier state or position.
+    if(input?.type==='keyDown'&&input.control&&input.shift&&!input.alt&&!input.meta&&!input.isAutoRepeat&&input.key==='F12')clickDiagnostic.mark()
+  })
+  for(const event of WINDOW_EVENTS)bind(win,event,()=>clickDiagnostic.noteWindow(event))
+}
+const clickDiagnostic=createClickDiagnostic({window:()=>win,version:app.getVersion(),
+  statusChanged:status=>{syncClickDiagnosticNative(status.active);if(win&&!win.isDestroyed())win.webContents.send('click-diagnostic-status',{...status,scope:rendererScope})},
+  requestMark:()=>{if(win&&!win.isDestroyed())win.webContents.send('click-diagnostic-mark',rendererScope)}})
 let db={key:'',models:[],sessions:[],projects:[],active:'',profile:'none',schemaVersion:5,profiles:{}}
 let rendererOwner=null,rendererScope=randomUUID(),deletionInProgress=false
 let retractionInProgress=false,retractionPreview=null,retractionController=null
@@ -440,10 +461,13 @@ function currentReasoning(){
   const s=active()
   return db.key&&s?sessionReasoningView(s,reasoningRoute(db,s.model)):null
 }
+function syncRendererOwner(){
+  const observed=db.key?db.profile:null
+  if(observed!==rendererOwner){bill=null;rendererOwner=observed;rendererScope=randomUUID();clickDiagnostic.discard()}
+}
 function state(){
   auditMedia()
-  const observed=db.key?db.profile:null
-  if(observed!==rendererOwner){bill=null;rendererOwner=observed;rendererScope=randomUUID()}
+  syncRendererOwner()
   const autoIds=new Set(db.projects?.filter(p=>p.automatic).map(p=>p.id))
   const sessionDeletion=sessionDeletionView(db,deletionAdmission())
   const messageRetraction=currentRetractionView(),retractPreview=retractionPreview&&retractionPreview.internal.scope.profile===db.profile&&retractionPreview.internal.scope.session===db.active&&retractionPreview.view.turnId===messageRetraction.turnId&&retractionPreview.view.revision===messageRetraction.revision&&Date.now()-retractionPreview.internal.createdAt<=120000?retractionPreview.view:null
@@ -3588,6 +3612,37 @@ ipcMain.handle('user-documents',async(event,op,sessionId,payload)=>{
   if(deletionInProgress||retractionInProgress||changing&&op!=='preview')return {error:'会话正在变更，请稍后再试'}
   try{return await documents.perform(op,sessionId,payload)}catch(e){return {...(op==='import'&&e?.code==='DOCUMENT_PARSE_UNSUPPORTED'?{canReference:true}:{}),error:/[A-Za-z]:[\\/]|data:|base64,/i.test(String(e?.message))?'文件处理失败，请检查格式、存储空间或权限':String(e?.message||'文件处理失败').slice(0,160)}}
 })
+function trustedClickDiagnostic(event,scope){
+  if(!trustedMedia(event.sender,event.senderFrame))return false
+  syncRendererOwner()
+  return !!db.key&&!changing&&!quitting&&!installHandoff&&scope===rendererScope
+}
+ipcMain.handle('click-diagnostic-sample',(event,scope,data)=>{
+  if(!trustedClickDiagnostic(event,scope))return false
+  return clickDiagnostic.receive(data)
+})
+ipcMain.handle('click-diagnostic-control',async(event,op,scope)=>{
+  if(!trustedClickDiagnostic(event,scope))return {error:'诊断请求无效'}
+  if(op==='status')return {...clickDiagnostic.status(),scope}
+  if(clickDiagnosticExportBusy)return {error:'诊断导出正在处理'}
+  if(op==='start')return {...clickDiagnostic.start(),scope}
+  if(op==='stop')return {...clickDiagnostic.stop(),scope}
+  if(op!=='export')return {error:'诊断操作无效'}
+  const ticket=clickDiagnostic.exportTicket(),owner=db.profile,key=db.key
+  if(!ticket)return {error:'请先停止记录'}
+  clickDiagnosticExportBusy=true
+  try{
+    const result=await trustedDialog('showSaveDialog',win,{title:'导出交互诊断',defaultPath:'manbo-click-diagnostic-'+new Date().toISOString().replace(/[^0-9]/g,'').slice(0,14)+'.json',filters:[{name:'JSON 诊断报告',extensions:['json']}]})
+    if(result.canceled||!trustedClickDiagnostic(event,scope)||owner!==db.profile||key!==db.key||!clickDiagnostic.validExport(ticket))return {cancelled:true}
+    if(typeof result.filePath!=='string'||!/^[A-Za-z]:/.test(result.filePath)||!path.win32.isAbsolute(result.filePath)||path.extname(result.filePath).toLowerCase()!=='.json'||result.filePath.slice(2).includes(':'))return {error:'请选择本机 JSON 文件位置'}
+    // No overwrite, even if the native picker offered to replace a file.
+    // Do not expose the chosen path or raw exception to the renderer.
+    // The bounded report is committed synchronously after the final scope
+    // check; account/quit transitions cannot interleave between check and save.
+    fs.writeFileSync(result.filePath,JSON.stringify(ticket.report,null,2)+'\n',{encoding:'utf8',flag:'wx'})
+    return {saved:true}
+  }catch{return {error:'诊断保存失败，请选择新的文件名'}}finally{clickDiagnosticExportBusy=false}
+})
 ipcMain.handle('action',async(event,type,value,sessionId)=>{
   if(event.senderFrame!==win.webContents.mainFrame||event.senderFrame.url!==pathToFileURL(home).href)return
   if(sessionId!==undefined&&sessionId!==db.active&&!['state','stopTask'].includes(type))return {error:'会话已切换，请核对当前任务'}
@@ -3596,6 +3651,7 @@ ipcMain.handle('action',async(event,type,value,sessionId)=>{
 })
 app.on('window-all-closed',()=>app.quit())
 app.on('before-quit',event=>{
+  clickDiagnostic.stop('quit')
   closeImageCodec()
   captureBroker.reset()
   artifactBroker?.close()
@@ -3668,7 +3724,7 @@ app.whenReady().then(async()=>{
   win.on('page-title-updated',event=>event.preventDefault())
   win.on('resize',()=>interaction.setViewport(runtimeBinding(active()),{visible:false}))
   registerTextEditContextMenu(win,Menu)
-  win.webContents.on('render-process-gone',()=>{captureBroker.reset();interaction.reset()})
+  win.webContents.on('render-process-gone',()=>{clickDiagnostic.stop('renderer-gone');captureBroker.reset();interaction.reset()})
   win.webContents.on('did-start-navigation',(_e,_url,_inPlace,isMainFrame)=>{if(isMainFrame){captureBroker.reset()}})
   win.webContents.on('will-navigate',e=>e.preventDefault())
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))

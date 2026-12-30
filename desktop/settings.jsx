@@ -1,4 +1,5 @@
 import {useRouteMotion} from './route-motion.mjs'
+import {ClickDiagnosticSettings} from './click-diagnostic-ui.jsx'
 import {UpdateSettings} from './update-settings.jsx'
 import {ContextMemorySettings} from './context-ui.jsx'
 import {ArchiveSettings} from './library.jsx'
@@ -109,6 +110,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
               <option value="default">默认权限</option><option value="full">完整访问权限</option>
             </select>
           </div>
+          <ClickDiagnosticSettings key={state.rendererScope} scope={state.rendererScope}/>
         </section>
         <section className="pref-setting-group" aria-labelledby="pref-session">
           <h2 id="pref-session">当前会话</h2>

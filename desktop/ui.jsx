@@ -1,4 +1,4 @@
-import {useRouteMotion} from './route-motion.mjs'
+import {installClickDiagnostic} from './click-diagnostic-renderer.mjs'
 import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
@@ -631,7 +631,10 @@ function Desktop({state,run}){
   const locked=!!state.busy
   const [taskTab,setTaskTab]=useState(null)
   const [view,setDestination]=useState(null),[focusKey,focusSearch]=useState(0),[feedback,setFeedback]=useState(null)
-  const surface=useRouteMotion(page||taskTab?null:view?'view:'+view:s?'chat:'+s.id:null)
+  const diagnostic=useRef(null)
+  useEffect(()=>{const observer=installClickDiagnostic(api.clickDiagnostics,state.rendererScope);diagnostic.current=observer;return()=>{observer?.close();diagnostic.current=null}},[state.rendererScope])
+  // Observe a route commit without sending its session ID or any route text.
+  useEffect(()=>{diagnostic.current?.route()},[s?.id,view,page,taskTab])
   const [manualBrowser,setManualBrowser]=useState(false),[lightbox,setLightbox]=useState(null)
   const mediaScope=s?JSON.stringify([state.rendererScope,s.id,s.projectId||'',s.root||'',s.model||'',state.mediaRevision||0]):''
   const mediaRef=useRef(mediaScope);mediaRef.current=mediaScope
@@ -965,7 +968,7 @@ function Desktop({state,run}){
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')+(showArtifacts?' af-docked':'')}>
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
-    <main ref={surface} className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
+    <main className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
