@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.2 · 完整访问与任务恢复
 
-本地候选，尚未公开发布。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/59668012ef091a6f6dbd55994d6ea18d5bb42643/release-keys/v0.32.2-bootstrap.json)。
 
 <!-- client-notes -->
 - 更新完整访问权限：重新明确确认后，可在当前可信本机范围执行普通开发命令，不再因常见参数、引号或管道反复请求审批。
