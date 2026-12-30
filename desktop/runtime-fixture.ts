@@ -403,6 +403,53 @@ export function fixtureTransport(){
 
     // P70: the actual SDK's transient context hook delivers an exact quoted
     // message to the selected primary model, including tool continuation.
+    if(model==='fixture-worker-p763'||model==='fixture-worker-p763-alt'){
+      expect(!all.includes('SECRET_SOUL'),'private home leaked')
+      const tools=body.tools?.map(t=>t.function?.name)||[]
+      expect(!tools.some(t=>['web_search','call_mcp_tool','browse','delegate_tasks'].includes(t||'')),'extra tools')
+      if(last.includes('QA_CHECK')){
+        expect(!tools.includes('write_file')&&!tools.includes('run_terminal'),'QA write access')
+        const path=last.includes('QA_CHECK_CLIENT')?'client.json':'server.json'
+        if(!messages.some(m=>m.role==='tool'))return tool('read_file',{path})
+        expect(messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('/api/orders')&&JSON.stringify(m).includes('orderId')),'missing evidence')
+        return say('QA_CONFIRMED')
+      }
+      if(messages.some(m=>m.role==='tool')){
+        if(last.includes('SERIAL'))await new Promise(resolve=>setTimeout(resolve,2000))
+        return say('WORKER_FINISHED')
+      }
+      if(last.includes('COMMAND'))return tool('run_terminal',{command:"if ((Get-Content -Encoding utf8 -LiteralPath 'contract.txt' -Raw) -ne 'dirty') { exit 1 }; Write-Output 'CHECKED'",cwd:'.',timeoutSeconds:10})
+      if(last.includes('SERIAL'))return tool('write_file',{path:'shared.txt',content:'serial'})
+      if(last.includes('TASK_A'))return tool('write_file',{path:'client.json',content:JSON.stringify({method:'GET',url:'/api/orders',fields:['orderId','total']})})
+      if(last.includes('TASK_B'))return tool('write_file',{path:'server.json',content:JSON.stringify({method:'GET',url:'/api/orders',response:{orderId:'ORD-1',total:19}})})
+      return tool('write_file',{path:last.includes('ESCAPE')?'../outside.txt':'contract.txt',content:'changed'})
+    }
+    if(model==='fixture-discussion-p762'){
+      if(last.includes('P762_BUSY')||last.includes('P762_USER')){
+        if(last.includes('P762_BUSY'))await new Promise(r=>setTimeout(r,2200))
+        return emit([{delta:{role:'assistant',content:'PRIVATE_ONLY'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      }
+      expect(!body.tools?.length&&!all.includes('PRIVATE_ONLY')&&!all.includes('SECRET_SOUL'),'discussion isolation')
+      const content=last.includes('整理成一个清晰问题')?'ASK_B':last.includes('回答同伴的问题')?'ANSWER_B':last.includes('负责本次交接')?'HANDOFF_B':'SUMMARY_A'
+      if(content==='ANSWER_B')expect(all.includes('ASK_B'),'question delivered')
+      if(content==='SUMMARY_A')expect(all.includes('ANSWER_B')||all.includes('HANDOFF_B'),'answer delivered')
+      return emit([{delta:{role:'assistant',content},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    }
+    if(model==='fixture-home-p761'){
+      if(last.includes('ORDINARY_CONTROL')){
+        expect(!/SOUL_[AB]_ONLY|FACT_A_ONLY/.test(all),'ordinary chat leaked member data')
+        await new Promise(r=>setTimeout(r,3000))
+        return emit([{delta:{role:'assistant',content:'MEMBER_OK'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+      }
+      const beta=last.includes('MEMBER_B')
+      expect(all.includes(beta?'SOUL_B_ONLY':'SOUL_A_ONLY'),'identity missing')
+      expect(!all.includes(beta?'SOUL_A_ONLY':'SOUL_B_ONLY'),'wrong identity')
+      expect(all.includes('FACT_A_ONLY')===(!beta&&!last.includes('FORGOTTEN')),'memory mismatch')
+      if(last.includes('RESUME'))expect(all.includes('HOME_SEED'),'missing native history')
+      if(last.includes('THREAD'))expect(!all.includes('HOME_SEED'),'home history leaked')
+      if(last.includes('HOLD'))await new Promise(r=>setTimeout(r,3000))
+      return emit([{delta:{role:'assistant',content:'MEMBER_OK'},finish_reason:null},{delta:{},finish_reason:'stop'}])
+    }
     if(model==='fixture-reply-p70'){
       const parts=(c:unknown):string=>typeof c==='string'?c:Array.isArray(c)?c.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
       const currentIndex=messages.findLastIndex(m=>m.role==='user'&&parts(m.content).includes('Current request:'))

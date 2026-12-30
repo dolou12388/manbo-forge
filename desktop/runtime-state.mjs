@@ -145,10 +145,10 @@ export function normalizeStore(db){
   return changed
 }
 export function scopeFor(db,s){
-  return {profile:db.profile||'none',session:s.id,root:s.root||''}
+  return {profile:db.profile||'none',session:s.id,root:s.root||'',...(s.agentId?{agentId:s.agentId,projectId:s.projectId}:{})}
 }
 export function sameScope(a,b){
-  return !!a&&!!b&&a.profile===b.profile&&a.session===b.session&&a.root===b.root
+  return !!a&&!!b&&a.profile===b.profile&&a.session===b.session&&a.root===b.root&&a.agentId===b.agentId&&(!a.agentId||a.projectId===b.projectId)
 }
 export function snapshotFor(db,s){
   const native=s.native
@@ -196,7 +196,7 @@ export function recoveryPromptIds(s){
 }
 export function viewSession(s,details=true){
   // Native payload and inactive-session transcripts stay in the encrypted main process.
-  return {id:s.id,pinned:!!s.pinned,root:s.root,model:s.model,title:s.title,projectId:s.projectId||null,archived:!!s.archived,
+  return {id:s.id,...(s.agentId?{agentId:s.agentId}:{}),pinned:!!s.pinned,root:s.root,model:s.model,title:s.title,projectId:s.projectId||null,archived:!!s.archived,
     updatedAt:s.updatedAt||0,messages:details?s.messages:[],messageCount:s.messages.length,
     nativeReady:!!s.native,recoveryAvailable:!!recoveryPromptIds(s).length,changes:details?changeViews(s):[]}
 }

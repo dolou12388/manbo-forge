@@ -70,7 +70,7 @@ const click=async s=>{await js(selector(s)+'.click()');await wait(25)}
 const text=async v=>{await js('(()=>{const e=document.querySelector("textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+JSON.stringify(v)+');e.dispatchEvent(new Event("input",{bubbles:true}))})()')}
 const key=async(selectorString,opts)=>{await js(selector(selectorString)+'.dispatchEvent(new KeyboardEvent("keydown",'+JSON.stringify({bubbles:true,cancelable:true,...opts})+'))')}
 async function paste({bad=false,plainOnly=false}={}){
-  await js('(async()=>{const dt=new DataTransfer();dt.setData("text/plain", "example clipboard text");'+(plainOnly?'':'const canvas=document.createElement("canvas");canvas.width=64;canvas.height=36;const g=canvas.getContext("2d");g.fillStyle="#347d79";g.fillRect(0,0,64,36);g.fillStyle="white";g.fillText(String(crypto.getRandomValues(new Uint8Array(1))[0]),8,24);const b=await new Promise(r=>canvas.toBlob(r));dt.items.add(new File([b], "sample.'+(bad?'svg':'png')+'", {type:"'+(bad?'image/svg+xml':'image/png')+'"}));dt.setData("text/html","<img src=example.invalid>");')+'const e=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(e,"clipboardData",{value:dt});const handled=!document.querySelector("textarea").dispatchEvent(e);if(handled!=='+(!plainOnly)+')throw Error("Incorrect native paste handling")})()')
+  await js('(async()=>{const dt=new DataTransfer();dt.setData("text/plain", "example clipboard text");'+(plainOnly?'':'const canvas=document.createElement("canvas");canvas.width=64;canvas.height=36;const g=canvas.getContext("2d");g.fillStyle="#347d79";g.fillRect(0,0,64,36);g.fillStyle="white";g.fillText(String(crypto.getRandomValues(new Uint8Array(1))[0]),8,24);const b=await new Promise(r=>canvas.toBlob(r));dt.items.add(new File('+(bad?'[]':'[b]')+', "sample.png", {type:"image/png"}));dt.setData("text/html","<img src=example.invalid>");')+'const e=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(e,"clipboardData",{value:dt});const handled=!document.querySelector("textarea").dispatchEvent(e);if(handled!=='+(!plainOnly)+')throw Error("Incorrect native paste handling")})()')
 }
 const first='[aria-label="待发送图片"] .mf-thumb',desk=()=>js('document.querySelector("textarea").value')
 async function shot(name){win.webContents.invalidate();await wait(240);const img=await win.webContents.capturePage();assert.ok(!img.isEmpty());fs.writeFileSync(path.join(out,name+'.png'),img.toPNG())}
@@ -353,7 +353,7 @@ async function baselineConversationDrop(){
   await dropShot('team-quick-default-1240')
   const freshAuto=await askConfiguration('auto')
   await dropShot('team-quick-auto-unconfigured')
-  await cancelConfig(freshAuto);assert.equal(freshAuto,'不协同')
+  await cancelConfig(freshAuto);assert.equal(freshAuto,'单 Agent')
   await askConfiguration('auto');await enterConfig()
   assert.equal(await js('document.querySelector("#auto-enable").checked'),true)
   assert.equal(await val('#auto-route'),'model')
@@ -362,14 +362,14 @@ async function baselineConversationDrop(){
   await until(()=>visible('#team-config-apply'),'explicit default confirmation for auto')
   await done();await text('仅用于未确认配置的合成草稿')
   await until(()=>js('document.querySelector("#send").disabled'),'unconfirmed default is not dispatchable')
-  assert.match(await js('document.querySelector(".team-config-needed").innerText'),/完成协同配置/)
+  assert.match(await js('document.querySelector(".team-config-needed").innerText'),/完成子代理配置/)
   await key('textarea',{key:'Enter'});noExternal()
   await text('');await detail()
   await until(()=>visible('#team-config-apply'),'unconfirmed defaults still need explicit confirmation')
   await finishConfig()
-  await until(()=>js('document.querySelector("#team-mode").innerText==="自动协同"'),'confirmed auto mode')
+  await until(()=>js('document.querySelector("#team-mode").innerText==="自动子代理"'),'confirmed auto mode')
   assert.match(await js('document.querySelector(".team-chip").innerText'),/额外计费/)
-  const freshManual=await askConfiguration('manual');assert.equal(freshManual,'自动协同')
+  const freshManual=await askConfiguration('manual');assert.equal(freshManual,'自动子代理')
   await dropShot('team-quick-manual-unconfigured')
   await cancelConfig(freshManual)
   await askConfiguration('manual');await enterConfig()
@@ -378,13 +378,13 @@ async function baselineConversationDrop(){
   await fill('textarea[aria-label="助手 1 分工"]','合成前端任务')
   await fill('textarea[aria-label="助手 2 分工"]','合成后端任务')
   await finishConfig()
-  await until(()=>js('document.querySelector("#team-mode").innerText==="手动协同"'),'configured manual mode')
+  await until(()=>js('document.querySelector("#team-mode").innerText==="手动子代理"'),'configured manual mode')
   assert.match(await js('document.querySelector(".team-chip").innerText'),/额外计费/)
   pass('fresh auto/manual request confirmation; cancel leaves prior mode and no IPC; explicit go and configure allows selection')
   await quick('off');await until(async()=>!await visible('.team-chip'),'off no team chip')
-  assert.equal(await modeLabel(),'不协同')
-  await quick('auto');assert.equal(await modeLabel(),'自动协同');await showMenu();assert.equal(await chosen(),'team-quick-auto');await closeMenu()
-  await quick('manual');assert.equal(await modeLabel(),'手动协同');await showMenu();assert.equal(await chosen(),'team-quick-manual');await closeMenu()
+  assert.equal(await modeLabel(),'单 Agent')
+  await quick('auto');assert.equal(await modeLabel(),'自动子代理');await showMenu();assert.equal(await chosen(),'team-quick-auto');await closeMenu()
+  await quick('manual');assert.equal(await modeLabel(),'手动子代理');await showMenu();assert.equal(await chosen(),'team-quick-manual');await closeMenu()
   await quick('off');noExternal()
   pass('configured off / auto / manual direct choices; checked state, costs and zero IPC, no settings or repeat confirmation')
 
@@ -425,7 +425,7 @@ async function baselineConversationDrop(){
   assert.match(await js('document.querySelector(".team-chip").innerText'),/配置|分工|任务/)
   await showMenu()
   const quickMissing=await js('document.querySelector("#team-quick-manual").closest("[role=menu]")?.innerText||""')
-  assert.match(quickMissing,/协同设置/,'quick menu retains the explicit configuration entry')
+  assert.match(quickMissing,/子代理设置/,'quick menu retains the explicit configuration entry')
   assert.match(await js('document.querySelector(".team-config-needed").innerText'),/分工|配置/,'actionable missing-config notice outside menu')
   await dropShot('team-quick-missing-config')
   await press('#team-quick-settings');await until(settings,'repair through settings')
@@ -441,7 +441,7 @@ async function baselineConversationDrop(){
   assert.match(await js('document.querySelector(".ar-status").innerText'),/没有可派的成员/)
   await done();await until(()=>js('document.querySelector("#send").disabled'),'active missing roster still blocks send')
   await quick('off')
-  const invalidAuto=await askConfiguration('auto');assert.equal(invalidAuto,'不协同')
+  const invalidAuto=await askConfiguration('auto');assert.equal(invalidAuto,'单 Agent')
   await cancelConfig(invalidAuto)
   await askConfiguration('auto');await enterConfig()
   assert.equal(await val('#auto-route'),'roster','invalid roster preserved instead of silent provider substitution')
@@ -511,6 +511,8 @@ async function baselineConversationDrop(){
   if(dropMode==='before'){await baselineConversationDrop();app.quit();return}
   if(dropMode==='after'){await conversationDropAfter();app.quit();return}
   if(dropMode==='team-quick'){await teamQuickFixture();app.quit();return}
+  // Unsupported formats may be local references. Empty PNG bytes and
+  // overlong document names still fail preflight before any broker call.
   await paste({plainOnly:true});await text('保留这个草稿');await paste({bad:true})
   await until(()=>visible('[aria-label="关闭图片提示"]'),'bad file local feedback')
   assert.equal(await desk(),'保留这个草稿');assert.equal(await js('document.querySelector("#send").disabled'),true)
@@ -578,7 +580,7 @@ async function baselineConversationDrop(){
   delaySend=false
   await text('已有草稿，不含私密文件路径')
   // Reject a whole invalid selection before importing partial valid items.
-  await docTransfer({names:['one.txt','unknown.exe'],image:true})
+  await docTransfer({names:['one.txt','x'.repeat(161)+'.txt'],image:true})
   await until(()=>visible('[aria-label="关闭文件提示"]'),'invalid mixed input feedback')
   assert.equal(refs.a.length,0);assert.equal(docRefs.a.length,0);assert.match(await desk(),/已有草稿/)
   assert.equal(await js('document.querySelector("#send").disabled'),true)

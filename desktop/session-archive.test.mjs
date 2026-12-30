@@ -127,3 +127,27 @@ test('read-only receipts never sweep, never save; refusal at pointer leaves last
  expect((await f.open().read()).sessions[0].messages[0].text).toBe(big)
  }finally{f.close()}
 })
+
+test('member upgrade backs up complete encrypted pages, rejects downgrade, survives failed head commit',async()=>{
+ const f=fixture()
+ try{
+   const initial=store(),a=f.open()
+   await a.read();await f.write(a,initial)
+   const next={...initial,agentHomes:[{id:'A'}]}
+   f.gate.fail=raw=>raw.startsWith('Manbo.SessionPages/2')
+   await expect(f.write(a,next)).rejects.toThrow()
+   f.gate.fail=null
+   expect(await f.open().read()).toEqual(initial)
+   await f.write(a,next)
+   const reopened=f.open()
+   expect(await reopened.read()).toEqual(next)
+   await expect(f.write(reopened,initial)).rejects.toThrow()
+   const raw=(await f.seal.decryptStringAsync(fs.readFileSync(f.record))).result
+   expect(raw.startsWith('Manbo.SessionPages/1')).toBe(false)
+   expect(()=>JSON.parse(raw)).toThrow()
+   for(const name of fs.readdirSync(f.dir).filter(n=>n.startsWith('sessions.dat.pre-homes-'))){
+     const backup=sessionArchive({record:path.join(f.dir,name,'sessions.dat'),safeStorage:f.seal,readOnly:true})
+     expect(await backup.read()).toEqual(initial)
+   }
+ }finally{f.close()}
+})

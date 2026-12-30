@@ -7,7 +7,7 @@ const credential=/(?:\b(?:sk-|mba_|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}|\bBe
 const unavailable=()=>Error('助手档案不存在或当前不可用，请检查名称、模型和启用状态')
 export const exactFields=(value,required,optional=[])=>value!==null&&typeof value==='object'&&!Array.isArray(value)
   &&required.every(key=>Object.hasOwn(value,key))&&Object.keys(value).every(key=>required.includes(key)||optional.includes(key))
-const containsSecret=(text,secrets)=>credential.test(text)||secrets.some(s=>typeof s==='string'&&s.length>=8&&text.includes(s))
+export const containsSecret=(text,secrets)=>credential.test(text)||secrets.some(s=>typeof s==='string'&&s.length>=8&&text.includes(s))
 function content(value,max,secrets){
   if(typeof value!=='string'||value.length>max||controls.test(value)||!value.trim())throw Error('名称或能力说明为空、过长或包含控制字符')
   const text=value.trim()

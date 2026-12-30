@@ -30,7 +30,7 @@ function Roster({state,run,locked}){
     commit('saveAgentProfile',data,()=>{setDraft(null);notify('已保存“'+data.name+'”。');focusBack(data.id)})
   }
   return <section className="agent-roster" aria-labelledby="agent-roster-title">
-    <header className="ar-head"><div><h2 id="agent-roster-title" title="当前账户的成员，编辑不调用模型">成员库</h2></div>
+    <header className="ar-head"><div><h2 id="agent-roster-title" title="当前账户的成员，编辑不调用模型">子代理成员库</h2></div>
       <button type="button" className="ar-add" id="agent-add" ref={add} disabled={block||!!draft||profiles.length>=12||!models.length} onClick={()=>begin(null)}><Plus/>添加成员</button></header>
     {!models.length&&<p className="ar-status">当前没有可选模型。</p>}
     {profiles.length>=12&&<p className="ar-status">成员库已满（12 位）。</p>}
@@ -43,7 +43,7 @@ function Roster({state,run,locked}){
           <input type="checkbox" data-agent-enabled={p.id} checked={p.enabled} disabled={block||!!draft||(!available&&!p.enabled)} aria-label={'启用 '+p.name} className="pref-toggle" onChange={e=>{const enabled=e.target.checked;commit('saveAgentProfile',{id:p.id,name:p.name,model:p.model,capability:p.capability,enabled},()=>notify('已'+(enabled?'启用':'停用')+'“'+p.name+'”。'))}}/></label>
           <button type="button" className="icon-btn" data-agent-edit={p.id} disabled={block||!!draft} aria-label={'编辑 '+p.name} title="编辑" onClick={()=>begin(p)}><Pencil/></button>
           <button type="button" className="icon-btn" data-agent-remove={p.id} disabled={block||!!draft} aria-label={'删除 '+p.name} title="删除" onClick={()=>{setConfirm(p.id);notify('')}}><Trash2/></button></div>
-        {confirm===p.id&&<div className="ar-confirm" role="group" aria-label="确认删除成员"><span>删除“{p.name}”？以往的协同记录会保留。</span>
+        {confirm===p.id&&<div className="ar-confirm" role="group" aria-label="确认删除成员"><span>删除“{p.name}”？以往的子代理记录会保留。</span>
           <button type="button" onClick={()=>{setConfirm(null);focusBack(p.id)}} disabled={block}>取消</button><button type="button" className="ar-danger" id="agent-delete-confirm" disabled={block} onClick={()=>commit('removeAgentProfile',{id:p.id},()=>{setConfirm(null);notify('已删除“'+p.name+'”。');focusBack()})}>确认删除</button></div>}
       </li>})}</ul>}
     {!profiles.length&&!draft&&<div className="ar-empty"><Users/><strong>还没有成员</strong></div>}
@@ -72,18 +72,18 @@ export function AgentTeamSettings({state,session,team,setTeam,run}){
   const edit=patch=>setTeam(t=>confirmTeamConfiguration({...t,...patch},state))
   const chooseMode=mode=>setTeam(t=>confirmTeamConfiguration(selectTeamMode(t,mode,state),state))
   function choose(i,patch){setTeam(t=>confirmTeamConfiguration({...t,tasks:t.tasks.map((r,n)=>n===i?{...r,...patch}:r)},state))}
-  return <section className="ar-settings"><h1>协同</h1>
+  return <section className="ar-settings"><h1>子代理</h1>
     <section className="ar-turn" aria-labelledby="ar-turn-title"><h2 id="ar-turn-title">下一条消息</h2>
       <div className="ar-choice" role="radiogroup" aria-labelledby="ar-turn-title">
-        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>不协同</span></label>
-        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
-        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
+        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>单 Agent</span></label>
+        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
+        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
       </div>
       {team.auto&&<div className="ar-mode-fields">
         <label className="pref-row">调度方式<select id="auto-route" value={team.route} onChange={e=>edit({route:e.target.value,peerCollaboration:false})}><option value="roster">按成员能力分工</option><option value="graph">依赖调度</option><option value="model">统一使用同一模型</option></select></label>
         {['roster','graph'].includes(team.route)?<p className="ar-pool" id="auto-pool">{pool.length?'候选成员：'+pool.map(p=>p.name).join('、'):'没有可用成员。'}</p>:<label className="pref-row">助手模型<select aria-label="自动调度助手模型" value={team.model} onChange={e=>edit({model:e.target.value})}><option value="">跟随主模型</option>{options}</select></label>}
         <label className="pref-row">人数上限<select id="auto-limit" value={team.limit} onChange={e=>edit({limit:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>{n} 名助手</option>)}</select></label>
-        {team.route==='graph'&&<><label className="pref-row" title="包含主 Agent 与协同成员的本地保守预算；实际计费可能不同">Token 预算<select id="graph-budget" value={team.budget||128000} onChange={e=>edit({budget:Number(e.target.value)})}>{[64000,128000,256000].map(n=><option key={n} value={n}>{n/1000}K</option>)}</select></label><p className="ar-pool">最多 6 项依赖任务 · 只读成果 · 主 Agent 审批修改</p></>}
+        {team.route==='graph'&&<><label className="pref-row" title="包含主 Agent 与子代理的本地保守预算；实际计费可能不同">Token 预算<select id="graph-budget" value={team.budget||128000} onChange={e=>edit({budget:Number(e.target.value)})}>{[64000,128000,256000].map(n=><option key={n} value={n}>{n/1000}K</option>)}</select></label><p className="ar-pool">最多 6 项依赖任务 · 只读成果 · 主 Agent 审批修改</p></>}
         {team.route==='roster'&&<div className="ar-peer-setting">
           <label className="pref-row ar-mode" title="允许只读成员相互提问、回复及复核"><b>成员联调</b>
             <input className="pref-toggle" type="checkbox" id="peer-collaboration" aria-describedby={team.peerCollaboration||Math.min(team.limit,pool.length)<2?'ar-peer-note':undefined} checked={!!team.peerCollaboration} disabled={locked||(!team.peerCollaboration&&Math.min(team.limit,pool.length)<2)} onChange={e=>edit({peerCollaboration:e.target.checked})}/></label>

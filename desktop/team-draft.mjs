@@ -45,5 +45,5 @@ export function confirmTeamConfiguration(team,state){
   return {...team,configured:{...team.configured,[mode]:true}}
 }
 export function teamIssue(team,state){
-  return teamDraftIssue(team,state)||(!teamConfigured(team,state)?'请完成协同配置。':'')
+  return teamDraftIssue(team,state)||(!teamConfigured(team,state)?'请完成子代理配置。':'')
 }

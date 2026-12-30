@@ -59,7 +59,7 @@ export function referencePayload(value){
 }
 export function checkReferenceSend(type,text,tokens){
   if(!tokens.length)return
-  if(type!=='send')fail('请移除引用或关闭协同后发送')
+  if(type!=='send')fail('请移除引用或关闭子代理后发送')
   if(/^\s*\/(?:github|search|bing|baidu|ddg)(?:\s|$)/i.test(String(text??'')))fail('搜索命令不能携带项目或工具引用，请先移除引用')
 }
 const fingerprint=ref=>createHash('sha256').update(JSON.stringify(ref)).digest('hex')

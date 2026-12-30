@@ -143,6 +143,53 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   assert.equal(db.sessions[0].model,'allowed-chat')
   await action('new');db.sessions[0].title='A-only-fixture';update()
   const aId=db.active
+  win.webContents.setBackgroundThrottling(false)
+  const shot=async name=>{
+    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
+    await wait(350)
+    const image=await win.webContents.capturePage()
+    fs.writeFileSync(path.join(store,name+'.png'),image.resize({width:950}).toPNG())
+  }
+  const picker=require('electron').dialog,originalPicker=picker.showOpenDialog
+  const directory=fs.mkdtempSync(path.join(path.dirname(store),'member-project-'))
+  picker.showOpenDialog=async()=>({filePaths:[directory]})
+  try{await action('addProject');update()}finally{picker.showOpenDialog=originalPicker}
+  await until(()=>js(`!!document.querySelector('.project-row [title="添加常驻成员"]')`),'project add button')
+  const projectId=state().projects.find(p=>p.root===directory).id
+  const base={scope:state().rendererScope,projectId,model:'allowed-chat',capability:'',soul:'',effort:'default',permission:'default',skills:[],facts:[],note:''}
+  await js(`document.querySelector('.project-row [title="添加常驻成员"]').click()`)
+  await until(()=>js('!!document.querySelector(".member-editor input")'),'member dialog')
+  await js('document.querySelector(".member-editor input").focus()')
+  await win.webContents.insertText('Alpha')
+  await shot('member-editor')
+  await js('document.querySelector(".member-editor form").requestSubmit()')
+  await until(()=>state().member?.name==='Alpha'&&!db.sessions.find(s=>s.id===db.active).messages.length,'create home')
+  await until(()=>js(`!!document.querySelector('.member-group [title="新建成员会话"]')`),'member actions')
+  const alpha=state().member
+  await js(`document.querySelector('.member-group [title="新建成员会话"]').click()`)
+  await until(()=>js('document.querySelectorAll(".member-group .chat-row").length===2'),'second chat')
+  await action('memberEdit',{...base,...alpha,soul:'fixture-private',note:'fixture-memory'})
+  await assert.rejects(action('memberEdit',{...base,...alpha}))
+  await action('memberCreate',{...base,name:'Beta',model:'provider/chat(ultra)'})
+  const beta=state().member
+  await action('memberChat',{...base,id:beta.id,revision:beta.revision})
+  assert.equal(state().member.soul,'')
+  assert.equal(state().member.facts.length,0)
+  assert.equal(db.sessions.filter(s=>s.agentId).length,4)
+  update()
+  await until(()=>js('document.querySelectorAll(".member-group").length===2'),'two visible agents')
+  await shot('member-project')
+  const homes=await require('./read-fixture-session.cjs')(store,safeStorage)
+  assert.equal(homes.agentHomes.length,2)
+  assert.equal(homes.agentHomes[0].soul,'fixture-private')
+  const backup=fs.readdirSync(store).find(n=>n.startsWith('sessions.dat.pre-homes-'))
+  assert.match(backup,/^sessions\.dat\.pre-homes-[a-f0-9-]{36}$/)
+  const {sessionArchive}=await import('./session-archive.mjs')
+  const old=await sessionArchive({record:path.join(store,backup,'sessions.dat'),safeStorage,readOnly:true}).read()
+  assert.equal(old.agentHomes,undefined)
+  assert.ok(old.sessions.some(s=>s.id===aId))
+  await action('select',aId);update()
+  console.log('MEMBER HOMES, INDEPENDENT CHATS, EDIT CONFLICT AND ENCRYPTED BACKUP OK')
   db.account.expires=Date.now()+1000
   await autoRefresh()
   assert.equal(version,2)
@@ -154,6 +201,8 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
 
   id=202;version=4
   await browserSignIn()
+  assert.deepEqual(state().agentHomes,[])
+  assert.equal(state().member,null)
   assert.ok(state().sessions.every(s=>s.title!=='A-only-fixture'&&s.id!==aId))
   await wallet()
   const {dialog}=require('electron'),show=dialog.showMessageBox
@@ -233,6 +282,7 @@ module.exports=async({win,db,store,action,update,state,app,autoRefresh})=>{
   id=101;version=7;failRevoke=false
   await browserSignIn()
   assert.ok(state().sessions.some(s=>s.id===aId&&s.title==='A-only-fixture'))
+  assert.equal(state().agentHomes.length,2)
   slowRefresh=true
   db.account.expires=Date.now()+1000
   let start

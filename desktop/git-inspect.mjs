@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
@@ -17,7 +18,14 @@ const inside=(root,file)=>{
 
 // Resolve Git only from configured absolute PATH directories, not from the
 // workspace/current directory, and launch its canonical .exe without a shell.
-function gitExecutable(root){
+export const privateGitRoot='D:\\App\\Manbo Forge Git\\2.56.1.2'
+export function portableExecutable(dir){
+  const exe=path.join(dir,'cmd','git.exe')
+  if(fs.realpathSync.native(exe).toLowerCase()!==exe.toLowerCase()||
+    createHash('sha256').update(fs.readFileSync(exe)).digest('hex')!=='eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696')throw Error('便携 Git 校验失败')
+  return exe
+}
+export function gitExecutable(root){
   const env=terminalEnvironment()
   for(const raw of (env.Path||'').split(path.delimiter)){
     const dir=raw.replace(/^"|"$/g,'')
@@ -29,10 +37,11 @@ function gitExecutable(root){
       return file
     }catch{}
   }
-  throw Error('未找到可用的 Git（请安装 Git for Windows 并加入 PATH）；未执行任何 Git 操作')
+  if(!inside(root,privateGitRoot))try{return portableExecutable(privateGitRoot)}catch{}
+  throw Error('未找到可用的 Git，请在项目中重新启用协同')
 }
 
-function gitEnv(){
+export function gitEnv(){
   return {...terminalEnvironment(),
     GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_ATTR_NOSYSTEM:'1',
     GIT_CONFIG_COUNT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',

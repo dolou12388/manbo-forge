@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 
+const HOMES='Manbo.SessionPages/2\n'
 const MAGIC='Manbo.SessionPages/1\n', LEGACY=2*1024*1024, PAGE=96*1024, INLINE=4096, GROUP=16
 const idPattern=/^[0-9a-f]{32}$/
 const own=(obj,k)=>Object.prototype.hasOwnProperty.call(obj,k)
@@ -97,7 +98,7 @@ function stat(file){return fs.lstatSync(file,{throwIfNoEntry:false})}
 function regular(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink())fail();return s}
 export function sessionArchive({record,safeStorage,readOnly=false}){
   const dir=record+'.parts',weights=new WeakMap()
-  let last=null,paged=false,loaded=false,active=new Set(),sweep=true
+  let homes=false,last=null,paged=false,loaded=false,active=new Set(),sweep=true
   function checkDir(create=false){
     if(create)fs.mkdirSync(dir,{recursive:true,mode:0o700})
     const st=fs.lstatSync(dir);if(st.isSymbolicLink()||!st.isDirectory())fail()
@@ -124,7 +125,8 @@ export function sessionArchive({record,safeStorage,readOnly=false}){
     if(loaded)throw Error('Session archive is already open')
     if(!stat(record)){if(stat(dir)||stat(record+'.tmp'))fail();loaded=true;return null}
     const raw=await decrypt(record)
-    if(!raw.startsWith(MAGIC)){
+    homes=raw.startsWith(HOMES)
+    if(!homes&&!raw.startsWith(MAGIC)){
       const legacy=JSON.parse(raw);if(!obj(legacy)||Array.isArray(legacy))fail()
       paged=raw.length>=LEGACY;loaded=true;return legacy
     }
@@ -167,6 +169,7 @@ export function sessionArchive({record,safeStorage,readOnly=false}){
     }
     function weight(v){return typeof v==='string'?v.length+2:obj(v)?weights.get(v):12}
     const root=await unpack(JSON.parse(raw.slice(MAGIC.length)))
+    if(homes!==Array.isArray(root.v?.agentHomes))fail()
     if(!obj(root.v)||Array.isArray(root.v)||!Array.isArray(root.v.sessions)||!obj(root.v.profiles))fail()
     // App state may subsequently be mutated in place. Never return the tree the
     // archive uses to compare later snapshots or to reconstruct queued writes.
@@ -177,6 +180,8 @@ export function sessionArchive({record,safeStorage,readOnly=false}){
   }
   function capture(source){
     if(!loaded||readOnly)throw Error('Session archive is not open for writing')
+    const upgrade=Array.isArray(source.agentHomes)
+    if(upgrade)paged=true
     if(!paged){
       const legacy=JSON.stringify(source)
       if(legacy.length<LEGACY)return {legacy}
@@ -186,10 +191,28 @@ export function sessionArchive({record,safeStorage,readOnly=false}){
     }
     const shadow=copyJSON(source,last?.v,weights,new Set())
     last=makePlan(shadow,last,weights)
-    return {plan:last}
+    return {plan:last,upgrade}
   }
   async function commit(snapshot,flush=false){
     if(!loaded||readOnly)throw Error('Session archive is not open for writing')
+    if(homes&&!snapshot.upgrade)fail()
+    // Freeze the last committed ciphertext, including every referenced page.
+    // Finish the backup before replacing the head or collecting any pages.
+    if(snapshot.upgrade&&!homes&&stat(record)){
+      const backup=record+'.pre-homes-'+randomUUID()
+      fs.mkdirSync(backup,{mode:0o700})
+      const dest=path.join(backup,path.basename(record))
+      const copy=(from,to)=>{
+        regular(from)
+        fs.writeFileSync(to,fs.readFileSync(from),{flag:'wx',mode:0o600,flush:true})
+      }
+      if(active.size){
+        checkDir()
+        fs.mkdirSync(dest+'.parts',{mode:0o700})
+        for(const id of active)copy(file(id),path.join(dest+'.parts',id+'.bin'))
+      }
+      copy(record,dest)
+    }
     const tmp=record+'.tmp'
     // Maintain compatibility with existing fault-injection and atomic rename
     // discipline. All referenced pages are always flushed, even when a later
@@ -213,8 +236,9 @@ export function sessionArchive({record,safeStorage,readOnly=false}){
         const f=await fs.promises.open(file(id),'wx',0o600);newIds.push(id)
         try{await f.writeFile(encrypted);await f.sync()}finally{await f.close()}
       }
-      const encrypted=await safeStorage.encryptStringAsync(MAGIC+head)
+      const encrypted=await safeStorage.encryptStringAsync((snapshot.upgrade?HOMES:MAGIC)+head)
       replaceHead(encrypted,true)
+      homes=!!snapshot.upgrade
     }catch(e){gc(newIds,active);throw e}
     const previous=active;active=new Set(refs.keys())
     if(sweep){await reap(active);sweep=false}else gc(previous,active)

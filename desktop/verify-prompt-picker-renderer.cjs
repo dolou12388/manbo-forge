@@ -95,7 +95,7 @@ async function shot(name,w,h){
  await fill('/bing');await until(()=>has(option('command')),'direct slash command');await key('Enter');await until(()=>field().then(v=>v==='/bing '),'command selection inserts prefix only')
  await fill('/合成');await until(()=>has(option('mcp')),'filtered MCP candidate');await click(option('mcp'));await until(()=>has(chip('mcp')),'MCP ref without call')
  await fill('协同测试');await click('#team-mode');await click('#team-quick-settings');await click('#team-enable');await click('#settings-back')
- await until(()=>contains('.reference-note','关闭协同'),'teams blocked for reference');assert.ok(await js(node('#send')+'.disabled'))
+ await until(()=>contains('.reference-note','关闭子代理'),'teams blocked for reference');assert.ok(await js(node('#send')+'.disabled'))
  await click('#team-mode');await click('#team-quick-off');await until(async()=>!await js(node('#send')+'.disabled'),'switch off team')
  await click('[data-remove-reference="0"]');await until(async()=>!await has('.reference-chip'),'remove individual')
  await fill('@read');await until(()=>has(option('file')),'fresh ref');await click(option('file'));await until(()=>has(chip('file')),'selected')

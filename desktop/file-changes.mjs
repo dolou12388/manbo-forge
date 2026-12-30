@@ -19,7 +19,7 @@ function resolveFile(root,name,opts){
   if(typeof root!=='string'){root.access.assertLive();if(absoluteFileName(name))return root.access.resolve(name,opts)}
   return safePath(ownerRoot(root),name,opts)
 }
-function snapshot(root,name,allowMissing=true){
+export function snapshot(root,name,allowMissing=true){
   const target=resolveFile(root,name,{kind:'file',allowMissing})
   if(!target.stat)return {relative:target.relative,path:target.path,bytes:null,info:null}
   check(target.stat.size<=maxFileBytes,'只支持 96 KiB 以内的 UTF-8 文本文件')
@@ -221,12 +221,12 @@ async function transact(root,plans,kind,ask,signal,hooks={},sourceId){
       // The host can revoke stale project-guidance consent before the
       // first physical side effect, after all awaited approval/journal
       // writes. Once applying, the original transaction settles normally.
-      if(typeof root!=='string'&&i>0&&hooks.beforeEffects&&hooks.beforeEffects()!==true)throw new Conflict('完整访问授权或项目说明已变化，未继续写入')
+      if((typeof root!=='string'||kind==='integration')&&i>0&&hooks.beforeEffects&&hooks.beforeEffects()!==true)throw new Conflict('完整访问授权或项目说明已变化，未继续写入')
       if(i===0&&hooks.beforeEffects&&hooks.beforeEffects()!==true){
         receipt.state='conflict'
         for(const file of receipt.files)file.state='not_applied'
         discardBackups(receipt);await durable()
-        return {text:'项目说明已变化，未执行任何写入；请重新审查说明和审批。',receipt}
+        return {text:kind==='integration'?'合并预览已失效，未写入，请重新核对。':'项目说明已变化，未执行任何写入；请重新审查说明和审批。',receipt}
       }
       operationAttempted=true
       replaceFile(root,p,p.before.info,p.after)
@@ -388,4 +388,41 @@ export function readTextFile(workspace,name,startLine,endLine,observedFiles,file
   check(Number.isInteger(first)&&Number.isInteger(last)&&first>0&&last>=first&&last-first<1000&&first<=lines.length,'行号范围无效（一次最多 1000 行）')
   if(observedFiles&&!observedFiles.has(key))observedFiles.set(key,s.info.sha256)
   return '文件 '+s.relative+'，第 '+first+'-'+Math.min(last,lines.length)+' / '+lines.length+' 行（显示行号，不属于原文本）\n'+lines.slice(first-1,last).map((l,i)=>(first+i)+': '+l).join('\n')
+}
+
+// Integrate only journaled UTF-8 postimages. Never import a worker's arbitrary
+// working directory, terminal output, deletion, or an unverified intermediate edit.
+export function prepareIntegration(target,worker,changes){
+  workspaceRoot(target);workspaceRoot(worker)
+  const files=new Map()
+  for(const change of changes){
+    if(!['applied','rejected','conflict','rolled_back'].includes(change.state)||change.undoPending)throw Error('变更含撤销或未结算记录，请手动核对')
+    if(change.state!=='applied')continue
+    check(change.kind!=='undo','撤销后的工作树需手动核对')
+    for(const f of change.files){
+      const key=f.path.toLowerCase(),prior=files.get(key)
+      check(f.state==='applied'&&f.after&&(!prior||prior.path===f.path&&same(prior.after,f.before)),'不支持删除或不连续的文件变更')
+      files.set(key,{path:f.path,before:prior?prior.before:f.before,after:f.after})
+    }
+  }
+  check(files.size>0&&files.size<=maxFiles,'合并需要 1 至 8 个有回执的文件')
+  const plans=[]
+  for(const f of files.values()){
+    const before=snapshot(target,f.path),output=snapshot(worker,f.path,false)
+    check(same(f.before,before.info,false),'目标文件已有其他修改：'+f.path)
+    check(same(f.after,output.info),'工作树文件已偏离回执：'+f.path)
+    if(!sameBytes(before.bytes,output.bytes))plans.push({relative:f.path,before,after:output.bytes,operations:['integration']})
+  }
+  check(plans.length,'没有可合并的差异')
+  return {
+    entries:plans.map(p=>({path:p.relative,bytes:p.before.bytes})),
+    apply(ask,signal,hooks){
+      return transact(target,plans,'integration',ask,signal,{...hooks,beforeEffects(){
+        try{
+          for(const f of files.values())assertUnchanged(worker,{relative:f.path},f.after)
+          return hooks.beforeEffects()
+        }catch{return false}
+      }})
+    }
+  }
 }

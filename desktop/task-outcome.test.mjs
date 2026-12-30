@@ -65,7 +65,7 @@ test('each full-access exception gives a specific reason without exposing input'
     expect(value).not.toContain('PRIVATE')
   }
   expect(manualTurnReason({answer:{team:[]}})).toContain('协同')
-  expect(manualTurnReason({answer:{autoLimit:2}})).toContain('自动协同')
+  expect(manualTurnReason({answer:{autoLimit:2}})).toContain('自动子代理')
   expect(manualTurnReason({imageTurn:true,documentTurn:true})).toContain('图片和文档')
   expect(manualTurnReason({answer:{}})).toBe('')
 })

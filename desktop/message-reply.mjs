@@ -107,7 +107,7 @@ export function visibleReplySession(sessionView,secrets=[]){
 export function replyPayload(type,value){
   if(!record(value)||!Object.hasOwn(value,'replyToken'))return {value,token:null}
   const {replyToken,...rest}=value
-  if(type!=='send')throw Error('回复引用只用于当前主对话，请关闭协同后发送')
+  if(type!=='send')throw Error('回复引用只用于当前主对话，请关闭子代理后发送')
   if(typeof replyToken!=='string'||!/^(?:0|[1-9]\d{0,8})\.[a-f0-9]{64}$/.test(replyToken))return fail()
   if(/^\s*\/(?:github|search|bing|baidu|ddg)(?:\s|$)/i.test(String(rest.text??'')))throw Error('搜索命令不能携带消息回复，请移除引用')
   return {value:rest,token:replyToken}

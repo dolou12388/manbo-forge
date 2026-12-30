@@ -1,4 +1,7 @@
 import {installClickDiagnostic} from './click-diagnostic-renderer.mjs'
+import {Unread} from './collaboration-details.jsx'
+import {Workers} from './workers.jsx'
+import {GitBaseline,AddMember,MemberRow,MemberEditor,blankMember} from './agent-home.jsx'
 import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
 import {ViewMenu,PublicNote,ToolBundle,TurnError,OutputBlock,RetryHistory} from './transcript-ui.jsx'
@@ -116,6 +119,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
   const image=a.kind==='image_studio',file=a.kind==='file',interactive=a.kind==='browser'||a.kind==='computer'
   return <div className={inline?"browser-review":"shade"}><article role={inline?"region":"dialog"} aria-label={inline?"浏览器审批":undefined} aria-modal={inline?undefined:true}>
     <h2>{image?<Paperclip/>:file?<FilePenLine/>:a.kind==='browser'?<Globe2/>:a.kind==='computer'?<Monitor/>:<Terminal/>}{image?(a.title==='编辑图片'?'批准编辑图片？':'批准生成图片？'):file?(a.transaction?.undo?'批准撤销文件变更？':a.delete?'批准删除文件？':a.create?'批准创建文件？':'批准修改文件？'):a.kind==='research'?'允许联网查询？':a.kind==='mcp'?'批准 MCP 调用？':a.kind==='browser'?'允许本次浏览器操作？':a.kind==='computer'?'允许本次窗口操作？':'批准执行命令？'}</h2>
+    {a.dispatchId&&<p className="bg-approval-origin">{a.policyReason} · {a.dispatchId.slice(0,8)} · {a.root}</p>}
     {(image||a.kind==='shell')&&origin&&<p className="bg-approval-origin">{origin}</p>}
     {a.policyReason&&<p className="approval-policy"><ShieldAlert/>{a.policyReason}</p>}
     {!a.scheduled&&a.permissionMode!==permission?.mode&&<p className="transaction-note">权限已切换；本次待审批操作仍需明确确认。</p>}
@@ -126,7 +130,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
     {interactive&&<div className="shell-risk"><small>{a.readOrigin?'授权范围':'仅此操作有效'}</small><p>{a.risk||'读取的内容可能发送给当前模型。未批准的操作不会执行。'}</p></div>}
     {image&&<div className="shell-risk"><small>发送至 {a.cwd||'ManboAPI'}</small><p>{a.risk||'提交后可能计费。'}</p></div>}
     {!image&&!file&&!interactive&&<div className="shell-risk"><small>{a.kind==='research'?'请求地址':a.kind==='mcp'?'服务目标':'工作目录'}：{a.cwd||a.root} · 超时：{a.timeoutSeconds||60} 秒</small><p>{a.risk||'命令以当前 Windows 用户身份执行，可访问工作空间外的文件和网络。'}</p></div>}
-    <footer>{inline||a.scheduled?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
+    <footer>{inline||a.scheduled||a.dispatchId?null:permission?.mode==='full'?<button id="approval-default" onClick={()=>run('permission','default')}>切回默认权限</button>:permission?.available&&<button id="approval-full" onClick={()=>run('permission','full')}>开启完整访问</button>}{later&&<button id="later" onClick={later}>稍后处理</button>}<button id="stop-task" onClick={()=>run('stopTask',{id:a.sessionId,runId:a.runId})}>停止整个任务</button><button id="deny" autoFocus={!inline} onClick={()=>run('approve',{id:a.id,allow:false})}>拒绝</button>
       {a.readOrigin&&<button id="allow-site-read" onClick={()=>run('approve',{id:a.id,allow:true,siteRead:true})}>本次任务允许读取此网站</button>}
       <button id="allow" className="primary"  onClick={()=>run('approve',{id:a.id,allow:true})}>仅允许本次</button></footer>
   </article></div>
@@ -286,9 +290,9 @@ function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView
 
 function DirectoryControls({s,project,run,locked,inDialog=false}){
   return <>
-            <button id={inDialog?'workspace-folder':'folder'} className="composer-folder" disabled={locked} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic||s.pendingDirectory?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择目录')}</span><ChevronDown className="tiny"/></button>
+            <button id={inDialog?'workspace-folder':'folder'} className="composer-folder" disabled={locked||!!s.agentId} title={s.root||'选择本地工作空间'} onClick={()=>run('folder')}><FolderOpen/><span>{s.automatic||s.pendingDirectory?'默认目录':project?.name||(s.root?s.root.split('\\').pop():'选择目录')}</span>{!s.agentId&&<ChevronDown className="tiny"/>}</button>
             {s.automatic&&<button aria-label="打开会话目录" title="打开会话目录" className="icon-btn detach" disabled={locked} onClick={()=>run('openChatDirectory')}><ExternalLink/></button>}
-            {s.root&&!s.automatic&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
+            {s.root&&!s.automatic&&!s.agentId&&<button aria-label="切换到默认目录" className="icon-btn detach" title="切换到默认目录" disabled={locked} onClick={()=>run('detach')}><X/></button>}
   </>
 }
 function WorkspaceInspector({state,run,close,s,project}){
@@ -442,7 +446,7 @@ function SidebarChatRow({chat,indent=false,archived=false,s,view,state,run,locke
   const current=chat.id===s.id&&!archived&&!view
   return <div className={'nav-row chat-row'+(indent?' indent':'')+(current?' active':'')+(archived?' archived-row':'')}>
     <button data-session-select={chat.id} className="nav-label" aria-current={current?'page':undefined} disabled={archived} onClick={()=>run('select',chat.id)} title={chat.title}>
-      {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
+      {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span><Unread count={state.collaborationUnread?.origins[chat.id]}/>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
     <SidebarMenuButton {...{locked,menu,showMenu}} kind="session" item={chat} name={chat.title||'新会话'}/>
   </div>
 }
@@ -456,6 +460,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
   },[])
   useEffect(()=>{setMenu(null)},[s.id,locked])
   const q=''
+  const [editor,openEditor]=useState(null)
   const projects=state.projects||[],sessions=state.sessions||[]
   const matches=(t)=>!q||String(t.title||'').toLocaleLowerCase().includes(q)
   const projectMatches=(p)=>!q||String(p.name||'').toLocaleLowerCase().includes(q)||String(p.root||'').toLocaleLowerCase().includes(q)
@@ -481,6 +486,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
       <TaskLinks state={state} open={openTasks}/>
     </div>
     {state.legacyAvailable&&<button id="import-legacy" className="legacy-import" disabled={locked} onClick={()=>run('importLegacy')}>导入旧版会话记录</button>}
+    {editor&&<MemberEditor state={state} {...editor} close={()=>openEditor(null)} run={run}/>}
     <nav className="side-nav" onScroll={()=>setMenu(null)}>
       {sessions.some(c=>c.pinned&&!c.archived&&!projectMap.get(c.projectId)?.archived&&matches(c))&&<>
         <div className="nav-heading">置顶</div>
@@ -498,11 +504,16 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
             onContextMenu={e=>showMenu('project',p,p.name,e,true)}
             onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10')showMenu('project',p,p.name,e,true)}}>
             <button className="nav-label project-toggle" data-project-toggle={p.id} aria-expanded={expanded} title={p.root} disabled={!!q} onClick={()=>!q&&run('toggleProject',p.id)}>
-              <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span></button>
+              <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span><Unread count={state.collaborationUnread?.projects[p.id]}/></button>
+            <AddMember label={p.collaboration?'添加常驻成员':'开启项目协同'} locked={locked||!!state.configuringGit} open={()=>p.collaboration?openEditor({project:p,initial:blankMember(state.models[0])}):run('collaborationEnable',{scope:state.rendererScope,projectId:p.id})}/>
             <button className="icon-btn project-new" data-project-new={p.id} aria-label={'在'+p.name+'中新建会话'} title="在此项目中新建会话" onClick={()=>{run('projectNew',p.id)}}><Plus/></button>
             <SidebarMenuButton {...{locked,menu,showMenu}} kind="project" item={p} name={p.name}/>
           </div>
-          {expanded&&<div className="project-chats">{filtered.length?filtered.filter(chat=>!chat.pinned||!matches(chat)).map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
+          {expanded&&<div className="project-chats">{
+            (state.agentHomes||[]).filter(a=>a.projectId===p.id).map(a=><MemberRow key={a.id} member={a} state={state} run={run} locked={locked} edit={()=>openEditor({project:p,initial:state.member})}>
+              {filtered.filter(c=>c.agentId===a.id).map(c=><SidebarChatRow key={c.id} {...rowProps} chat={c.id===a.homeId?{...c,title:'主会话'}:c} indent/>)}
+            </MemberRow>)}
+            {filtered.length?filtered.filter(chat=>!chat.agentId&&(!chat.pinned||!matches(chat))).map(chat=><SidebarChatRow key={chat.id} {...rowProps} chat={chat} indent/>):<div className="empty-chat">暂无会话</div>}</div>}
         </div>
       })}
       <div className="nav-heading chats-heading"><span>独立对话</span><button id="new-chat" className="icon-btn" aria-label="新建独立聊天" title="在默认目录中新建独立聊天" onClick={()=>{run('newChat')}}><Plus/></button></div>
@@ -543,23 +554,24 @@ function Permissions({state,s,project,run,open,onToggle,onClose}){
   </div>
 }
 
-const TEAM_LABELS={off:'不协同',auto:'自动协同',manual:'手动协同'}
-function TeamPicker({state,activeMode,chooseMode,openSettings,open,onToggle,onClose}){
+const TEAM_LABELS={off:'单 Agent',auto:'自动子代理',manual:'手动子代理'}
+function TeamPicker({state,project,run,activeMode,chooseMode,openSettings,open,onToggle,onClose}){
   const locked=!!state.busy,configured=activeMode!=='off'
   function choose(mode){
     if(locked||mode!=='off'&&!state.models.length)return
     onClose();chooseMode(mode)
   }
   return <div className="team-picker" data-composer-menu="team">
-    <button type="button" id="team-mode" className={'mode-select'+(configured?' team-selected':'')} aria-label={'协同模式：'+TEAM_LABELS[activeMode]} aria-expanded={open} aria-haspopup="menu" title={TEAM_LABELS[activeMode]+(configured?' · 额外计费':'')} disabled={locked} onClick={onToggle}>
+    <button type="button" id="team-mode" className={'mode-select'+(configured?' team-selected':'')} aria-label={'子代理模式：'+TEAM_LABELS[activeMode]} aria-expanded={open} aria-haspopup="menu" title={TEAM_LABELS[activeMode]+(configured?' · 额外计费':'')} disabled={locked} onClick={onToggle}>
       <Users/><span>{TEAM_LABELS[activeMode]}</span><ChevronDown className="tiny"/>
     </button>
-    {open&&!locked&&<div className="team-menu" role="menu" aria-label="协同模式">
+    {open&&!locked&&<div className="team-menu" role="menu" aria-label="子代理模式">
       {['off','auto','manual'].map(mode=><button type="button" key={mode} id={'team-quick-'+mode} role="menuitemradio" aria-checked={mode===activeMode} className={mode===activeMode?'chosen':''} disabled={mode!=='off'&&!state.models.length} onClick={()=>choose(mode)}>
         {mode==='off'?<MessageSquare/>:mode==='auto'?<GitBranch/>:<Users/>}<span><strong>{TEAM_LABELS[mode]}</strong></span>{mode===activeMode&&<Check/>}
       </button>)}
       <div className="team-menu-divider"/>
-      <button type="button" id="team-quick-settings" role="menuitem" onClick={()=>{onClose();openSettings()}}><Settings/><span>协同设置</span></button>
+      {project&&!project.collaboration&&!project.automatic&&<button type="button" id="team-enable-project" role="menuitem" disabled={!!state.configuringGit||!!state.tasks.length} onClick={()=>{onClose();run('collaborationEnable',{scope:state.rendererScope,projectId:project.id})}}><Users/><span>开启项目协同</span></button>}
+      <button type="button" id="team-quick-settings" role="menuitem" onClick={()=>{onClose();openSettings()}}><Settings/><span>子代理设置</span></button>
     </div>}
   </div>
 }
@@ -588,7 +600,7 @@ function ComposerTools({state,s,project,run,activeMode,chooseMode,openSettings,a
     </div>
     <Permissions state={state} s={s} project={project} run={run} {...control('permission')}/>
     <div className="composer-spacer" aria-hidden="true"/>
-    <TeamPicker state={state} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>
+    {!s.agentId&&<TeamPicker state={state} project={project} run={run} activeMode={activeMode} chooseMode={chooseMode} openSettings={openSettings} {...control('team')}/>}
     <Models state={state} s={s} run={run} {...control('model')}/>
     <ReasoningPicker state={state} s={s} run={run} {...control('effort')}/>
   </div>
@@ -607,6 +619,17 @@ function TeamConfigDialog({mode,close,configure}){
   </dialog>
 }
 
+function CollaborationEntry({state,s,execution,project,run,visit}){
+  const [editing,edit]=useState(false)
+  if(!execution&&project?.collaboration&&!state.agentHomes.some(a=>a.projectId===project.id))return <>
+    <button id="first-member" className="workspace-link" disabled={!!state.tasks.length} onClick={()=>edit(true)}><Users/><span>添加协同成员</span></button>
+    {editing&&<MemberEditor state={state} project={project} initial={blankMember(state.models[0])} close={()=>edit(false)} run={run}/>}
+  </>
+  if(execution||project?.collaboration)return <Workers key={s.id} state={state} s={s} run={run} visit={visit}/>
+  if(!project||project.archived)return null
+  return <button id="enable-collaboration" className="workspace-link" disabled={!!state.configuringGit||!!state.tasks.length}
+    onClick={()=>run('collaborationEnable',{scope:state.rendererScope,projectId:project.id})}><Users/><span>{state.configuringGit===project.id?'正在配置 Git…':'开启协同'}</span></button>
+}
 function Desktop({state,run}){
   const [page,setPage]=useState(null),[teamStore,setTeamStore]=useState(()=>({id:null,value:freshTeam()})),[workspacePanel,setWorkspace]=useState(false),[rename,renameTarget]=useState(null),[deletion,setDeletion]=useState(null)
   const [collapsed,collapse]=useState(window.innerWidth<820),[drafts,setDrafts]=useState({}),[viewportWidth,setViewportWidth]=useState(window.innerWidth)
@@ -731,7 +754,7 @@ function Desktop({state,run}){
   function conversation(){setDestination(null);if(narrow)collapse(true);requestAnimationFrame(()=>input.current?.focus())}
   async function navRun(type,value,onError){
     const ok=await run(type,value,onError)
-    if(ok&&['new','newChat','projectNew','select','addProject'].includes(type))conversation()
+    if(ok&&['new','newChat','projectNew','memberCreate','memberChat','select','addProject'].includes(type))conversation()
     if(ok&&['archiveProject','archiveSession'].includes(type)&&value.archived)setFeedback({text:type==='archiveProject'?'项目已移至归档':'对话已移至归档',link:true})
     if(ok&&type==='deleteSession'){if(value.id===s?.id)conversation();setFeedback({text:'会话已永久删除',link:false})}
     return ok
@@ -746,6 +769,8 @@ function Desktop({state,run}){
     return ()=>window.removeEventListener('keydown',key)
   },[locked,rename,workspacePanel,taskTab,visibleTeamConfig,visibleDelete,visibleRetract])
   const [deferred,defer]=useState(null)
+  const collaborationProject=state.projects?.find(p=>p.id===s?.projectId)
+  const execution=state.workers?.find(r=>r.id===s?.id)
   const running=state.busy===s?.id
   const pending=state.tasks.filter(t=>t.approvalId)
   const nextTask=pending.find(t=>t.id!==s?.id)||state.tasks.find(t=>t.id!==s?.id)
@@ -803,7 +828,7 @@ function Desktop({state,run}){
   const version=useRef(new Map()),sendLocks=useRef(new Set())
   const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
   const input=useRef()
-  const {feed,follow,indices,first,earlier,scrollHistory,wheelHistory,pointerHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0)
+  const {feed,follow,indices,first,earlier,scrollHistory,wheelHistory,pointerHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0,s?.messages?.at(-1))
   const referenceDraft=useReferenceDraft(state,s)
   const replyDraft=useReplyDraft(state,s)
   const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
@@ -876,9 +901,8 @@ function Desktop({state,run}){
     requestAnimationFrame(()=>{const el=input.current;if(el&&document.activeElement===el)el.setSelectionRange(el.value.length,el.value.length)})
   }
   useEffect(()=>{const resize=()=>setViewportWidth(window.innerWidth);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[])
-  useEffect(()=>{follow.current=true;input.current?.focus();setWorkspacePanel(false);navigate(null);setTeamStore(previous=>previous.id===s?.id?previous:{id:s?.id,value:freshTeam()});setRename(null);if(narrow)collapse(true)},[s?.id])
+  useEffect(()=>{input.current?.focus();setWorkspacePanel(false);navigate(null);setTeamStore(previous=>previous.id===s?.id?previous:{id:s?.id,value:freshTeam()});setRename(null);if(narrow)collapse(true)},[s?.id])
   useEffect(()=>{if(narrow)collapse(true)},[narrow])
-  useEffect(()=>{if(follow.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight},[state])
   const command=directCommand(text)
   const [failedSearch,setFailedSearch]=useState(null)
   useEffect(()=>{
@@ -898,7 +922,7 @@ function Desktop({state,run}){
   },[validSessionKey])
   const override=command&&Object.hasOwn(engines,command[1].toLowerCase())?command[1].toLowerCase():undefined
   const graphTurn=team.auto&&team.route==='graph'
-  const graphProblem=graphTurn&&(refs.length||docRefs.length||referenceDraft.entries.length||replyDraft.target||command)?'依赖调度仅用于普通文字回合，请移除附件、引用或关闭协同。':''
+  const graphProblem=graphTurn&&(refs.length||docRefs.length||referenceDraft.entries.length||replyDraft.target||command)?'依赖调度仅用于普通文字回合，请移除附件、引用或关闭子代理。':''
   const teamProblem=graphProblem||teamIssue(team,state)
   const rosterTurn=team.auto&&team.route==='roster'
   const rosterLimit=Math.min(team.limit,eligibleAgents(state).length)
@@ -966,13 +990,14 @@ function Desktop({state,run}){
   const sendDisabled=state.stopping||(!locked&&(!!state.backgroundUserWaiting||!!state.pendingMessageEdit||!!editDraft?.pending||!(modelReady||command)||(!text.trim()&&!refs.length&&!docRefs.length)||!!imageIssue||!!documentIssue||!!refIssue||!!replyIssue||!!graphProblem||picker.open||!!command&&!command[2]||!command&&!!teamProblem))
   const backgroundBlocked=refs.length||docRefs.length||referenceDraft.entries.length||replyDraft.target?'后台分工仅支持纯文字':s.recoveryAvailable?'请先处理会话恢复':activeBackgroundTasks.some(t=>t.kind==='team')?'已有后台分工运行中':''
   return <div className={'app'+(collapsed?' sidebar-collapsed':'')+(narrow?' narrow':'')+(showDock?' browser-docked':'')+(showArtifacts?' af-docked':'')}>
+    {state.gitSetup&&<GitBaseline key={state.gitSetup.id} state={state} run={run}/>}
     {!collapsed&&<Sidebar openTasks={openTasks} view={view} showLibrary={showLibrary} state={state} s={s} run={navRun} locked={locked} onRename={setRename} onDelete={requestDelete} localDeleteBusy={localDeleteBusy} navigate={navigate} onClose={()=>collapse(true)}/>}
     {!collapsed&&narrow&&<button className="rail-scrim" aria-label="关闭侧栏" onClick={()=>collapse(true)}/>}
     <main className={view?'show-library':newConversation?'new-conversation':'reading-conversation'}>
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
-        <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{s.title||'新会话'}</strong></div>
-        <div className="header-tools">{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
+        <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{state.member&&state.member.name+' · '}{s.title||'新会话'}</strong></div>
+        <div className="header-tools"><CollaborationEntry key={s.id} {...{state,s,execution,project:collaborationProject,run:navRun,visit}}/>{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
         {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
         {(s.root||messages.length>0)&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
       </header>
@@ -985,7 +1010,7 @@ function Desktop({state,run}){
       <div className={'conversation-stage'+(drop.over?' mf-drop-active':'')} key={s.id} data-drop-session={s.id} {...drop.props}>
         {drop.over&&<div className="mf-drop-overlay" role="status"><Paperclip/>松开添加附件</div>}
         <section className="feed" ref={feed} onScroll={scrollHistory} onWheelCapture={wheelHistory} onPointerDownCapture={pointerHistory}>
-        {newConversation?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
+        {newConversation?<div className="welcome"><h1>{state.member?'与 '+state.member.name+' 对话':project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
           {/* Keep the centered composer still when starter suggestions leave the tab order. */}
           {s.root&&<div className="welcome-suggestions" aria-hidden={text?true:undefined} style={text?{visibility:'hidden'}:undefined}>{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>
             <button key={label} disabled={!!text} onClick={()=>{draft(prompt);input.current?.focus()}}><Icon/>{label}<ArrowRight/></button>)}</div>}
@@ -1005,10 +1030,13 @@ function Desktop({state,run}){
         <BackgroundShelf key={s.id} tasks={sessionBackground.filter(t=>t.phase==='running')} jump={t=>jumpReply(messages.findIndex(m=>m.turnId===t.originTurnId&&m.role==='assistant'),'[data-bg-task="'+CSS.escape(t.id)+'"]')}/>
         {inlineReview&&!showDock&&review}
         {!showDock&&browser?.siteRead&&<button className="site-read" onClick={()=>run('revokeSiteRead',browser.siteRead)}>撤销本轮读取 · {browser.siteRead.origin}</button>}
+        {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
+        {execution?<div className="resume-notice" role="status"><span>{execution.name} · {running?'实施中':execution.processStatus==='unknown'?'执行结果待核对':'本次派发已结束'}</span>
+          {running&&<button id="stop-worker" disabled={state.stopping} onClick={()=>run('stop')}>停止</button>}
+          <button id="worker-origin" onClick={()=>navRun('select',execution.origin)}>返回派发会话</button></div>:<>
         {s.recoveryAvailable&&<div className="resume-notice" role="status"><span><AlertCircle/>上次任务中断，已执行操作不会自动重试。</span><button id="resume" disabled={locked||!modelReady} onClick={()=>run('continue')}>继续上次任务</button></div>}
         {state.pendingMessageEdit&&<PendingMessageEdit key={state.pendingMessageEdit.id} pending={state.pendingMessageEdit} blocked={locked||attachmentWorking||state.messageRetraction?.busy} run={run}/>}
         {state.messageRetraction?.recovery&&<div className="resume-notice" role="status"><span><AlertCircle/>上次撤回结果需要核对。</span><button id="retract-recovery" onClick={()=>requestRetraction(state.messageRetraction.turnId)}>核对结果</button></div>}
-        {state.changeNotice&&<div className="change-notice" role="status">{state.changeNotice}</div>}
         {newConversation&&<div className="composer-location" data-workspace-strip=""><span><Monitor/>此计算机</span><DirectoryControls s={s} project={project} run={run} locked={locked}/></div>}
         <div onClick={e=>{if(e.target===e.currentTarget||e.target.classList.contains('prompt-entry'))input.current?.focus({preventScroll:true})}} className={'composer'+(full?' composer-elevated':'')+(drop.over?' mf-dropping':'')}>
           {(refs.length>0||docRefs.length>0||images.view.note||documents.view.note)&&<div className="composer-attachments">
@@ -1057,6 +1085,7 @@ function Desktop({state,run}){
           </footer>
         </div>
         {(!modelReady||(!s.pendingDirectory&&!s.root&&!s.projectId&&state.permission?.configuredMode==='full'))&&<div className="composer-hint" role="status"><ShieldCheck/>{!modelReady?'无可用模型，请刷新目录或检查令牌分组。':s.recoveryAvailable?'恢复期间按默认权限执行。':'请使用新会话启用默认目录。'}</div>}
+        </>}
         <ConversationMetrics metrics={state.turnMetrics} context={state.context} model={s.model} onOpen={()=>navigate('context')}/>
       </div></div></>}
       {feedback&&<div className="library-feedback" role="status"><CheckCircle2/>{feedback.text}{feedback.link&&<button onClick={()=>showLibrary('archive')}>查看归档</button>}<button aria-label="关闭提示" onClick={()=>setFeedback(null)}><X/></button></div>}
@@ -1120,4 +1149,3 @@ function App(){
     {err&&<div className="toast">{err}</div>}</>
 }
 createRoot(document.getElementById('root')).render(<App/>)
-

@@ -86,6 +86,7 @@ function checkedIntent(db,action,value,options){
   }else throw Error('未知会话删除操作')
   const target=new Set(ids),selected=db.sessions.filter(s=>target.has(s.id))
   if(selected.length!==ids.length)stale()
+  if(db.agentHomes?.some(a=>a.owner===owner&&target.has(a.homeId)))throw Error('不能单独删除成员主会话')
   if(ids.some(x=>view.blockedIds.includes(x)))throw Error('所选会话仍有关联定时任务或未结算操作，请先停止并移除相关计划')
   return {owner,selected,ids}
 }
