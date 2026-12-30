@@ -888,10 +888,13 @@ async function renew(force=false,recheckCapacity=true){
 }
 // Long-lived and pre-upgrade profiles need fresh *authenticated* metadata.
 let capacityPending=null,capacityBackoff={key:null,until:0}
-async function refreshIdleCapacity(rotationKey){
+function automatedInstallerRun(){
   // Packaged manual brand-profile testing is allowed. The request marker is
   // emitted only by the separate automated installer/branding harness.
-  const automated=isUpdateFixture(distribution)||(distribution.mode==='brand-fixture'&&fs.existsSync(path.join(distribution.fixtureRoot,'request.json')))
+  return isUpdateFixture(distribution)||(distribution.mode==='brand-fixture'&&fs.existsSync(path.join(distribution.fixtureRoot,'request.json')))
+}
+async function refreshIdleCapacity(rotationKey){
+  const automated=automatedInstallerRun()
   const rotating=rotationKey!==undefined
   const eligible=()=>contextCatalogueEligible(db,{offline:offlineTesting,automated})&&!quitting&&!jobs.size&&
     (!changing||rotating&&db.key===rotationKey)&&(!rotating||db.key===rotationKey)&&
@@ -4053,7 +4056,7 @@ app.whenReady().then(async()=>{
   activateConfiguredPermission()
   // Existing saved API-key sessions may not log in again on upgrade. Refresh
   // only the public catalog; capture identity and allowed roster before I/O.
-  if(!offlineTesting&&db.key&&db.models?.length&&Date.now()-Math.min(db.modelImageFacts?.checkedAt||0,db.protocolFacts?.checkedAt||0)>5*60000){
+  if(!offlineTesting&&!automatedInstallerRun()&&db.key&&db.models?.length&&Date.now()-Math.min(db.modelImageFacts?.checkedAt||0,db.protocolFacts?.checkedAt||0)>5*60000){
     const scope=capabilityScope(db),key=db.key,roster=JSON.stringify(db.models)
     void fetchPublicImageCatalog().then(rows=>{
       if(!quitting&&!changing&&db.key===key&&capabilityScope(db)===scope&&JSON.stringify(db.models)===roster){
