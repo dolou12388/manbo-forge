@@ -15,7 +15,7 @@ test('ambiguous dispatch is never replayed',()=>{
   assert.equal(recoverWorkers(db),false)
   assert.equal(db.sessions[0].worker.processStatus,'unknown')
 })
-test('two managed worktrees leave dirty checkout intact', {skip:!/^D:\\/i.test(os.tmpdir())},async()=>{
+test('two managed worktrees leave dirty checkout intact', {skip:!/^D:\\/i.test(os.tmpdir()),timeout:30000},async()=>{
   const parent=fs.mkdtempSync(path.join(os.tmpdir(),'worker-'))
   const source=path.join(parent,'source')
   fs.mkdirSync(source)
