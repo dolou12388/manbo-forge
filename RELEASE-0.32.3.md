@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.3 · 文档读取与交互修复
 
-Windows x64 预览版候选。实际已发布版本以[统一预览下载页](https://dl.manbo.cloud/preview)为准。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/0005b2483557e40e62f11a6ac307001d457681dd/release-keys/v0.32.3-bootstrap.json)。
 
 <!-- client-notes -->
 - 修复长回复及流式输出时用户主动滚动、文本选择或操作记录点击受到自动跟随干扰的问题。
