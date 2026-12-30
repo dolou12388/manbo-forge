@@ -110,6 +110,18 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   const done=s=>until(()=>!jobs.has(s.id),'completion')
   const one=await dispatch(a,'TASK_A'),id1=await pending(one)
   const two=await dispatch(b,'TASK_B'),id2=await pending(two)
+  const hosts=[one,two].map(s=>jobs.get(s.id).runtime)
+  const memory=label=>{
+    const pids=hosts.filter(r=>!r.closed).map(r=>r.child.pid)
+    const processes=pids.length?JSON.parse(require('node:child_process').execFileSync(
+      path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+      ['-NoProfile','-NonInteractive','-Command','ConvertTo-Json -Compress -InputObject @(Get-Process -Id '+pids.join(',')+' -ErrorAction SilentlyContinue | Select-Object Id,WorkingSet64,PrivateMemorySize64,PeakWorkingSet64)'],
+      {windowsHide:true,encoding:'utf8',timeout:15000})):[]
+    const sample={label,hosts:processes,appKB:app.getAppMetrics().reduce((n,x)=>n+x.memory.workingSetSize,0)}
+    fs.appendFileSync(path.join(store,'workers-memory.jsonl'),JSON.stringify(sample)+'\n','utf8')
+    console.log(label+' Worker count '+processes.length+' RSS MiB '+Math.round(processes.reduce((n,x)=>n+x.WorkingSet64,0)/1048576))
+  }
+  memory('review')
   assert.equal(one.worker.base,two.worker.base)
   if(plain){
     assert.equal(one.worker.mode,'snapshot')
@@ -125,6 +137,9 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   await select(one.id)
   await approve(id1)
   await done(one);await done(two)
+  await wait(4000)
+  memory('idle')
+  assert.ok(hosts.every(r=>r.closed),'a one-shot SDK process survived the idle grace period')
   assert.notEqual(one.model,two.model)
   const read=(s,file)=>JSON.parse(fs.readFileSync(path.join(s.root,file),'utf8'))
   const client=read(one,'client.json'),server=read(two,'server.json')
@@ -144,7 +159,9 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   await wait(300)
   for(const [s,task] of [[one,'QA_CHECK_CLIENT'],[two,'QA_CHECK_SERVER']]){
     const qa=await dispatch(b,task,'qa',s.id)
+    const qaHost=jobs.get(qa.id)?.runtime
     await done(qa)
+    if(qaHost)assert.ok(qaHost.retiring||qaHost.closed,'QA runtime was kept in the foreground cache')
     assert.match(qa.messages.at(-1).text,/QA_CONFIRMED/)
   }
   console.log('TWO MODEL FIXTURES: CLIENT AND SERVER CONTRACT MATCH, QA READ BOTH')

@@ -2309,7 +2309,9 @@ async function endJob(j,msg){
   }
   j.controller.abort();cancelApproval(j)
   if(outcome!=='succeeded'||!checkpoint||j.runtime.closed||quitting){if(db.active===j.id)clearPermission();retireRuntime(j.runtime)}
-  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||j.workspaceDocumentRead||j.referenceTurn||j.replyTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
+  // A dispatched execution session is single-use. Once the checkpoint and
+  // receipts settle, keeping its SDK host warm cannot serve another turn.
+  else if(j.worker||j.screenshotUsed||j.imageTurn||j.documentTurn||j.workspaceDocumentRead||j.referenceTurn||j.replyTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
   else if(finished&&committed)armIdleRuntime(j.runtime)
   update()
   if(finished&&j.scheduleRun)scheduleNotify(committed?scheduleOutcome:'interrupted')

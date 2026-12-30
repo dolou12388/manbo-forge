@@ -47,6 +47,10 @@ module.exports=async({win,db,store,action,update,app,jobs})=>{
   const index=await js("Number([...feed.querySelectorAll('[data-message-index]')].find(n=>n.getBoundingClientRect().top>feed.getBoundingClientRect().top).dataset.messageIndex)")
   const top=()=>js('row('+index+')?.getBoundingClientRect().top')
   const anchor=await top()
+  // Sample the same Electron process group on each build, outside batch timings.
+  const workingSetKB=()=>app.getAppMetrics().reduce((sum,p)=>sum+p.memory.workingSetSize,0)
+  const startKB=workingSetKB()
+  let peakKB=startKB
   const costs=[],laps=[]
   bytes=0;packets=0;full=0
   const cpu=process.cpuUsage(),start=performance.now()
@@ -62,6 +66,7 @@ module.exports=async({win,db,store,action,update,app,jobs})=>{
     // event loop and measure layout instead of the frame scheduler.
     await js('new Promise(ok=>setTimeout(()=>{void feed.offsetHeight;ok(true)},0))')
     laps.push(performance.now()-t)
+    peakKB=Math.max(peakKB,workingSetKB())
   }
   const duration=performance.now()-start,usage=process.cpuUsage(cpu)
   const longDrift=await top()-anchor
@@ -110,7 +115,9 @@ module.exports=async({win,db,store,action,update,app,jobs})=>{
     values.sort((a,b)=>a-b)
     return [0.5,0.95].map(p=>+values[Math.ceil(values.length*p)-1].toFixed(3))
   }
-  const result={narrowDrift,initial,drift,longDrift,pageDrift,resizeDrift,returnGap,finalGap,mounted,count,volume,resets,hostMs:stats(costs),batchMs:stats(laps),elapsed:Math.round(duration),cpuMs:Math.round((usage.user+usage.system)/1000)}
+  await wait(4000)
+  const idleKB=workingSetKB()
+  const result={startKB,peakKB,idleKB,narrowDrift,initial,drift,longDrift,pageDrift,resizeDrift,returnGap,finalGap,mounted,count,volume,resets,hostMs:stats(costs),batchMs:stats(laps),elapsed:Math.round(duration),cpuMs:Math.round((usage.user+usage.system)/1000)}
   fs.writeFileSync(path.join(store,'scroll.json'),JSON.stringify(result),'utf8')
   console.log(JSON.stringify(result))
   if(process.env.MANBO_THREAD_BASELINE==='1'){app.quit();return}
