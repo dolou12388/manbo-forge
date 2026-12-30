@@ -2,7 +2,7 @@
   {
     "version": "0.33.0",
     "title": "项目协同与长会话优化",
-    "published": false,
+    "published": true,
     "lines": [
       "项目可启用多 Agent 协同。需要配置 Git 时会先征求同意，拒绝后仍可使用单 Agent 和子代理。",
       "成员可保留独立会话，通过任务摘要、未读提醒和快捷导航跟进讨论与实施。",

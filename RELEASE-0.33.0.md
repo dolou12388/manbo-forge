@@ -1,6 +1,6 @@
 # Manbo Forge 0.33.0 · 项目协同与长会话优化
 
-本版为待发布 Windows x64 预览候选。实际可下载版本以[统一预览下载入口](https://dl.manbo.cloud/preview)为准。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，并核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/abaccca4ccdb1a68515e17c923174a8fb43c6462/release-keys/v0.33.0-bootstrap.json)。
 
 <!-- client-notes -->
 - 项目可启用多 Agent 协同。需要配置 Git 时会先征求同意，拒绝后仍可使用单 Agent 和子代理。
