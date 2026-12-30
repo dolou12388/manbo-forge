@@ -1,4 +1,5 @@
 import {useRouteMotion} from './route-motion.mjs'
+import {Unread} from './collaboration-details.jsx'
 import {Workers} from './workers.jsx'
 import {GitBaseline,AddMember,MemberRow,MemberEditor,blankMember} from './agent-home.jsx'
 import {Wallet} from './wallet.jsx'
@@ -445,7 +446,7 @@ function SidebarChatRow({chat,indent=false,archived=false,s,view,state,run,locke
   const current=chat.id===s.id&&!archived&&!view
   return <div className={'nav-row chat-row'+(indent?' indent':'')+(current?' active':'')+(archived?' archived-row':'')}>
     <button data-session-select={chat.id} className="nav-label" aria-current={current?'page':undefined} disabled={archived} onClick={()=>run('select',chat.id)} title={chat.title}>
-      {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
+      {indent?<span className="chat-indicator"/>:<MessageSquare/>}<span>{chat.title||'新会话'}</span><Unread count={state.collaborationUnread?.origins[chat.id]}/>{!current&&backgroundRows(state).some(t=>t.sessionId===chat.id&&t.unread)&&<i className="bg-unread" role="img" aria-label="有未读后台结果" title="有未读后台结果"/>}{state.tasks.some(t=>t.id===chat.id)&&(state.tasks.some(t=>t.id===chat.id&&t.approvalId)?<ShieldAlert className="task-alert"/>:<LoaderCircle className="spin active-spinner"/>)}</button>
     <SidebarMenuButton {...{locked,menu,showMenu}} kind="session" item={chat} name={chat.title||'新会话'}/>
   </div>
 }
@@ -503,7 +504,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
             onContextMenu={e=>showMenu('project',p,p.name,e,true)}
             onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10')showMenu('project',p,p.name,e,true)}}>
             <button className="nav-label project-toggle" data-project-toggle={p.id} aria-expanded={expanded} title={p.root} disabled={!!q} onClick={()=>!q&&run('toggleProject',p.id)}>
-              <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span></button>
+              <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span><Unread count={state.collaborationUnread?.projects[p.id]}/></button>
             <AddMember label={p.collaboration?'添加常驻成员':'开启项目协同'} locked={locked||!!state.configuringGit} open={()=>p.collaboration?openEditor({project:p,initial:blankMember(state.models[0])}):run('collaborationEnable',{scope:state.rendererScope,projectId:p.id})}/>
             <button className="icon-btn project-new" data-project-new={p.id} aria-label={'在'+p.name+'中新建会话'} title="在此项目中新建会话" onClick={()=>{run('projectNew',p.id)}}><Plus/></button>
             <SidebarMenuButton {...{locked,menu,showMenu}} kind="project" item={p} name={p.name}/>
@@ -618,13 +619,13 @@ function TeamConfigDialog({mode,close,configure}){
   </dialog>
 }
 
-function CollaborationEntry({state,s,execution,project,run}){
+function CollaborationEntry({state,s,execution,project,run,visit}){
   const [editing,edit]=useState(false)
   if(!execution&&project?.collaboration&&!state.agentHomes.some(a=>a.projectId===project.id))return <>
     <button id="first-member" className="workspace-link" disabled={!!state.tasks.length} onClick={()=>edit(true)}><Users/><span>添加协同成员</span></button>
     {editing&&<MemberEditor state={state} project={project} initial={blankMember(state.models[0])} close={()=>edit(false)} run={run}/>}
   </>
-  if(execution||project?.collaboration)return <Workers key={s.id} state={state} s={s} run={run}/>
+  if(execution||project?.collaboration)return <Workers key={s.id} state={state} s={s} run={run} visit={visit}/>
   if(!project||project.archived)return null
   return <button id="enable-collaboration" className="workspace-link" disabled={!!state.configuringGit||!!state.tasks.length}
     onClick={()=>run('collaborationEnable',{scope:state.rendererScope,projectId:project.id})}><Users/><span>{state.configuringGit===project.id?'正在配置 Git…':'开启协同'}</span></button>
@@ -993,7 +994,7 @@ function Desktop({state,run}){
       {view==='media'?<MediaLibrary sid={s.id} back={conversation} jump={visitMedia} canEdit={!locked&&!!state.imageStudio?.enabled}/>:view?<Library mode={view} state={state} run={run} focusKey={focusKey} back={conversation} toggle={()=>collapse(!collapsed)} pick={id=>navRun('select',id)} notice={text=>setFeedback({text})}/>:<>
       <header className="main-header"><button className="icon-btn sidebar-toggle" aria-label="切换侧栏" title="切换侧栏" onClick={()=>collapse(!collapsed)}><PanelLeft/></button>
         <div className="breadcrumb"><span className="context-name">{project?<Folder/>:<MessagesSquare/>}{project?.name||'聊天'}</span><ChevronRight className="crumb-divider"/><strong title={s.title}>{state.member&&state.member.name+' · '}{s.title||'新会话'}</strong></div>
-        <div className="header-tools"><CollaborationEntry key={s.id} {...{state,s,execution,project:collaborationProject,run:navRun}}/>{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
+        <div className="header-tools"><CollaborationEntry key={s.id} {...{state,s,execution,project:collaborationProject,run:navRun,visit}}/>{!newConversation&&<ViewMenu mode={operationView[s.id+':mode']||'normal'} onChange={mode=>setView(s.id+':mode',mode)}/>}<button type="button" id="interaction-shortcut" className={"workspace-link ix-shortcut"+(state.interaction?.computer?.target?" ix-active":"")} aria-label="浏览器与电脑" title="浏览器与电脑" onClick={()=>navigate('interaction')}><Monitor/></button>{browser?.embedded&&<button type="button" id="browser-shortcut" className={'workspace-link ix-shortcut'+(browser.open?' ix-active':'')} aria-label={showDock?'收起浏览器':browser.open?'显示浏览器':'打开浏览器'} title={showDock?'收起浏览器（保留标签）':browser.open?'显示浏览器 · '+(browser.origin||'已打开'):'打开浏览器'} aria-expanded={showDock} onClick={showDock?hideBrowser:showBrowser}><Globe2/>{browser.open&&<span>浏览器</span>}</button>}{collapsed&&<button id="task-manager" className="workspace-link" aria-label="任务管理器" onClick={()=>openTasks('active')}><Clock3/>{state.tasks.length+activeBackgroundTasks.length||''}</button>}{collapsed&&<button id="settings-open" className="workspace-link" aria-label="设置" title="设置" onClick={()=>navigate('general')}><Settings/></button>}
         {api.artifacts&&<button type="button" id="artifact-toggle" ref={artifactButton} className="workspace-link" aria-label="成果面板" title="成果面板" aria-expanded={showArtifacts} aria-controls={showArtifacts?'artifact-dock':undefined} onClick={toggleArtifacts}><PanelRight/><span>成果</span></button>}
         {(s.root||messages.length>0)&&<button id="workspace-inspect" className="workspace-link" title="在工作区中搜索、查看 Git Diff" onClick={()=>setWorkspacePanel(true)}><Files/><span>工作区</span></button>}</div>
       </header>

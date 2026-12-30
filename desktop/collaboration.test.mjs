@@ -1,5 +1,6 @@
 import {expect,test} from 'bun:test'
 import {randomUUID} from 'node:crypto'
+import {collaborationFeed,collaborationRecord} from './collaboration-feed.mjs'
 import {createRun,claim,submit,started,settle,status,stopRun,recoverRuns,discussionView,validRun,discussionPrompt,slotBudget} from './collaboration.mjs'
 
 function setup(){
@@ -140,4 +141,65 @@ test('a permission downgrade cancels unsent work and blocks resume',async()=>{
   expect(r.state).toBe('stopped')
   await expect(host.control({action:'resume',id:r.id,scope:1,session:s.id})).rejects.toThrow()
   expect(sent).toHaveLength(0)
+})
+
+test('only scoped summaries cross the bridge, old views cannot read or acknowledge new results',()=>{
+  const {db,s,run,d}=setup(),jobs=new Map()
+  db.active=s.id
+  complete(run,d,'ASK_PRIVATE')
+  complete(run,run.mail[1],'ANSWER_PRIVATE')
+  complete(run,run.mail[2],'RESULT_PRIVATE'.repeat(700))
+  const feed=()=>collaborationFeed(db,s,jobs)
+  const first=feed(),row=first.discussions[0]
+  expect(first.collaborationUnread.projects.p).toBe(1)
+  expect(first.collaborationUnread.origins[s.id]).toBe(1)
+  expect(JSON.stringify(first)).not.toContain('PRIVATE')
+  const value={id:run.id,scope:'renderer',kind:'discussion',version:row.version,session:s.id}
+  const get=v=>collaborationRecord(db,s,jobs,'renderer',v)
+  expect(get(value).detail().mail[1].result).toBe('ANSWER_PRIVATE')
+  for(const patch of [{scope:'stale'},{kind:'worker'},{session:'b'},{version:'old'},{id:'missing'}])
+    expect(get({...value,...patch})).toBeNull()
+  const size=x=>Buffer.byteLength(JSON.stringify(x))
+  console.log('discussion summary/detail JSON bytes',size(row),size(get(value).detail()))
+  expect(size(row)).toBeLessThan(512)
+  get(value).record.seen=row.version
+  expect(feed().discussions[0].unread).toBe(false)
+  db.projects.push({id:'other',root:'D:/other'})
+  const other={id:'other-chat',projectId:'other',root:'D:/other'}
+  db.active=other.id
+  expect(collaborationFeed(db,other,jobs).discussions).toEqual([])
+  expect(collaborationRecord(db,other,jobs,'renderer',{...value,session:other.id})).toBeNull()
+  db.profile='someone-else'
+  expect(Object.keys(feed().collaborationUnread.projects)).toEqual([])
+})
+
+test('worker paths load on demand and every new approval, outcome and merge renews unread',()=>{
+  const {db,s}=setup(),jobs=new Map()
+  db.active=s.id
+  const w={owner:db.profile,project:s.projectId,origin:s.id,source:s.root,processStatus:'running',mode:'git',branch:'branch-private'}
+  const worker={id:'work',title:'test',worker:w,changes:[{state:'applied',files:[{path:'path-private'}]}]}
+  db.sessions.push(worker)
+  const feed=()=>collaborationFeed(db,s,jobs)
+  const record=()=>feed().workers[0]
+  const request=()=>({scope:'renderer',session:s.id,id:worker.id,kind:'worker',version:record().version})
+  const get=v=>collaborationRecord(db,s,jobs,'renderer',v)
+  expect(record().unread).toBe(false)
+  expect(JSON.stringify(feed())).not.toContain('-private')
+  expect(get(request()).detail().files).toEqual(['path-private'])
+  jobs.set(worker.id,{approval:{info:{id:'approval-1'}}})
+  const first=request()
+  expect(record().unread).toBe(true)
+  w.seen=first.version
+  expect(record().unread).toBe(false)
+  jobs.get(worker.id).approval.info.id='approval-2'
+  expect(get(first)).toBeNull()
+  expect(record().unread).toBe(true)
+  jobs.clear();w.processStatus='completed'
+  expect(record().unread).toBe(true)
+  w.seen=record().version
+  w.integrationStatus='conflict'
+  expect(record().unread).toBe(true)
+  worker.archived=true
+  expect(feed().workers).toEqual([])
+  expect(get(first)).toBeNull()
 })

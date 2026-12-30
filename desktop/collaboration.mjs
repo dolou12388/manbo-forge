@@ -125,12 +125,19 @@ export function discussionPrompt(r,d){
     member:r.people.find(p=>p.session===d.to).name,task:r.text,message:d.text
   })
 }
+export function discussionSummary(r){
+  const answered=r.mail.filter(d=>d.state==='answered').length
+  const version=[r.state,...r.mail.map(d=>d.state)].join(':')
+  return {id:r.id,origin:r.origin,state:r.state,created:r.created,reserved:r.reserved,
+    title:r.text.length>72?r.text.slice(0,72)+'…':r.text,coordinator:r.people.find(p=>p.session===r.coordinator)?.name,
+    answered,total:r.mail.length,version,unread:r.state!=='running'&&r.seen!==version}
+}
 export function discussionView(db,s){
   if(!db.key||!s?.projectId)return []
   return (db.discussions||[]).filter(r=>r.owner===db.profile&&r.project===s.projectId&&r.root===s.root)
-    .filter((r,i,rows)=>openRun(r)||i>=rows.length-20).reverse().map(r=>({
-      id:r.id,kind:r.kind,origin:r.origin,coordinator:r.coordinator,text:r.text,state:r.state,created:r.created,
-      reserved:r.reserved,maxCalls:r.maxCalls,people:r.people.map(({session,name})=>({session,name})),
-      mail:r.mail.map(({id,kind,to,state,result,progress,finished})=>({id,kind,to,state,result,progress,finished}))
-    }))
+    .map(discussionSummary).reverse()
+}
+export function discussionDetail(r){
+  return {text:r.text,people:r.people.map(({session,name})=>({session,name})),
+    mail:r.mail.map(({id,kind,to,state,result,progress,finished})=>({id,kind,to,state,result,progress,finished}))}
 }

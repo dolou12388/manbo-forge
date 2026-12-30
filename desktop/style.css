@@ -1513,3 +1513,10 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .discussion-run footer button,.discussion details p{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
 .discussion-run .discussion-bar strong{min-width:0;flex:1}
 .discussion-run footer small{margin-right:auto}
+
+.collab-unread{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:var(--accent);color:white;font:600 11px/1 system-ui;vertical-align:middle}
+.nav-label .collab-unread{margin-left:auto}
+.discussion-run .collab-expand{display:flex;align-items:center;gap:6px;margin:6px 0;padding:4px 0;font-size:13px;color:var(--accent)}
+.discussion-run .collab-expand:hover{text-decoration:underline}
+.discussion .collab-jump{margin-top:12px;font-size:13px}
+.discussion .collab-diff{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:#f6f7f5;padding:10px;border-radius:8px;font-size:12px}
