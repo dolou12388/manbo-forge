@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.4 · 主内容区交互修复
 
-本版为待发布 Windows x64 预览候选。正式上线后仍通过[统一预览下载入口](https://dl.manbo.cloud/preview)提供；当前实际可下载版本以该页面为准。
+已发布 Windows x64 预览版。请从[统一预览下载入口](https://dl.manbo.cloud/preview)下载，核对[该版本公开校验记录](https://github.com/dolou12388/manbo-forge/blob/cc044e4f6347570367b6be059ed477b55201f1b0/release-keys/v0.32.4-bootstrap.json)。
 
 <!-- client-notes -->
 - 修复搜索、会话切换或退出设置后主内容区偶发无法点击、选中文字和上下滚动的问题。
