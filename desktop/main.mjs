@@ -487,9 +487,15 @@ function publishProgress(j){
   if(j.session!==active()||published.busy!==j.id||published.runId!==j.runId)return false
   const rows=j.session.messages,index=rows.lastIndexOf(j.answer)
   if(index<0||rows.length!==published.length)return false
-  const packet=streamUpdate(stateRevision,rendererScope,j.id,index,displayProjection(deliveryView(projectedMessage(j.answer))),sessionMetrics(j.session))
+  const answer=displayProjection(deliveryView(projectedMessage(j.answer)))
+  // A full publication drops this cache. Team receipts may change between
+  // text ticks, so keep those on the complete accounting path.
+  const reuse=published.answer===j.answer&&published.usage===j.answer.modelUsage&&!j.answer.team
+  const metrics=reuse?published.metrics:sessionMetrics(j.session)
+  const packet=streamUpdate(stateRevision,rendererScope,j.id,index,answer,metrics,
+    published.answer===j.answer&&published.index===index?published.text:undefined)
   win.webContents.send('state',packet)
-  published.revision=++stateRevision
+  Object.assign(published,{answer:j.answer,index,text:answer.text,usage:j.answer.modelUsage,metrics,revision:++stateRevision})
   return true
 }
 const workers=workerHost({
@@ -3872,6 +3878,7 @@ app.whenReady().then(async()=>{
   if(v6Testing&&['p762','p762-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-discussion.cjs'))({win,db,store,action,update,state,app,jobs,save})
   if(v6Testing&&['p761','p761-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-agent-home.cjs'))({win,db,store,action,update,state,app,jobs})
   if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='guidance-pages')return await require('../desktop/verify-guidance-pages.cjs')({win,db,store,action,update,state,app})
+  if(v6Testing&&process.env.MANBO_V6_TEST_PHASE==='p764-scroll')return await require(path.join(__dirname,'..','desktop','verify-scroll.cjs'))({win,db,store,action,update,app,jobs})
   if(v6Testing&&['reasoning-picker','reasoning-picker-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))return await require(path.join(__dirname,'..','desktop','verify-reasoning-picker.cjs'))({win,db,store,action,update,state,app})
   if(v6Testing&&process.env.MANBO_V6_TEST_PHASE?.startsWith('p74-e2e-'))return await require(path.join(__dirname,'..','desktop','verify-p74-e2e.cjs'))({win,db,store,action,update,state,app,studioNoticeRecords})
   if(v6Testing&&['p73-studio','p73-studio-reopen','p73-studio-device','p73-studio-failure','p73-studio-failure-reopen'].includes(process.env.MANBO_V6_TEST_PHASE))await require(path.join(__dirname,'..','desktop','verify-studio.cjs'))({win,db,store,action,update,state,app})

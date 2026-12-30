@@ -817,7 +817,7 @@ function Desktop({state,run}){
   const version=useRef(new Map()),sendLocks=useRef(new Set())
   const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
   const input=useRef()
-  const {feed,follow,indices,first,earlier,scrollHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0)
+  const {feed,follow,indices,first,earlier,scrollHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0,s?.messages?.at(-1))
   const referenceDraft=useReferenceDraft(state,s)
   const replyDraft=useReplyDraft(state,s)
   const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
@@ -890,9 +890,8 @@ function Desktop({state,run}){
     requestAnimationFrame(()=>{const el=input.current;if(el&&document.activeElement===el)el.setSelectionRange(el.value.length,el.value.length)})
   }
   useEffect(()=>{const resize=()=>setViewportWidth(window.innerWidth);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[])
-  useEffect(()=>{follow.current=true;input.current?.focus();setWorkspacePanel(false);navigate(null);setTeamStore(previous=>previous.id===s?.id?previous:{id:s?.id,value:freshTeam()});setRename(null);if(narrow)collapse(true)},[s?.id])
+  useEffect(()=>{input.current?.focus();setWorkspacePanel(false);navigate(null);setTeamStore(previous=>previous.id===s?.id?previous:{id:s?.id,value:freshTeam()});setRename(null);if(narrow)collapse(true)},[s?.id])
   useEffect(()=>{if(narrow)collapse(true)},[narrow])
-  useEffect(()=>{if(follow.current&&feed.current)feed.current.scrollTop=feed.current.scrollHeight},[state])
   const command=directCommand(text)
   const [failedSearch,setFailedSearch]=useState(null)
   useEffect(()=>{

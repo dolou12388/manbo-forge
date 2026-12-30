@@ -23,3 +23,34 @@ test('first packet, missed revision, wrong owner, session, index, completed turn
  expect(acceptUpdate({...base,logged:false},packet)).toBeNull()
  expect(acceptUpdate({...base,sessions:[{id:'a',messages:[old,{...running,runState:'succeeded'}]}]},packet)).toBeNull()
 })
+
+test('append packets carry only projected suffix, and a missing prefix forces resync',()=>{
+ const prefix='已显示的历史内容'.repeat(20)
+ const start=acceptUpdate(base,streamUpdate(14,'A','a',1,{...running,text:prefix}))
+ const delta=streamUpdate(15,'A','a',1,{...running,text:prefix+'🙂新增'},null,prefix)
+ expect(delta.text).toBeUndefined()
+ expect(delta.append).toBe('🙂新增')
+ expect(JSON.stringify(delta)).not.toContain(prefix)
+ const merged=acceptUpdate(start,delta)
+ expect(merged.sessions[0].messages[1].text).toBe(prefix+'🙂新增')
+ expect(acceptUpdate(merged,delta)).toBe(merged)
+ for(const patch of [{offset:0},{offset:undefined},{text:'forged'},{append:42},{turnId:'other'}])
+   expect(acceptUpdate(start,{...delta,...patch})).toBeNull()
+ const replacement=streamUpdate(15,'A','a',1,{...running,text:'已重新投影'},null,prefix)
+ expect(replacement.append).toBeUndefined()
+ expect(acceptUpdate(start,replacement).sessions[0].messages[1].text).toBe('已重新投影')
+})
+test('1000 cumulative progress ticks preserve final text and bound traffic',()=>{
+ let state=base,prior,volume=0
+ for(let i=0;i<1000;i++){
+   const text='中文流式内容🙂'.repeat(i+1)
+   const next=streamUpdate(14+i,'A','a',1,{...running,text},null,prior)
+   volume+=Buffer.byteLength(JSON.stringify(next))
+   state=acceptUpdate(state,next)
+   expect(state.sessions[0].messages[1].text).toBe(text)
+   prior=text
+ }
+ expect(volume).toBeLessThan(400000)
+ const approval={...state,revision:1015,approval:{id:'pending'}}
+ expect(acceptUpdate(approval,streamUpdate(1013,'A','a',1,running))).toBe(approval)
+})
