@@ -5,17 +5,17 @@ import {MessagesSquare,X} from 'lucide-react'
 const labels={running:'讨论中',paused:'已暂停',completed:'已完成',stopped:'已停止',unknown:'待核对',queued:'已排队',claimed:'已预留',submitted:'等待启动确认',started:'已启动',answered:'已答复',cancelled:'已取消'}
 const steps={prepare:'提问',question:'答复',reply:'汇总',handoff:'接手'}
 const open=r=>['running','paused'].includes(r.state)
-export function Discussion({state,s,run}){
+export function Discussion({state,s,run,prepare}){
   const [show,set]=useState(false)
   const rows=state.discussions||[],count=rows.filter(open).length
   const others=(state.agentHomes||[]).filter(a=>a.projectId===s.projectId&&a.id!==s.agentId)
   if(!rows.length&&(!s.agentId||!others.length))return null
   return <>
     <button id="discussion" className="workspace-link" title="项目讨论" aria-label="项目讨论" onClick={()=>set(true)}><MessagesSquare/><span>讨论{count?' · '+count:''}</span></button>
-    {show&&createPortal(<Panel {...{rows,state,s,run,others}} close={()=>set(false)}/>,document.body)}
+    {show&&createPortal(<Panel {...{rows,state,s,run,others,prepare}} close={()=>set(false)}/>,document.body)}
   </>
 }
-function Panel({rows,state,s,run,others,close}){
+function Panel({rows,state,s,run,others,prepare,close}){
   const ref=useRef(null),request=useRef(crypto.randomUUID())
   const [kind,mode]=useState('ask'),[targets,pick]=useState([]),[text,write]=useState('')
   const [busy,wait]=useState(false),[error,fail]=useState('')
@@ -63,6 +63,11 @@ function Panel({rows,state,s,run,others,close}){
           {d.result&&<p>{d.result}</p>}
         </div>)}
         {r.state==='unknown'&&<small>未取得可靠回执，可能已产生用量。不会自动重发。</small>}
+        {r.state==='completed'&&prepare&&<footer>
+          <button data-prepare={r.id} onClick={()=>{close();prepare(r)}}>转为实施草稿</button>
+          {(state.workers||[]).filter(w=>w.discussionId===r.id&&w.mode!=='qa').map(w=>
+            <button key={w.id} onClick={async()=>{if(await run('select',w.id))close()}}>{w.title} ›</button>)}
+        </footer>}
         {open(r)&&<footer><small>已预留 {r.reserved/1000}K</small>
           <button disabled={busy} onClick={()=>send(r.state==='paused'?'resume':'pause',r.id)}>{r.state==='paused'?'继续':'暂停后续'}</button>
           <button disabled={busy} onClick={()=>send('stop',r.id)}>停止</button></footer>}

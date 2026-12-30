@@ -131,6 +131,87 @@ function targetVersion(w){
   const id=regular(index),st=fs.statSync(index,{bigint:true})
   return [head,id,st.size,st.mtimeNs,st.ctimeNs].join('|')
 }
+// Inspect the physical tree, including ignored paths. Git status alone misses
+// ignored files, empty directories and assume-unchanged entries.
+export async function inspectWorktree(w,parent){
+  check(w.mode==='git'&&!w.snapshotId&&/^[a-f0-9-]{36}$/.test(w.dispatch)&&w.branch==='forge/'+w.dispatch&&
+    w.root===path.join(parent,w.dispatch)&&graphRootMatches(parent,w.parentIdentity)&&spaceCurrent(w))
+  const entries=new Map(),dirs=new Set(),files=[]
+  const issues=new Set()
+  const admin=path.join(w.source,'.git','worktrees',w.dispatch)
+  const allowed=new Set(['HEAD','commondir','gitdir','index','logs','logs/HEAD','refs'])
+  for(const dir of ['','logs','refs']){
+    const file=path.join(admin,dir)
+    if(dir&&!fs.lstatSync(file,{throwIfNoEntry:false}))continue
+    regular(file,true)
+    for(const child of await fs.promises.readdir(file)){
+      const name=dir?dir+'/'+child:child
+      if(!allowed.has(name))issues.add('存在额外 Git 状态或锁')
+      else regular(path.join(file,child),name==='logs'||name==='refs')
+    }
+  }
+  const tree=await git(w.root,'ls-tree','-rz',w.base)
+  const staged=await git(w.root,'ls-files','--stage','-z')
+  const expected=[]
+  for(const row of tree.split('\0').filter(Boolean)){
+    const m=/^(100644|100755) blob ([a-f0-9]+)\t(.+)$/.exec(row)
+    check(m,'不支持链接或子模块，已保留工作树')
+    const [,mode,oid,name]=m
+    entries.set(name,oid)
+    expected.push(mode+' '+oid+' 0\t'+name)
+    for(let d=path.posix.dirname(name);d!=='.'&&d!=='/';d=path.posix.dirname(d))dirs.add(d)
+  }
+  if(staged!==expected.map(x=>x+'\0').join(''))issues.add('暂存区变化')
+  let bytes=0,count=0,extra=0
+  const pending=['']
+  while(pending.length){
+    const dir=pending.pop()
+    const handle=await fs.promises.opendir(path.join(w.root,dir))
+    for await(const item of handle){
+      if(!dir&&item.name==='.git')continue
+      check(++count<=50000,'超过 5 万项，已保留工作树')
+      const name=dir?dir+'/'+item.name:item.name,file=path.join(w.root,name)
+      const st=await fs.promises.lstat(file)
+      check(!st.isSymbolicLink()&&same(await fs.promises.realpath(file),file),'发现链接或重定向，已保留工作树')
+      if(st.isDirectory()){
+        if(!dirs.has(name))issues.add('额外目录')
+        pending.push(name)
+        continue
+      }
+      check(st.isFile()&&st.nlink===1,'发现特殊文件或硬链接，已保留工作树')
+      bytes+=st.size
+      const oid=entries.get(name)
+      if(!oid)extra++
+      files.push({file,oid,size:st.size})
+      entries.delete(name)
+    }
+  }
+  if(extra)issues.add('未跟踪或忽略文件 '+extra+' 个')
+  if(entries.size)issues.add('缺少基线文件')
+  if(bytes>256*1024**2)issues.add('超出 256 MiB 校验上限')
+  if(w.integrationStatus==='unknown'||w.integrationStatus==='pending'||w.processStatus==='unknown')issues.add('任务或合并结果待核对')
+  let version
+  try{version=targetVersion(w)}catch{issues.add('目标 HEAD 或索引无法核对')}
+  if(!issues.size){
+    for(const {file,oid,size} of files){
+      const hash=createHash(w.base.length===40?'sha1':'sha256').update('blob '+size+'\0')
+      for await(const chunk of fs.createReadStream(file))hash.update(chunk)
+      if(hash.digest('hex')!==oid){issues.add('文件内容与基线不同');break}
+    }
+  }
+  await verifySpace(w)
+  if(!issues.size)check(version===targetVersion(w))
+  return {bytes,count:files.length,issues:[...issues],version}
+}
+
+export async function removeCleanWorktree(w,parent,approved,guard,runGit=git){
+  check(!approved.issues.length&&approved.version)
+  const next=await inspectWorktree(w,parent)
+  check(!next.issues.length&&next.version===approved.version&&next.count===approved.count&&next.bytes===approved.bytes&&guard())
+  // No --force, no branch removal, no recursive filesystem fallback.
+  await runGit(w.source,'worktree','remove','--',w.root)
+}
+
 export async function freezeTarget(w,entries){
   const version=targetVersion(w)
   const paths=entries.map(e=>e.path)

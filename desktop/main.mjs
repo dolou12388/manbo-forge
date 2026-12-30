@@ -503,6 +503,8 @@ function publishProgress(j){
 }
 const workers=workerHost({
   database:()=>db,active,jobs,scope:()=>rendererScope,authorized:id=>collaborationEnabled(db,db.projects.find(p=>p.id===id)),valid:s=>!quitting&&memoryScopeValid(s),stop:requestStop,save,
+  showSpace:async(detail,clean)=>(await trustedDialog('showMessageBox',win,{type:clean?'warning':'info',message:clean?'移除已核对的干净工作树？':'工作树已保留',
+    detail,buttons:clean?['保留','移除此工作树']:['知道了'],defaultId:0,cancelId:0,noLink:true})).response===1,
   parent:v6Testing?store+'-trees':'D:\\Manbo-Worktrees',
   pickFiles:async defaultPath=>{
     const result=await trustedDialog('showOpenDialog',win,{defaultPath,title:'选择本次实施的项目文本文件，每个最多 96 KiB',properties:['openFile','multiSelections']})
@@ -3302,6 +3304,7 @@ async function action(type,value){
   changing=true
   try{
     if(['collaborationEnable','collaborationConfirm','collaborationCancel'].includes(type))return await gitSetup.control(type,value)
+    if(type==='workerSpace')return await workers.manage(value)
     if(type==='workerDispatch'){
       requireEnabled(db,active()?.projectId)
       await renew(false,false)

@@ -88,6 +88,13 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   await wait(350)
   assert.ok(await js('(()=>{const d=document.querySelector(".discussion");return d.scrollWidth<=d.clientWidth+1})()'),'narrow discussion layout')
   fs.writeFileSync(path.join(store,'discussion-narrow.png'),(await win.webContents.capturePage()).resize({width:760}).toPNG())
+  await js('document.querySelector("[data-prepare]").click()')
+  await until(()=>js('!!document.querySelector("#work-title")'),'discussion to worker')
+  assert.equal(await js('document.querySelector(".discussion textarea").value'),r.text)
+  assert.ok(await js('document.querySelector(".discussion details").textContent.includes("SUMMARY_A")'))
+  assert.equal(state().workers.length,0)
+  await js('document.querySelector(".discussion header button").click()')
+  await assert.rejects(act('workerDispatch',{session:a.homeId,scope:scope(),request:require('node:crypto').randomUUID(),home:b.homeId,text:r.text,mode:'shared',discussionId:'invalid'}),/讨论/)
   const ctrl=(action,id)=>act('discussion',{scope:scope(),session:a.homeId,action,id})
   await act('discussion',{action:'create',scope:scope(),session:a.homeId,kind:'handoff',request:require('node:crypto').randomUUID(),targets:[b.homeId],text:'请负责接口评审'})
   const second=db.discussions[1]

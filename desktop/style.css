@@ -1509,4 +1509,7 @@ article p{color:#8f5d35;font-size:12.5px;line-height:1.55}
 .discussion-message button{font-weight:550;padding:0}
 .discussion-message button:hover{text-decoration:underline}
 .discussion-run p{white-space:pre-wrap;line-height:1.55;margin:8px 0 12px;user-select:text}
+.discussion-run footer{flex-wrap:wrap}
+.discussion-run footer button,.discussion details p{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.discussion-run .discussion-bar strong{min-width:0;flex:1}
 .discussion-run footer small{margin-right:auto}

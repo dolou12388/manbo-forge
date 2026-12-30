@@ -11,7 +11,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   const wait=ms=>new Promise(r=>setTimeout(r,ms))
   let network=0
   global.fetch=async url=>{
-    if(new URL(url).pathname==='/v1/models')return Response.json({success:true,data:[model,model+'-alt'].map(id=>({id,context_length:32768,max_output_tokens:4096}))})
+    if(new URL(url).pathname==='/v1/models')return Response.json({success:true,data:[model,model+'-alt','fixture-discussion-p762'].map(id=>({id,context_length:32768,max_output_tokens:4096}))})
     network++;throw Error('Unexpected network')
   }
   dialog.showOpenDialog=async()=>({filePaths:[root]})
@@ -28,6 +28,8 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   if(process.env.MANBO_V6_TEST_PHASE==='p763-reopen'){
     await wait(500)
     assert.ok(state().projects.some(p=>p.root===root&&p.collaboration))
+    if(db.discussions?.length)assert.ok(db.sessions.some(s=>s.worker?.mode==='qa'&&s.worker.discussionId===db.discussions[0].id))
+    assert.ok(db.sessions.some(s=>s.worker?.mode==='qa'&&db.sessions.some(t=>t.id===s.worker.review)))
     assert.ok(db.sessions.some(s=>s.worker?.processStatus==='unknown'))
     assert.ok(db.sessions.some(s=>s.worker?.reportStatus==='reported'))
     assert.ok(db.sessions.some(s=>s.worker?.integrationStatus==='unknown'))
@@ -108,7 +110,28 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   }
   const approve=(id,allow=true)=>act('approve',{id,allow})
   const done=s=>until(()=>!jobs.has(s.id),'completion')
-  const one=await dispatch(a,'TASK_A'),id1=await pending(one)
+  let one,discussionId
+  if(plain)one=await dispatch(a,'TASK_A')
+  else{
+    for(const name of ['Planner','Reviewer'])await act('memberCreate',{...base,name,model:'fixture-discussion-p762',soul:'SECRET_SOUL',note:''})
+    const home=name=>state().agentHomes.find(m=>m.name===name).homeId
+    await select(home('Planner'))
+    await act('discussion',{action:'create',scope:scope(),session:active().id,kind:'ask',request:require('node:crypto').randomUUID(),targets:[home('Reviewer')],text:'TASK_A'})
+    await until(()=>db.discussions[0].state==='completed'&&!jobs.size,'ask and reply')
+    discussionId=db.discussions[0].id
+    await select(origin)
+    await until(()=>js('!!document.querySelector("#discussion")'),'discussion launcher')
+    await js('document.querySelector("#discussion").click()')
+    await until(()=>js('!!document.querySelector("[data-prepare]")'),'prepare')
+    await js('document.querySelector("[data-prepare]").click()')
+    await until(()=>js('!!document.querySelector("#work-title")'),'dispatch draft')
+    await js('(()=>{const form=document.querySelector(".discussion form"),select=form.querySelector("select");select.value='+JSON.stringify(a.homeId)+';select.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await js('document.querySelector(".discussion form").requestSubmit()')
+    await until(()=>active().worker?.discussionId===discussionId&&jobs.get(active().id)?.approval,'dispatch from discussion')
+    one=active()
+    assert.equal(one.worker.home,a.homeId)
+  }
+  const id1=await pending(one)
   const two=await dispatch(b,'TASK_B'),id2=await pending(two)
   const hosts=[one,two].map(s=>jobs.get(s.id).runtime)
   const memory=label=>{
@@ -158,10 +181,25 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   await until(()=>db.active===origin,'return to project')
   await wait(300)
   for(const [s,task] of [[one,'QA_CHECK_CLIENT'],[two,'QA_CHECK_SERVER']]){
-    const qa=await dispatch(b,task,'qa',s.id)
+    let qa
+    if(!plain&&s===one){
+      await js('document.querySelector("#workers").click()')
+      const selector=JSON.stringify('[data-check="'+s.id+'"]')
+      await until(()=>js('!!document.querySelector('+selector+')'),'QA shortcut')
+      await js('document.querySelector('+selector+').click()')
+      await until(()=>js('document.querySelector("[aria-label=核验对象]")?.value==='+JSON.stringify(s.id)),'QA selection')
+      await js('document.querySelector(".discussion textarea").focus()')
+      await win.webContents.insertText(task)
+      await js('document.querySelector(".discussion form").requestSubmit()')
+      await until(()=>active().worker?.review===s.id&&(jobs.get(active().id)?.runtime||active().worker.processStatus!=='running'),'QA dispatch')
+      qa=active()
+      assert.equal(qa.worker.discussionId,discussionId)
+      assert.equal(qa.worker.home,b.homeId)
+    }else qa=await dispatch(b,task,'qa',s.id)
     const qaHost=jobs.get(qa.id)?.runtime
     await done(qa)
     if(qaHost)assert.ok(qaHost.retiring||qaHost.closed,'QA runtime was kept in the foreground cache')
+    assert.equal(state().workers.find(row=>row.id===qa.id).review,s.id)
     assert.match(qa.messages.at(-1).text,/QA_CONFIRMED/)
   }
   console.log('TWO MODEL FIXTURES: CLIENT AND SERVER CONTRACT MATCH, QA READ BOTH')
@@ -211,6 +249,15 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   assert.equal(network,0)
   console.log('QA READ, DENIAL, EXPIRY, ESCAPE AND REVOCATION OK')
   await select(origin)
+  if(!plain){
+    let dialogInfo
+    dialog.showMessageBox=async(_win,info)=>{dialogInfo=info;return {response:0}}
+    await act('workerSpace',{scope:scope(),session:origin,id:one.id})
+    assert.equal(dialogInfo.buttons.length,1)
+    assert.match(dialogInfo.detail,/保留原因/)
+    assert.ok(fs.existsSync(one.root))
+    dialog.showMessageBox=async()=>({response:1})
+  }
   const target=active()
   const integrate=s=>act('workerIntegrate',{scope:scope(),session:origin,id:s.id})
   async function preview(s,allow,change){

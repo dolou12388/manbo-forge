@@ -1,6 +1,5 @@
 import {useRouteMotion} from './route-motion.mjs'
 import {Workers} from './workers.jsx'
-import {Discussion} from './discussion.jsx'
 import {GitBaseline,AddMember,MemberRow,MemberEditor,blankMember} from './agent-home.jsx'
 import {Wallet} from './wallet.jsx'
 import {SkillFileEditor} from './skill-file-editor.jsx'
@@ -625,7 +624,7 @@ function CollaborationEntry({state,s,execution,project,run}){
     <button id="first-member" className="workspace-link" disabled={!!state.tasks.length} onClick={()=>edit(true)}><Users/><span>添加协同成员</span></button>
     {editing&&<MemberEditor state={state} project={project} initial={blankMember(state.models[0])} close={()=>edit(false)} run={run}/>}
   </>
-  if(execution||project?.collaboration)return <><Workers key={s.id+':work'} state={state} s={s} run={run}/><Discussion key={s.id} state={state} s={s} run={run}/></>
+  if(execution||project?.collaboration)return <Workers key={s.id} state={state} s={s} run={run}/>
   if(!project||project.archived)return null
   return <button id="enable-collaboration" className="workspace-link" disabled={!!state.configuringGit||!!state.tasks.length}
     onClick={()=>run('collaborationEnable',{scope:state.rendererScope,projectId:project.id})}><Users/><span>{state.configuringGit===project.id?'正在配置 Git…':'开启协同'}</span></button>
