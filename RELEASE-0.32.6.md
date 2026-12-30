@@ -1,6 +1,6 @@
 # Manbo Forge 0.32.6 · 后台终端等待与设置返回按钮修复
 
-本版为待发布 Windows x64 预览候选。实际可下载版本以[统一预览下载入口](https://dl.manbo.cloud/preview)为准。
+本版为 Windows x64 预览候选。实际可下载版本以[统一预览下载入口](https://dl.manbo.cloud/preview)为准。
 
 <!-- client-notes -->
 - 已启动且仍在运行的受支持终端命令，运行较久时自动进入后台等待；也可从任务卡手动切换前台与后台等待。
