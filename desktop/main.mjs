@@ -1,3 +1,4 @@
+import {collaborationSetup,enabled as collaborationEnabled,requireEnabled} from './collaboration-git.mjs'
 import {workerHost,operationHash} from './worker-host.mjs'
 import {freezeSnapshot} from './worker-snapshot.mjs'
 import {recoverWorkers,freezeTarget} from './worker-space.mjs'
@@ -443,6 +444,10 @@ function currentReasoning(){
   const s=active()
   return db.key&&s?sessionReasoningView(s,reasoningRoute(db,s.model)):null
 }
+const gitSetup=collaborationSetup({
+  database:()=>db,scope:()=>rendererScope,idle:()=>!quitting&&!jobs.size,
+  confirm:options=>trustedDialog('showMessageBox',win,options),temp:()=>app.getPath('temp'),save,update
+})
 function state(){
   auditMedia()
   const observed=db.key?db.profile:null
@@ -455,7 +460,7 @@ function state(){
   const replyTargets=messageReplies.views(replyScope,db.key?(active()?.messages||[]):[],replySecrets)
   view.browser.runAccess=!!job&&interaction.valid(job.interaction,scope,'browser')
   if(view.browser.runAccess&&job.siteRead)view.browser.siteRead={origin:job.siteRead.origin,runId:job.runId}
-  return {workers:workers.view(),discussions:discussionView(db,active()),agentHomes:homeViews(db),member:db.key&&active()?.agentId?homeDetails(db,active()):null,reasoningEffort:currentReasoning(),turnMetrics:db.key?sessionMetrics(active()):null,chatProtocol:protocolView(),studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,deliveryExports:db.key?exportTurns(active()):[],deliveryRevision,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(approval?.info.id),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),chatDirectory:db.key?defaultBase(db,chatDocuments()):'',customChatDirectory:!!db.chatDirectories?.[db.profile],autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>shownSession(visibleReplySession(committedBackgroundView(s,{...viewSession(s,s.id===db.active),automatic:autoIds.has(s.projectId),pendingDirectory:!!s.pendingDirectory}),replySecrets))):[],projects:db.key?projectViews(db).filter(p=>!p.automatic):[],active:db.active,
+  return {...gitSetup.view(),workers:workers.view(),discussions:discussionView(db,active()),agentHomes:homeViews(db),member:db.key&&active()?.agentId?homeDetails(db,active()):null,reasoningEffort:currentReasoning(),turnMetrics:db.key?sessionMetrics(active()):null,chatProtocol:protocolView(),studioNotices:studioNoticeView(),backgroundQueueEligible:canQueueUser(),backgroundUserWaiting:backgroundUsers.has(db.active),...publicBackground(db),rendererScope,deliveryExports:db.key?exportTurns(active()):[],deliveryRevision,studioArtifacts:db.key?studioMessageArtifacts(db,active()):[],imageStudio:{enabled:studioEnabled(),preferred:preferredStudio(),models:currentStudioCatalog(),status:studioCatalogStatus()},mediaRevision:mediaEpoch,pendingMessageEdit:db.key?active()?.pendingMessageEdit||null:null,taskNotifications:taskNotificationsEnabled(db),taskNotices:taskNotices.view(approval?.info.id),taskNoticeNavigation:taskNoticeNavigationView(),sessionDeletion,messageRetraction,retractPreview,replyTargets,context:currentContext(),projectMemory:memoryState(),schedules:scheduleViews(db),scheduleZone: Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',scheduleStorageFault,updates:softwareUpdates.view(),chatDirectory:db.key?defaultBase(db,chatDocuments()):'',customChatDirectory:!!db.chatDirectories?.[db.profile],autoSessionTitles:autoSessionTitles(),imageDraft:db.key?(active()?.imageDraft||[]):[],documentDraft:db.key?(active()?.documentDraft||[]):[],imageCapability:getCapability(db,active()?.model),agentProfiles:db.key?(db.agentProfiles||[]):[],recentTasks:recentTasks(),tasks:jobs.views(),taskLimit:jobs.limit,searchEngine:engineId(db.searchEngine),revision:++stateRevision,logged:!!db.key,local:!!localKey,models:db.models,sessions:db.key?db.sessions.map(s=>shownSession(visibleReplySession(committedBackgroundView(s,{...viewSession(s,s.id===db.active),automatic:autoIds.has(s.projectId),pendingDirectory:!!s.pendingDirectory}),replySecrets))):[],projects:db.key?projectViews(db).filter(p=>!p.automatic).map(p=>({...p,collaboration:collaborationEnabled(db,db.projects.find(t=>t.id===p.id))})):[],active:db.active,
     permission:permissionView(),skills:skillState(),mcp:mcp.state(db,active(),runtimeBinding(active())),interaction:view,
     account:db.account?.user,device,bill,warning:sessionDeletion.pendingCleanupCount>0?'会话已删除；部分附件仍待安全清理，将在下次启动重试。':saveWarning||warning||modelWarning,
     legacyAvailable:!!db.key&&!db.account&&!!db.profiles?.['legacy-key']?.sessions?.length,
@@ -488,7 +493,7 @@ function publishProgress(j){
   return true
 }
 const workers=workerHost({
-  database:()=>db,active,jobs,scope:()=>rendererScope,valid:s=>!quitting&&memoryScopeValid(s),stop:requestStop,save,
+  database:()=>db,active,jobs,scope:()=>rendererScope,authorized:id=>collaborationEnabled(db,db.projects.find(p=>p.id===id)),valid:s=>!quitting&&memoryScopeValid(s),stop:requestStop,save,
   parent:v6Testing?store+'-trees':'D:\\Manbo-Worktrees',
   pickFiles:async defaultPath=>{
     const result=await trustedDialog('showOpenDialog',win,{defaultPath,title:'选择本次实施的项目文本文件，每个最多 96 KiB',properties:['openFile','multiSelections']})
@@ -502,7 +507,7 @@ const workers=workerHost({
 const discussions=discussionHost({
   getDB:()=>db,active,scope:()=>rendererScope,jobs,save,update,
   blocked:()=>quitting||changing||installHandoff||retractionInProgress||deletionInProgress||!db.key,
-  queued:id=>backgroundUsers.has(id),usable:s=>memoryScopeValid(s,true),
+  queued:id=>backgroundUsers.has(id),usable:s=>memoryScopeValid(s,true)&&collaborationEnabled(db,projectFor(db,s)),
   spawn:spawnHost,retire:retireRuntime,send:sendRuntime,stop:requestStop,secrets:()=>rosterSecrets(),
   policy:s=>workerContextPolicy(db,s.model,{auto:false}),onIdle:()=>{if(quitting)app.quit()}
 })
@@ -709,6 +714,7 @@ async function changeMember(type,value){
   if(!db.key||jobs.size||value?.scope!==rendererScope||quitting)throw Error('请等待任务结束并核对当前账号')
   const project=db.projects.find(p=>p.id===value.projectId&&!p.archived&&!p.automatic)
   if(!project||workspaceRoot(project.root)!==project.root)throw Error('请重新打开项目')
+  requireEnabled(db,project.id)
   const editing=type==='memberEdit'
   const prior=value.id?memberFor(db,active()):null
   if(type==='memberCreate'?value.id!==undefined:!prior||prior.id!==value.id||prior.projectId!==project.id||prior.revision!==value.revision)
@@ -1310,6 +1316,7 @@ function externalUserGuard(s){
   return {grant,epoch,alive}
 }
 async function integrateWorker(s,value){
+  requireEnabled(db,s?.projectId)
   const source=db.sessions.find(t=>t.id===value?.id),w=source?.worker
   if(!w||!['git','snapshot'].includes(w.mode)||w.processStatus!=='completed'||!['unmerged','conflict'].includes(w.integrationStatus)||
     w.origin!==s?.id||s.worker||s.projectId!==w.project||s.root!==w.source||!memoryScopeValid(s)||!workers.current(source)||
@@ -2604,6 +2611,8 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   jobs.admit(s.id)
   requireProtocol(db,s.model)
   const member=memberFor(db,s)
+  if(member)requireEnabled(db,s.projectId)
+  if(worker)requireEnabled(db,worker.project)
   if(member&&(!memoryScopeValid(s,true)||!db.models.includes(s.model)))throw Error('请检查成员的项目目录和可用模型')
   if(member&&[...jobs.values()].filter(j=>j.session?.agentId).length>=2)throw Error('已有两条成员会话正在运行，请等待其中一条完成')
   if(member&&(scheduledRun||auto||tasks))throw Error('成员会话仅用于独立对话，请在普通会话内启动协同或定时任务')
@@ -3230,11 +3239,14 @@ async function action(type,value){
   if(changing)throw Error('请等待当前操作完成')
   changing=true
   try{
+    if(['collaborationEnable','collaborationConfirm','collaborationCancel'].includes(type))return await gitSetup.control(type,value)
     if(type==='workerDispatch'){
+      requireEnabled(db,active()?.projectId)
       await renew(false,false)
       return await workers.dispatch(value)
     }
     if(type==='discussion'){
+      if(['create','resume'].includes(value?.action))requireEnabled(db,active()?.projectId)
       if(value?.action==='create'||value?.action==='resume')await renew(false,false)
       return await discussions.control(value)
     }

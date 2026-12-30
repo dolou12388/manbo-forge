@@ -41,6 +41,11 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   fs.mkdirSync(root)
   await act('login','offline-fixture-key')
   await act('addProject')
+  dialog.showMessageBox=async()=>({response:1})
+  const projectConsent={scope:scope(),projectId:active().projectId}
+  await act('collaborationEnable',projectConsent)
+  if(state().gitSetup)await act('collaborationConfirm',{...projectConsent,id:state().gitSetup.id})
+  assert.ok(state().projects.find(p=>p.id===projectConsent.projectId).collaboration)
   await act('autoSessionTitles',false)
   const base={scope:scope(),projectId:active().projectId,model,permission:'default',effort:'default',skills:[],facts:[],capability:'QA'}
   for(const name of ['Alpha','Beta'])await act('memberCreate',{...base,name,soul:'SECRET_SOUL',note:''})

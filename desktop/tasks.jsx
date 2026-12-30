@@ -63,7 +63,7 @@ function TeamIcon({status}){
 
 function CompactTeam({rows,stop,live}){
   return <div className="team-progress team-compact">
-    <div className="team-header"><GitBranch/>协同<span>{rows.filter(r=>r.status==='已完成').length} / {rows.length} 完成</span></div>
+    <div className="team-header"><GitBranch/>子代理<span>{rows.filter(r=>r.status==='已完成').length} / {rows.length} 完成</span></div>
     {rows.map((r,i)=><details key={i}>
       <summary><TeamIcon status={r.status}/><strong>{r.name}</strong><small>{r.model}</small><span>{r.status}</span><ChevronRight/></summary>
       {r.capability&&<p className="tw-capability">擅长：{r.capability}</p>}
@@ -134,11 +134,11 @@ function TeamWorkspace({rows,model,stop,answer,live,researchSources=[],retryGrap
     </section>}
     <details className="team-progress tw-shell" open={open}>
     <summary className="tw-launch" aria-expanded={open} onClick={e=>{e.preventDefault();toggle()}}>
-      <GitBranch aria-hidden="true"/><strong>协同</strong><span className="tw-legend">{legend}</span>
+      <GitBranch aria-hidden="true"/><strong>子代理</strong><span className="tw-legend">{legend}</span>
       <ChevronRight aria-hidden="true" className="tw-chevron"/>
     </summary>
     {open&&<div className="tw-layout">
-      <div className="tw-tabs" ref={tabs} role="tablist" aria-label="协同成员">
+      <div className="tw-tabs" ref={tabs} role="tablist" aria-label="子代理">
         {!answer?.backgroundTeamId&&branch(-1,'主 Agent',mainStatus)}
         {peers&&branch(-2,'联调记录',peerStatus)}
         {rows.map((r,i)=>branch(i,(r.taskId?r.taskId+' · ':'')+r.name,r.status))}

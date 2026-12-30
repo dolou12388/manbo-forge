@@ -35,11 +35,11 @@ function Panel({state,s,run,rows,members,close}){
       <fieldset disabled={busy}>
         <div className="discussion-bar">
           <select aria-label="执行成员" value={home} onChange={e=>pick(e.target.value)}>{members.map(m=><option key={m.id} value={m.homeId}>{m.name} · {m.model}</option>)}</select>
-          <select aria-label="执行方式" value={mode} onChange={e=>setMode(e.target.value)}>{Object.entries(modes).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
+          <select aria-label="执行方式" value={mode} onChange={e=>setMode(e.target.value)}>{Object.entries(modes).filter(([key])=>key!=='snapshot').map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
         </div>
         {mode==='qa'&&<select required aria-label="核验对象" value={review} onChange={e=>choose(e.target.value)}><option value="">选择已结束的任务</option>{rows.filter(r=>r.mode!=='qa'&&r.processStatus==='completed').map(r=><option key={r.id} value={r.id}>{r.title} · {(r.branch||r.id).slice(-8)}</option>)}</select>}
         <textarea required rows={4} aria-label="实施任务" maxLength={4000} value={text} onChange={e=>write(e.target.value)} placeholder="描述任务、接口约定和验收要求"/>
-        <div className="discussion-bar"><small>{mode==='independent'?'Git 项目使用当前提交，普通文件夹选择文本文件':mode==='snapshot'?'选择至多 32 个 UTF-8 文件，每个 ≤ 96 KiB，快照保留在 D 盘':mode==='qa'?'读取所选目录的当前文件':'共享未提交内容，同目录写入串行'}</small><button className="primary" disabled={!text.trim()}>派发</button></div>
+        <div className="discussion-bar"><small>{mode==='independent'?'从当前提交创建独立工作树，不含未提交修改':mode==='qa'?'读取所选目录的当前文件':'共享未提交内容，同目录写入串行'}</small><button className="primary" disabled={!text.trim()}>派发</button></div>
       </fieldset>
     </form>}
     {error&&<p role="alert">{error}</p>}

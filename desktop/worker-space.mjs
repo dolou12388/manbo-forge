@@ -12,7 +12,7 @@ const run=promisify(execFile)
 function check(ok,message='工作树归属或基线发生变化，已停止操作'){
   if(!ok)throw Error(message)
 }
-async function git(root,...args){
+export async function git(root,...args){
   const exe=gitExecutable(workspaceRoot(root))
   try{
     const {stdout}=await run(exe,['-c','core.hooksPath=NUL','-c','core.fsmonitor=false','-c','core.protectNTFS=true',

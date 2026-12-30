@@ -2,8 +2,8 @@ import React,{useState,useRef,useEffect} from 'react'
 import {createPortal} from 'react-dom'
 import {UserRoundPlus,UserRound,Settings2,Plus,X} from 'lucide-react'
 
-export function AddMember({open,locked}){
-  return <button className="icon-btn project-new" title="添加常驻成员" aria-label="添加常驻成员" disabled={locked} onClick={open}><UserRoundPlus/></button>
+export function AddMember({open,locked,label="添加常驻成员"}){
+  return <button className="icon-btn project-new" title={label} aria-label={label} disabled={locked} onClick={open}><UserRoundPlus/></button>
 }
 export function MemberRow({state,member,run,edit,locked,children}){
   const current=state.member?.id===member.id
@@ -71,3 +71,23 @@ export function MemberEditor({state,project,initial,close,run}){
     </form></dialog>,document.body)
 }
 export const blankMember=model=>({name:'',model:model||'',capability:'',effort:'default',permission:'default',soul:'',facts:[],skills:[]})
+
+export function GitBaseline({state,run}){
+  const ref=useRef(null),plan=state.gitSetup
+  const [busy,setBusy]=useState(false)
+  useEffect(()=>{const el=ref.current;el.showModal();return ()=>el.close()},[])
+  async function decide(type){
+    if(busy)return
+    setBusy(true)
+    await run(type,{scope:state.rendererScope,projectId:plan.projectId,id:plan.id})
+    setBusy(false)
+  }
+  return createPortal(<dialog className="member-editor discussion" aria-labelledby="git-baseline" ref={ref} onCancel={e=>{e.preventDefault();decide('collaborationCancel')}}>
+    <h2 id="git-baseline">确认首次本地提交</h2>
+    <p style={{overflowWrap:'anywhere'}}>{plan.root}</p>
+    <p>将在此目录创建 Git 仓库，提交以下 {plan.files.length} 个文件。已过滤忽略项、常见凭证、依赖、构建产物和大文件。请检查是否还有敏感文件。</p>
+    <pre tabIndex={0} style={{maxHeight:'40vh',overflow:'auto',userSelect:'text'}}>{plan.files.join('\n')||'创建空的初始提交'}</pre>
+    <footer><button disabled={busy} onClick={()=>decide('collaborationCancel')}>保持默认模式</button>
+      <button id="confirm-baseline" className="primary" disabled={busy} onClick={()=>decide('collaborationConfirm')}>创建本地基线并开启协同</button></footer>
+  </dialog>,document.body)
+}

@@ -4,7 +4,7 @@ import {memberFor} from './agent-home.mjs'
 import {graphRootSnapshot,graphRootMatches} from './advanced-team.mjs'
 import {planSpace,materialize,spaceCurrent} from './worker-space.mjs'
 
-export function workerHost({database,active,jobs,scope,valid,confirm,pickFiles,create,start,stop,save,parent}){
+export function workerHost({database,active,jobs,scope,authorized,valid,confirm,pickFiles,create,start,stop,save,parent}){
   let revision=0
   function rows(){
     const db=database(),s=active()
@@ -30,7 +30,7 @@ export function workerHost({database,active,jobs,scope,valid,confirm,pickFiles,c
     try{
       const home=db.sessions.find(h=>h.id===w.home)
       const member=memberFor(db,home)
-      return db.profile===w.owner&&member.id===w.agent&&member.revision===w.memberRevision&&member.projectId===w.project&&
+      return authorized(w.project)&&db.profile===w.owner&&member.id===w.agent&&member.revision===w.memberRevision&&member.projectId===w.project&&
         member.model===s.model&&db.models.includes(s.model)&&w.session===s.id&&s.root===w.root&&valid(s)&&valid(home)&&spaceCurrent(w)
     }catch{return false}
   }
@@ -47,7 +47,7 @@ export function workerHost({database,active,jobs,scope,valid,confirm,pickFiles,c
     let mode=value?.mode
     const task=typeof value?.text==='string'?value.text.trim():''
     const h=db.sessions.find(t=>t.id===home),member=memberFor(db,h)
-    if(!member||!valid(h)||!valid(origin)||origin.worker||origin.id!==session||value.scope!==scope()||
+    if(!member||!authorized(origin?.projectId)||!valid(h)||!valid(origin)||origin.worker||origin.id!==session||value.scope!==scope()||
       member.homeId!==home||member.projectId!==origin.projectId||origin.root!==h.root||!db.models.includes(member.model)||
       !['independent','snapshot','git','shared','qa'].includes(mode)||!task||task.length>4000||!(/^[a-f0-9-]{36}$/.test(request))||
       db.sessions.some(s=>s.worker?.request===request))throw Error('请核对项目、成员和任务，避免重复派发')
@@ -68,7 +68,7 @@ export function workerHost({database,active,jobs,scope,valid,confirm,pickFiles,c
     const detail=[member.name+' · '+member.model,member.capability||'未设置分工',mode==='git'?'创建独立分支 '+branch+' · '+base+'（仅提交内容）':selection||(prior?'只读核验现有文件和变更路径':'共享当前项目，包含未提交内容'),
       root,'模型调用会消耗额度。写入和命令需逐项批准，终端可访问工作区之外。',task].join('\n')
     if(!await confirm(detail))throw Error('已取消派发')
-    const check=()=>{if(epoch!==revision||db!==database()||!graphRootMatches(source,w.sourceIdentity)||db.profile!==w.owner||!valid(h)||!valid(origin)||!db.key)throw Error('账号、权限或项目已变化')}
+    const check=()=>{if(!authorized(w.project)||epoch!==revision||db!==database()||!graphRootMatches(source,w.sourceIdentity)||db.profile!==w.owner||!valid(h)||!valid(origin)||!db.key)throw Error('账号、权限或项目已变化')}
     check()
     if(active()!==origin||scope()!==value.scope)throw Error('当前会话已变化')
     const s=create(root,member.model)

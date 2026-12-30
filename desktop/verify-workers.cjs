@@ -27,6 +27,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   }
   if(process.env.MANBO_V6_TEST_PHASE==='p763-reopen'){
     await wait(500)
+    assert.ok(state().projects.some(p=>p.root===root&&p.collaboration))
     assert.ok(db.sessions.some(s=>s.worker?.processStatus==='unknown'))
     assert.ok(db.sessions.some(s=>s.worker?.reportStatus==='reported'))
     assert.ok(db.sessions.some(s=>s.worker?.integrationStatus==='unknown'))
@@ -50,6 +51,31 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   dialog.showMessageBox=async()=>({response:1})
   await act('login','offline-fixture-key')
   await act('addProject')
+  const projectConsent={scope:scope(),projectId:active().projectId}
+  await until(()=>js('!!document.querySelector("#enable-collaboration")'),'enable project button')
+  let declined=false
+  dialog.showMessageBox=async()=>{declined=true;return {response:0}}
+  await js('document.querySelector("#enable-collaboration").click()')
+  await until(()=>declined,'decline prompt')
+  await wait(250)
+  assert.equal(state().gitSetup,null)
+  assert.equal(state().projects.find(p=>p.id===projectConsent.projectId).collaboration,false)
+  await assert.rejects(act('memberCreate',projectConsent),/开启协同/)
+  dialog.showMessageBox=async()=>({response:1})
+  await act('collaborationEnable',projectConsent)
+  if(plain){
+    assert.equal(fs.existsSync(path.join(root,'.git')),false)
+    assert.deepEqual(state().gitSetup.files.sort(),['client.json','contract.txt','server.json'])
+    await act('collaborationCancel',{...projectConsent,id:state().gitSetup.id})
+    assert.equal(fs.existsSync(path.join(root,'.git')),false)
+    await act('collaborationEnable',projectConsent)
+    await until(()=>js('!!document.querySelector("#confirm-baseline")'),'baseline dialog')
+    await js('document.querySelector("#confirm-baseline").click()')
+    await until(()=>state().projects.find(p=>p.id===projectConsent.projectId).collaboration,'enabled')
+    await wait(350)
+  }else assert.equal(state().gitSetup,null)
+  assert.ok(state().projects.find(p=>p.id===projectConsent.projectId).collaboration)
+  console.log('CONSENT, DEFAULT MODE AND LOCAL GIT OK')
   if(plain)dialog.showOpenDialog=async()=>({filePaths:['client.json','server.json'].map(f=>path.join(root,f))})
   await act('autoSessionTitles',false)
   const base={scope:scope(),projectId:active().projectId,model,permission:'default',effort:'default',skills:[],facts:[],capability:'QA'}
@@ -70,7 +96,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   fs.writeFileSync(path.join(store,'narrow.png'),(await win.webContents.capturePage()).toPNG())
   await js('document.querySelector("#work-title").closest("dialog").querySelector("button").click()')
   const select=id=>act('select',id)
-  const dispatch=async(m,text,mode='independent',review)=>{
+  const dispatch=async(m,text,mode=plain?'snapshot':'independent',review)=>{
     await select(origin)
     await act('workerDispatch',{session:origin,scope:scope(),request:require('node:crypto').randomUUID(),text,mode,review,home:m.homeId})
     return active()
@@ -210,7 +236,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   assert.deepEqual(read(target,'server.json'),{user:true})
   assert.equal(two.worker.integrationStatus,'conflict')
   if(plain){
-    assert.equal(fs.existsSync(path.join(root,'.git')),false)
+    assert.equal(fs.existsSync(path.join(root,'.git')),true)
     await assert.rejects(integrate(two),/目标文件/)
   }else{
     fs.writeFileSync(serverFile,'{}','utf8')
