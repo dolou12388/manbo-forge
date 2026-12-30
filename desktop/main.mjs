@@ -133,10 +133,10 @@ import {INTERACTIVE_TURN_MS,STANDARD_TURN_MS} from '../src/model-request.mjs'
 import {prepareTerminal} from './terminal-runtime.mjs'
 import {safeTerminalLog,ordinaryLongBuild} from './terminal-log.mjs'
 import {controlBackground} from './background-control.mjs'
-import {publishingImages,publishingSummaries,committedBackgroundView,studioContext,terminalContext,planStudioCredentialRotation,reserveBackground,transferBackground,finishBackground,summaryReady,recoverBackground,publicBackground} from './background-jobs.mjs'
+import {observeShortTerminal,liveShortTerminal,publishingImages,publishingSummaries,committedBackgroundView,studioContext,terminalContext,planStudioCredentialRotation,reserveBackground,transferBackground,finishBackground,summaryReady,recoverBackground,publicBackground} from './background-jobs.mjs'
 let terminalSuggestionMs=30000
 // MANBO_DEV_ONLY_BEGIN p743-terminal-timer
-if(offlineTesting&&process.env.MANBO_V6_TEST_PHASE!=='p74-e2e-shell-buildclock')terminalSuggestionMs=8000
+if(offlineTesting&&!['p74-e2e-shell-buildclock','p74-e2e-shell-wait-auto'].includes(process.env.MANBO_V6_TEST_PHASE))terminalSuggestionMs=8000
 // MANBO_DEV_ONLY_END p743-terminal-timer
 const backgroundLive=new Map(),backgroundBarriers=new Set(),backgroundUsers=new Map(),studioNotices=new Map(),studioNotified=new WeakSet();let userWake=null,studioRotationPending=null
 // MANBO_DEV_ONLY_BEGIN p741-notice-records
@@ -577,11 +577,16 @@ function permissionView(){
 // Revoking a full grant affects later calls without cancelling the chat.
 // An unfinished tool that depended on a silent grant cannot commit under
 // revoked approval (in particular a mixed multi-file transaction).
-function clearPermission(){
+function clearPermission(navigation=false){
   const grant=permissionGrant
   permissionGrant=null;permissionEpoch++;permissionPreferenceEpoch++
   const job=grant?jobs.get(grant.sessionId):null
   if(job?.currentTool?.item.approvals?.some(a=>a.method==='full'&&a.decision==='allowed')){
+    // Navigation revokes all future auto-approval. Only the exact already
+    // launched command explicitly parked with its original user/turn may
+    // keep waiting; never exempt READY, the next tool, or an actual downgrade.
+    const parked=navigation&&[...backgroundLive.values()].some(e=>e.s===job.session&&e.item===job.currentTool.item&&e.launched&&!e.row.source&&e.row.waitMode==='background'&&e.row.phase==='running'&&backgroundPass(e)&&!e.ctrl.controller.signal.aborted)
+    if(parked)return
     job.currentTool.controller.abort()
     cancelApproval(job)
     void save()
@@ -706,9 +711,9 @@ async function changeChatDirectory(value){
   for(const [i,s] of candidate.sessions.entries())if(s!==db.sessions[i])Object.assign(db.sessions[i],s)
   guidanceCache=null
 }
-function create(root='',model=active()?.model){
+function create(root='',model=active()?.model,navigation=false){
   const id=randomUUID()
-  clearPermission()
+  clearPermission(navigation)
   const s={id,root:'',projectId:null,archived:false,createdAt:Date.now(),updatedAt:Date.now(),model:db.models.includes(model)?model:db.models[0]||'',title:'新会话',messages:[],recovery:[],changes:[],localEvents:[]}
   const project=attachProject(db,s,root)
   if(project)project.collapsed=false
@@ -1237,6 +1242,8 @@ function terminalProgress(j,item,text){
   if(!jobs.owns(j)||typeof text!=='string')return
   item.output=redactString(text,j.secrets).slice(-17000)
   item.live=true
+  const short=j.currentTool?.shortWaitRow
+  if(short&&short.phase==='running')short.output=safeTerminalLog(text,j.secrets)
   update()
   progressWrites.mark(j,'tool')
 }
@@ -1526,6 +1533,7 @@ async function processTool(j,msg){
           else if(answer.phase==='completed'){item.phase='completed';item.status='已完成'}
           else {item.phase=answer.phase==='cancelled'?'unknown':answer.phase;item.status=answer.status}
         }else result=await execute(j.session.root,msg.name,msg.name==='run_terminal'?Object.fromEntries(Object.entries(msg.args).filter(([key])=>key!=='outputFiles')):msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
+          ...(msg.name==='run_terminal'&&j.terminalCapable?{terminalLifecycle:observeForegroundTerminal(j,item,toolSignal)}:{}),
           verificationIntent:()=>!j.stopping&&!j.finalizing&&!manualTurnReason(j,permissionGrant)&&jobs.owns(j)&&permissionGrant&&j.verificationGrant===permissionGrant&&samePermissionScope(permissionGrant,j.permissionScope)&&samePermissionScope(validatedPermissionScope(j.session),permissionGrant)?j.verificationIntent:null,
           fileAccess,observedFiles:j.observedFiles??=new Map(),
           ...(workspaceDocumentRead?{readDocument:async(args,signal,access)=>{const read=await j.workspaceReader.read(args,signal,access);documentTransfer=read.current;j.workspaceDocumentRead=true;return read.output}}:{}),
@@ -1676,7 +1684,7 @@ function backgroundScopeFailure(entry){
   if(!db.key||row.profile!==db.profile)return 'account-revoked'
   if(!db.sessions.includes(s)||s.archived||projectFor(db,s)?.archived)return 'session-unavailable'
   if(row.scope!==safeBackgroundScope(s))return 'scope-invalid'
-  if(row.phase!=='running'||!s.backgroundRuns?.includes(row)||!s.messages.includes(answer)||(row.kind==='team'?answer.backgroundTeamId!==row.id:row.kind==='research'?answer.researchTaskId!==row.id:!answer.tools?.includes(item)||item.decision!=='allowed'))return 'origin-unavailable'
+  if(row.phase!=='running'||(!s.backgroundRuns?.includes(row)&&!liveShortTerminal(s,row))||!s.messages.includes(answer)||(row.kind==='team'?answer.backgroundTeamId!==row.id:row.kind==='research'?answer.researchTaskId!==row.id:!answer.tools?.includes(item)||item.decision!=='allowed'))return 'origin-unavailable'
   return null
 }
 const backgroundPass=entry=>!backgroundScopeFailure(entry)
@@ -1730,6 +1738,39 @@ function backgroundNotice(row){
   while(studioNotices.size>3)studioNotices.delete(studioNotices.keys().next().value)
   const timer=setTimeout(()=>{if(studioNotices.get(n.id)===n){studioNotices.delete(n.id);update()}},8_000);timer.unref?.()
 }
+// Observe, never replace, the foreground syscall for <=120s commands.
+// This preserves verified Node snapshot execution, file-access admission,
+// deadlines and the existing job/kill-tree path. UI does not dispatch tools.
+function observeForegroundTerminal(j,item,signal){
+  const {session:s,answer}=j;let entry,view
+  const owner=j.currentTool
+  const stop=()=>owner.controller.abort()
+  return {
+    onLaunched({pid}){
+      if(!Number.isSafeInteger(pid)||pid<=0||signal.aborted||!jobs.owns(j)||j.currentTool!==owner||owner.item!==item||item.decision!=='allowed')return
+      const scope=safeBackgroundScope(s);if(!scope)return
+      view=observeShortTerminal(db,s,{originTurnId:j.runId,toolCallId:item.callId,model:answer.model,label:'运行终端',scope})
+      const {row}=view;owner.shortWaitRow=row
+      const ctrl=controlBackground({row,signal,depends:true,deferSuggestion:true,suggestAfter:terminalSuggestionMs,allowed:()=>false,changed:update,
+        waitAllowed:()=>jobs.owns(j)&&j.currentTool===owner&&!j.stopping&&!j.finalizing&&backgroundPass(entry),
+        onWaitChange:()=>{if(row.waitMode==='background')view.retain();void save()}})
+      entry={s,answer,item,row,ctrl,launched:true,reason:''}
+      backgroundLive.set(row.id,entry);ctrl.controller.signal.addEventListener('abort',stop,{once:true})
+      ctrl.startSuggestion();update()
+    },
+    onSettled({exitCode,uncertain}){
+      if(!entry)return
+      const {ctrl,row}=entry
+      ctrl.beginFinish()
+      const scoped=backgroundPass(entry),known=scoped&&!ctrl.controller.signal.aborted&&!uncertain&&Number.isInteger(exitCode)
+      row.exitCode=known?exitCode:null
+      row.output=scoped&&!ctrl.controller.signal.aborted?safeTerminalLog(item.output,j.secrets,false,true):''
+      finishBackground(row,known?(exitCode===0?'completed':'failed'):'unknown',known?'退出码 '+exitCode:'原命令已停止或结果待核对，不会重新执行。')
+      ctrl.controller.signal.removeEventListener('abort',stop);ctrl.close();view.close();backgroundLive.delete(row.id)
+      update()
+    }
+  }
+}
 // Both eligible routes share this one exact approved execution. The lease
 // lives outside conversation writers and is released only by OS-tree proof.
 async function runManagedTerminal(j,item,args,source,signal,depends=false,beforeEffects,fileAccess){
@@ -1739,7 +1780,7 @@ async function runManagedTerminal(j,item,args,source,signal,depends=false,before
   if(Object.keys(args).some(k=>!['command','cwd','timeoutSeconds'].includes(k))||JSON.stringify(args)!==JSON.stringify(redactValue(args,j.secrets)))throw Error('命令参数或凭证不适合后台执行，未启动')
   let approvedInfo
   const plan=await prepareTerminal(s.root,args,info=>{
-    approvedInfo={...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'执行方式：前台；当前步骤等待实际结果。':'执行方式：前台；耗时较长时可建议移交后台。')+info.risk}
+    approvedInfo={...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'当前步骤等待真实退出结果；运行较久时转后台等待。':'当前步骤先等待；可选择将独立任务移交后台。')+info.risk}
     return askApproval(j,item,approvedInfo,signal)
   },signal,{fileAccess})
   if(!plan)return {text:'用户拒绝，未执行命令。不要重试。',phase:'not_executed',status:'已拒绝'}
@@ -1748,7 +1789,7 @@ async function runManagedTerminal(j,item,args,source,signal,depends=false,before
   const release=jobs.holdTerminal(j)
   let row
   try{row=reserveBackground(db,s,{kind:'terminal',originTurnId:j.runId,toolCallId:item.callId,scope,model:j.answer.model,label:'运行终端',source})}catch(e){release();throw e}
-  const ctrl=controlBackground({row,signal,depends,deferSuggestion:true,suggestAfter:terminalSuggestionMs,durable:()=>save(true),changed:update,allowed:()=>entry.launched&&backgroundPass(entry)&&db.active===s.id})
+  const ctrl=controlBackground({row,signal,depends,deferSuggestion:true,suggestAfter:terminalSuggestionMs,durable:()=>save(true),changed:update,allowed:()=>entry.launched&&backgroundPass(entry)&&db.active===s.id,waitAllowed:()=>entry.launched&&now(false)&&backgroundPass(entry),onWaitChange:()=>{void save()}})
   const entry={s,row,item,answer,ctrl,reason:'',launched:false}
   const stopBeforeLaunch=()=>{if(!entry.launched)ctrl.controller.abort()}
   signal.addEventListener('abort',stopBeforeLaunch,{once:true})
@@ -2997,12 +3038,13 @@ async function action(type,value){
     r.manualSummary=true;r.eventState='pending';if(!await save(true)){r.eventState='failed';throw Error('总结请求未保存')}
     update();return
   }
-  if(type==='backgroundSuggestion'||type==='stopBackgroundTask'){
+  if(type==='backgroundSuggestion'||type==='stopBackgroundTask'||type==='terminalWaitMode'){
     const e=backgroundLive.get(value?.id)
     if(!e||e.s.id!==db.active||!backgroundPass(e))throw Error('任务已结束或会话已变化')
+    if(type==='terminalWaitMode'){if(e.row.kind!=='terminal'||!e.launched)throw Error('不是已启动的终端');return e.ctrl.setWaiting(value?.wait)}
     if(type==='backgroundSuggestion'&&e.row.source==='user')throw Error('任务已在后台运行')
     if(type==='backgroundSuggestion')return e.ctrl.choose(value?.accept)
-    if(!e.row.source)throw Error('不是后台任务');e.reason='用户已停止后台任务';e.ctrl.controller.abort();return
+    if(!e.row.source&&e.row.waitMode!=='background')throw Error('不是后台任务');e.reason='用户已停止后台任务';e.ctrl.controller.abort();return
   }
   if(type==='dismissStudioNotice'){studioNotices.delete(value?.id);update();return}
   if(type==='taskNotifications')return taskNotificationPreference(value)
@@ -3323,22 +3365,22 @@ async function action(type,value){
     else if(type==='permission'&&value==='full'){await enableFullPermission(s);return}
     else if(type==='permission'&&value==='inherit'){await inheritPermission(s);return}
     else if(type==='globalPermission'&&value==='full'){await changeGlobalPermission('full');return}
-    else if(type==='new')create(projectFor(db,s)?.automatic?'':s?.root)
-    else if(type==='newChat')create('')
+    else if(type==='new')create(projectFor(db,s)?.automatic?'':s?.root,undefined,true)
+    else if(type==='newChat')create('',undefined,true)
     else if(type==='projectNew'){
       const p=db.projects.find(p=>p.id===value&&!p.archived)
       if(!p)throw Error('项目不存在或已归档')
-      create(workspaceRoot(p.root))
+      create(workspaceRoot(p.root),undefined,true)
     }
     else if(type==='addProject'){
       const root=await chooseDirectory('打开本地项目')
       if(root){
         const p=ensureProject(db,root);p.collapsed=false;delete p.automatic
         const prior=db.sessions.find(x=>!x.archived&&x.projectId===p.id)
-        if(prior){clearPermission();selectSession(db,prior.id)}else create(root)
+        if(prior){clearPermission(true);selectSession(db,prior.id)}else create(root,undefined,true)
       }
     }
-    else if(type==='select'){if(value!==db.active){cancelUserQueue(db.active,'已切换会话，排队消息未发送；草稿仍保留');clearPermission()}selectSession(db,value);for(const r of active()?.backgroundRuns||[])r.unread=false}
+    else if(type==='select'){if(value!==db.active){cancelUserQueue(db.active,'已切换会话，排队消息未发送；草稿仍保留');clearPermission(true)}selectSession(db,value);for(const r of active()?.backgroundRuns||[])r.unread=false}
     else if(type==='toggleProject'){
       const p=db.projects.find(p=>p.id===value)
       if(!p)throw Error('项目不存在')
@@ -3381,8 +3423,9 @@ async function action(type,value){
     else if(type==='folder'){
       const root=await chooseDirectory('选择本地工作空间')
       if(root){
-        if(root!==s.root)clearPermission()
-        if((s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length) && root!==s.root)create(root)
+        const newOrigin=(s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length)&&root!==s.root
+        if(root!==s.root&&!newOrigin)clearPermission()
+        if(newOrigin)create(root,undefined,true)
         else {
           if(s.pendingDirectory)discardPlan(db,s)
           const project=attachProject(db,s,root)

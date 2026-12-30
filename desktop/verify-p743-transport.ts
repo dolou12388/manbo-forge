@@ -170,6 +170,13 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   if(!calls.length)return line.endsWith('WRITE')?tool('write_file',{path:'contended.txt',content:'CLASH'}):tool('run_terminal',{command:"Set-Content -LiteralPath 'contended-shell.txt' -Value 'CLASH'",cwd:'.',timeoutSeconds:10})
   return say('P743_LOCK_ATTEMPT_FINISHED')
  }
+ if(/^P743_START_wait-(auto|manual|revoke|stop)$/.test(line)){
+  if(!calls.length)return tool('run_terminal',{command:'node.exe wait-fixture.cjs',cwd:'.',...(line.endsWith('manual')?{}:{timeoutSeconds:1800,dependsOnResult:true})})
+  check(calls.length===1,'duplicated terminal request or SDK replay')
+  if(line.endsWith('revoke')||line.endsWith('stop'))return say('P743_WAIT_STOPPED')
+  check(messages.slice(latest+1).some(m=>m.role==='tool'&&text(m.content).includes('WAIT_REAL_EXIT_731')&&text(m.content).includes('退出码 0')),'original SDK did not get actual exit/result')
+  return say('P743_WAIT_RESULT_OK')
+ }
  const phase=/^P743_START_(flow|buildclock|accept|decline|ignore|stale|dependent|denied|full|stop|timeout|nonzero|crash|scope)$/.exec(line)?.[1]
  if(!phase)throw Error('Unsupported isolated fixture prompt')
  if(calls.length)return say('P743_ORIGIN_RETURNED')

@@ -110,3 +110,49 @@ test('exact long-command approval bound is separate from legacy terminal and rej
   const {runContainedTerminal}=await import('./terminal-job.mjs')
   expect((await runContainedTerminal(process.cwd(),args.command,1801)).launched).toBe(false)
 })
+
+test('background wait is an original-turn view, not an independent release; manual choice survives expiry and may return to foreground',async()=>{
+  const {db,s,b,options}=fixture(),r=reserveBackground(db,s,{...options,source:null}),fg=new AbortController()
+  let scope=true,detached=false
+  const c=controlBackground({row:r,signal:fg.signal,depends:true,deferSuggestion:true,suggestAfter:5,suggestionTTL:5,durable:async()=>true,changed(){},allowed:()=>false,waitAllowed:()=>scope})
+  try{
+    c.release.then(()=>{detached=true})
+    expect(()=>c.setWaiting(true)).toThrow();r.submitted=true;c.startSuggestion()
+    expect(publicBackground(db).terminalTaskReceipts[0].canSetWait).toBe(true)
+    await Bun.sleep(25)
+    expect(r.waitMode).toBe('background');expect(r.source).toBeNull();expect(detached).toBe(false)
+    expect(publicBackground(db).backgroundTasks[0].id).toBe(r.id);expect(publicBackground(db).backgroundSuggestions).toHaveLength(0)
+    r.output='PRIVATE';db.active=b.id
+    expect(JSON.stringify(publicBackground(db))).not.toContain('PRIVATE');expect(publicBackground(db).backgroundTasks[0].canSetWait).toBeUndefined()
+    db.active=s.id;c.setWaiting(false);scope=false;expect(()=>c.setWaiting(true)).toThrow();scope=true
+    c.setWaiting(true);fg.abort();expect(c.controller.signal.aborted).toBe(true);expect(()=>c.setWaiting(false)).toThrow()
+    await c.beginFinish();finishBackground(r,'cancelled','stopped')
+    expect(r.eventState).toBeUndefined();expect(summaryReady(db,s,false)).toBeNull()
+  }finally{c.close()}
+})
+test('staying foreground prevents an automatic flip; expired independent offer does not remove manual wait',async()=>{
+  const {db,s,options}=fixture(),r=reserveBackground(db,s,{...options,source:null});r.submitted=true
+  const c=controlBackground({row:r,deferSuggestion:true,suggestAfter:6,suggestionTTL:6,durable:async()=>true,changed(){},allowed:()=>true,waitAllowed:()=>true})
+  try{
+    c.startSuggestion();c.setWaiting(true);c.setWaiting(false);await Bun.sleep(40)
+    expect(r.waitMode).toBe('foreground');expect(r.suggestionClosed).toBe(true);await expect(c.choose(true)).rejects.toThrow()
+    c.setWaiting(true);expect(r.waitMode).toBe('background');expect(r.source).toBeNull()
+    await c.beginFinish();expect(()=>c.setWaiting(false)).toThrow()
+    finishBackground(r,'completed','ok');expect(r.eventState).toBeUndefined()
+  }finally{c.close()}
+})
+test('old short executor observation has no durable cost until parked; exact scope/settlement, no second launch or summary',async()=>{
+  const {observeShortTerminal,liveShortTerminal}=await import('./background-jobs.mjs')
+  const {db,s,b,options}=fixture(),{kind,source,...metadata}=options
+  const v=observeShortTerminal(db,s,metadata),r=v.row
+  expect(s.backgroundRuns).toBeUndefined();expect(liveShortTerminal(s,r)).toBe(true)
+  expect(publicBackground(db).terminalTaskReceipts[0].id).toBe(r.id);v.close()
+  expect(publicBackground(db).terminalTaskReceipts).toHaveLength(0);expect(s.backgroundRuns).toBeUndefined()
+  const kept=observeShortTerminal(db,s,metadata);kept.row.waitMode='background'
+  expect(kept.retain()).toBe(true);expect(kept.retain()).toBe(true);kept.close()
+  expect(s.backgroundRuns).toHaveLength(1);expect(s.backgroundRuns[0]).toBe(kept.row)
+  db.active=b.id;expect(publicBackground(db).backgroundTasks[0].waitMode).toBe('background')
+  expect(publicBackground(db).terminalTaskReceipts).toHaveLength(0)
+  finishBackground(kept.row,'completed','actual result');expect(summaryReady(db,s,false)).toBeNull()
+  s.root+='changed';expect(publicBackground(db).backgroundTasks).toHaveLength(0)
+})

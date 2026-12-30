@@ -258,7 +258,47 @@ module.exports=async({win,db,store,action,update,state,app})=>{
    fs.writeFileSync(local('.npmrc'),'offline=true\nfund=false\naudit=false\nupdate-notifier=false\nlogs-max=0\ncache="'+local('npm-cache').replaceAll('\\','/')+'"\n')
    fs.writeFileSync(local('fixture-build.cjs'),"const fs=require('node:fs');fs.appendFileSync('starts.txt',process.pid+'\\n');console.log('P743_BUILD_PID='+process.pid);const end=Date.now()+70000;const t=setInterval(()=>{if(fs.existsSync('release.txt')||Date.now()>end){clearInterval(t);fs.appendFileSync('finishes.txt',process.pid+'\\n');console.log('P743_BUILD_FINISH')}},100)")
   }
-  if(phase==='full'){
+  if(phase.startsWith('wait-')){
+   // Real composer, real SDK/PowerShell and process; only upstream response and
+   // disposable workspace data are synthetic. No drive scan or external API.
+   fs.writeFileSync(local('wait-fixture.cjs'),"const fs=require('node:fs');fs.appendFileSync('starts.txt',process.pid+'\\n');const deadline=Date.now()+70000;const t=setInterval(()=>{if(fs.existsSync('release.txt')||Date.now()>deadline){clearInterval(t);console.log('WAIT_REAL_EXIT_731');fs.appendFileSync('finishes.txt',process.pid+'\\n')}},70)")
+   await apply('globalPermission','full');assert.equal(state().permission.mode,'full')
+   await send(prompt);const pid=await started(),info=await until(()=>state().terminalTaskReceipts?.find(r=>r.phase==='running'&&r.canSetWait),'live originating terminal')
+   const {id}=info,button='[data-bg-wait="'+id+'"]',parked='[data-bg-task="'+id+'"][data-bg-path="background-wait"]'
+   await until(()=>js('!!document.querySelector('+J(button)+')'),'persistent button after native launch')
+   const shownAt=Date.now()
+   if(phase!=='wait-auto')await click(button)
+   await until(()=>js('!!document.querySelector('+J(parked)+')'),'visible background wait',41000)
+   if(phase==='wait-auto')assert.ok(Date.now()-shownAt>=25000,'not the real 30-second product wait threshold')
+   assert.ok(alive(pid));assert.equal(get(id).source,null);assert.ok(state().tasks.some(x=>x.id===original));assert.equal(summaries(owner).length,0)
+   await click('#task-manager')
+   await until(()=>js('!!document.querySelector('+J('[data-bg-manager="'+id+'"]')+')'),'parked terminal visible in task manager')
+   assert.equal(await js('document.querySelectorAll(".tasks-dialog .bg-manager-row,.tasks-dialog [data-task]").length'),1)
+   await click('[aria-label="关闭任务管理器"]')
+   if(phase==='wait-manual'){
+    await click(button);await sleep(9000)
+    assert.equal(receipt(id).waitMode,undefined);assert.ok(alive(pid));await click(button)
+   }
+   if(phase==='wait-stop'){
+    await click('[data-bg-stop="'+id+'"]');await until(()=>!alive(pid),'original child terminated')
+    await until(()=>get(id)?.phase==='cancelled','supervised stop result')
+   }else{
+    await apply('newChat');assert.notEqual(db.active,original)
+    assert.ok(!receipt(id));assert.ok(alive(pid));assert.equal(get(id).waitMode,'background')
+    const reject=await js('window.manbo.invoke("terminalWaitMode",'+J({id,wait:false})+','+J(db.active)+')')
+    assert.ok(reject?.error);assert.ok(alive(pid))
+    if(phase==='wait-revoke'){
+     await apply('globalPermission','default');await until(()=>!alive(pid),'revocation in other session stopped original process')
+     await until(()=>get(id)?.phase==='cancelled','revoked supervised result')
+    }else{
+     release();await finished(owner,'P743_WAIT_RESULT_OK');assert.equal(get(id).phase,'completed');assert.notEqual(db.active,original)
+     await apply('select',original);assert.equal(receipt(id).exitCode,0);assert.ok(receipt(id).output.includes('WAIT_REAL_EXIT_731'))
+    }
+   }
+   const stopped=phase==='wait-revoke'||phase==='wait-stop'
+   assert.equal(exists('finishes.txt'),!stopped);onePid(pid,!stopped);assert.equal(summaries(owner).length,0);assert.equal(get(id).eventState,undefined)
+   mark('Real original process and SDK turn: '+phase,{pid,phase:get(id).phase})
+  }else if(phase==='full'){
    await apply('prepareDirectory');assert.ok(fs.statSync(work).isDirectory())
    // Seed only synthetic 0.32.1 consent. It must not authorize this broader mode.
    db.permissionDefaults={...(db.permissionDefaults||{}),[db.profile]:'full-v2'}

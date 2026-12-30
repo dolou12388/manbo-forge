@@ -63,20 +63,21 @@ function TerminalLog({output,truncated,live}){
 }
 export function BackgroundCard({task,run}){
   const [open,expand]=useState(false),[pending,once]=useGuardedAction(),details=useId()
-  const live=task.phase==='running',detached=!!task.source,terminal=task.kind==='terminal',team=task.kind==='team',research=task.kind==='research',attention=['failed','unknown','cancelled'].includes(task.phase)
+  const live=task.phase==='running',detached=!!task.source,waiting=!task.source&&task.waitMode==='background',terminal=task.kind==='terminal',team=task.kind==='team',research=task.kind==='research',attention=['failed','unknown','cancelled'].includes(task.phase)
   const Icon=live?LoaderCircle:task.phase==='completed'?CheckCircle2:task.phase==='cancelled'?Square:CircleAlert
   const visible=open||attention
   const label=task.label||(terminal?'终端命令':'图像任务')
   const output=terminal&&typeof task.output==='string'?task.output.slice(-16000):''
   const truncated=terminal&&(task.truncated===true||task.output?.length>16000)
-  const headline=<><Icon className={live?'spin':''} aria-hidden="true"/><strong>{label}</strong><small className="bg-path">{detached?'后台':'前台'}</small><span className="bg-phase">{phases[task.phase]||'结果待确认'}</span><Elapsed task={task}/></>
-  return <div className={'bg-card'+(attention?' bg-attention':'')} data-bg-task={task.id} data-bg-kind={team?'team':research?'research':terminal?'terminal':'image'} data-bg-phase={task.phase} data-bg-path={detached?'background':'foreground'}>
+  const headline=<><Icon className={live?'spin':''} aria-hidden="true"/><strong>{label}</strong><small className="bg-path">{detached?'后台':waiting?'后台等待':'前台'}</small><span className="bg-phase">{phases[task.phase]||'结果待确认'}</span><Elapsed task={task}/></>
+  return <div className={'bg-card'+(attention?' bg-attention':'')} data-bg-task={task.id} data-bg-kind={team?'team':research?'research':terminal?'terminal':'image'} data-bg-phase={task.phase} data-bg-path={detached?'background':waiting?'background-wait':'foreground'}>
     <div className="bg-head">
       {attention?<div className="bg-reveal">{headline}</div>:<button type="button" className="bg-reveal" aria-expanded={visible} aria-controls={details} onClick={()=>expand(!open)} title={'查看'+(team?'分工':research?'检索':terminal?'终端':'图像')+'任务详情'}>{headline}<ChevronRight className={'bg-chevron'+(open?' opened':'')} aria-hidden="true"/></button>}
-      {live&&detached&&<button type="button" className="bg-stop" data-bg-stop={task.id} aria-label={'停止后台任务：'+(task.label||'任务')} title="停止此后台任务，不停止当前回复" disabled={pending} onClick={()=>once(()=>run('stopBackgroundTask',{id:task.id}))}><Square aria-hidden="true"/></button>}
+      {live&&task.canSetWait&&<button type="button" className="bg-wait-toggle" data-bg-wait={task.id} aria-pressed={waiting} disabled={pending} title={waiting?'保留前台等待，命令不会重启':'原会话会等待命令的真实结果'} onClick={()=>once(()=>run('terminalWaitMode',{id:task.id,wait:!waiting}))}>{waiting?'回到前台':'转后台等待'}</button>}
+      {live&&(detached||waiting)&&<button type="button" className="bg-stop" data-bg-stop={task.id} aria-label={'停止后台任务：'+(task.label||'任务')} title={waiting?'停止本次命令':'停止此后台任务，不停止当前回复'} disabled={pending} onClick={()=>once(()=>run('stopBackgroundTask',{id:task.id}))}><Square aria-hidden="true"/></button>}
     </div>
     {visible&&<div className="bg-detail" id={details}>
-      <span>{team?'两位只读助手 · 不自动调用主模型':research?'用户发起的后台检索':task.source==='model'?'模型判断转入后台':task.source==='system_suggestion'?'已接受系统后台建议':'前台执行'}{events[task.eventState]?' · '+events[task.eventState]:''}</span>
+      <span>{team?'两位只读助手 · 不自动调用主模型':research?'用户发起的后台检索':task.source==='model'?'模型判断转入后台':task.source==='system_suggestion'?'已接受系统后台建议':waiting?'由原会话接收退出结果':'前台执行'}{events[task.eventState]?' · '+events[task.eventState]:''}</span>
       {terminal&&Number.isInteger(task.exitCode)&&!live&&<span data-terminal-exit=""> · 退出码 {task.exitCode}</span>}
       {task.detail&&<p>{task.detail}</p>}
       {terminal&&(output||truncated)&&<TerminalLog output={output} truncated={truncated} live={live}/>}
@@ -103,7 +104,7 @@ export function BackgroundManagerRow({task,state,visit,run}){
   return <section className="bg-manager-row" data-bg-manager={task.id}>
     <div className="task-origin"><span>{project?.name||'独立聊天'} · {session.title||'新会话'}</span><Elapsed task={task}/></div>
     <div className="task-line"><strong><Activity aria-hidden="true"/>{task.label||'后台任务'}</strong><span>{phases[task.phase]||'结果待确认'}</span></div>
-    <footer><small>{task.kind==='team'?'手动分工':task.kind==='research'?'用户检索':task.source==='model'?'模型判断':'系统建议'} · 后台{events[task.eventState]?' · '+events[task.eventState]:''}</small>
+    <footer><small>{task.kind==='team'?'手动分工':task.kind==='research'?'用户检索':task.waitMode==='background'?'原会话等待':task.source==='model'?'模型判断':'系统建议'} · 后台{events[task.eventState]?' · '+events[task.eventState]:''}</small>
       {task.phase==='running'&&task.sessionId===state.active&&!session.archived&&!project?.archived&&<button type="button" data-bg-manager-stop={task.id} aria-label={'停止后台任务：'+task.label} disabled={pending} onClick={()=>once(()=>run('stopBackgroundTask',{id:task.id}))}><Square aria-hidden="true"/>停止</button>}
       {!session.archived&&!project?.archived&&<button type="button" data-bg-visit={task.id} onClick={()=>visit({id:task.sessionId,runId:task.originTurnId})}>查看任务<ChevronRight aria-hidden="true"/></button>}
     </footer>

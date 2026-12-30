@@ -14,7 +14,7 @@ function TaskTime({start}){
   return <time>{Math.floor(sec/60)}:{String(sec%60).padStart(2,'0')}</time>
 }
 export function TaskLinks({state,open}){
-  const count=state.tasks.length+activeBackground(state).length
+  const count=state.tasks.length+activeBackground(state).filter(t=>t.waitMode!=='background').length
   const pending=state.tasks.filter(t=>t.approvalId).length
   const enabled=(state.schedules||[]).filter(t=>t.enabled).length
   return <div className="task-links">
@@ -27,9 +27,13 @@ export function TaskCenter({state,tab,choose,close,visit,run,renderBackground}){
   const ref=useRouteMotion('tasks:'+tab,{enter:true})
   useEffect(()=>{const d=ref.current;d.showModal();return()=>d.close()},[])
   const pending=state.tasks.filter(t=>t.approvalId)
-  const lists={active:state.tasks,pending,recent:state.recentTasks,scheduled:state.schedules||[]}
+  const live=activeBackground(state)
+  // The waiting process still belongs to the original SDK turn. Represent it
+  // once, not as another independent job using a second concurrency slot.
+  const waiting=live.filter(t=>t.waitMode==='background')
+  const lists={active:state.tasks.filter(j=>!waiting.some(t=>t.sessionId===j.id&&t.originTurnId===j.runId)),pending,recent:state.recentTasks,scheduled:state.schedules||[]}
   const rows=lists[tab]
-  const bg={active:activeBackground(state),recent:backgroundRows(state).filter(t=>t.phase!=='running').sort((a,b)=>(b.finishedAt||0)-(a.finishedAt||0)),pending:[],scheduled:[]}
+  const bg={active:live,recent:backgroundRows(state).filter(t=>t.phase!=='running'&&t.waitMode!=='background').sort((a,b)=>(b.finishedAt||0)-(a.finishedAt||0)),pending:[],scheduled:[]}
   const titles={active:'进行中',pending:'待审批',recent:'最近结束',scheduled:'定时任务'}
   const history=tab==='recent'
   return <dialog ref={ref} className={'tasks-dialog'+(tab==='scheduled'?' schedule-dialog':'')} aria-label="任务管理器" onCancel={e=>{e.preventDefault();close()}}>
@@ -51,7 +55,7 @@ export function TaskCenter({state,tab,choose,close,visit,run,renderBackground}){
       </section>)}
     </div>}
     <div className="task-scroll schedule-scroll" hidden={tab!=='scheduled'}><SchedulePanel state={state} run={run} visit={visit} visible={tab==='scheduled'}/></div>
-    <div className="task-foot">{tab==='scheduled'?'仅应用运行、账号登录且电脑唤醒时触发；需审批的操作仍须确认，错过不补跑。':<>运行中 {state.tasks.length} / {state.taskLimit} 个主会话{bg.active.length?' · '+bg.active.length+' 个后台任务':''} · 退出应用会停止任务</>}</div>
+    <div className="task-foot">{tab==='scheduled'?'仅应用运行、账号登录且电脑唤醒时触发；需审批的操作仍须确认，错过不补跑。':<>运行中 {state.tasks.length} / {state.taskLimit} 个主会话{live.some(t=>t.waitMode!=='background')?' · '+live.filter(t=>t.waitMode!=='background').length+' 个独立后台任务':''} · 退出应用会停止任务</>}</div>
   </dialog>
 }
 function TeamIcon({status}){

@@ -51,7 +51,7 @@ function approvalEnvelope(info,options){
   return options?.fileAccess?options.fileAccess.approval(info):info
 }
 
-function executeApproved(cwd,command,timeoutSeconds,signal,onOutput,check=null){
+function executeApproved(cwd,command,timeoutSeconds,signal,onOutput,check=null,lifecycle={}){
   return new Promise(resolve=>{
     let child,output='',reason='',settled=false,outputTimer,timeout,killTimer,finalTimer,killer
     let truncated=false
@@ -65,12 +65,13 @@ function executeApproved(cwd,command,timeoutSeconds,signal,onOutput,check=null){
       output=next.slice(-terminalOutputLimit)
       if(!outputTimer)outputTimer=setTimeout(send,100)
     }
-    const finish=(prefix)=>{
+    const finish=(prefix,exitCode=null)=>{
       if(settled)return
       settled=true
       clearTimeout(timeout);clearTimeout(killTimer);clearTimeout(finalTimer)
       signal?.removeEventListener('abort',abort)
       send()
+      try{lifecycle.onSettled?.({exitCode,uncertain:reason!==''||exitCode===null})}catch{/* observer cannot change tool execution */}
       resolve(prefix+'\n'+(truncated?'[较早输出已截断]\n':'')+output)
     }
     const live=()=>child&&child.pid&&child.exitCode===null&&child.signalCode===null
@@ -112,10 +113,10 @@ function executeApproved(cwd,command,timeoutSeconds,signal,onOutput,check=null){
         cwd,env:terminalEnvironment(),windowsHide:true,stdio:['ignore','pipe','pipe']
       })
     }catch{finish('启动失败；命令未启动');return}
-    child.once('spawn',()=>{if(reason)stopTree()})
+    child.once('spawn',()=>{if(reason)stopTree();else try{lifecycle.onLaunched?.({pid:child.pid})}catch{/* observer only */}})
     for(const stream of [child.stdout,child.stderr])stream?.setEncoding('utf8').on('data',append)
     child.once('error',()=>finish(reason?stoppedPrefix():'启动失败；命令未确认启动'))
-    child.once('close',(code,terminationSignal)=>finish(reason?stoppedPrefix():code===null?'已终止；系统中止命令，结果未知，请核对副作用。':'退出码 '+code))
+    child.once('close',(code,terminationSignal)=>finish(reason?stoppedPrefix():code===null?'已终止；系统中止命令，结果未知，请核对副作用。':'退出码 '+code,reason?null:code))
     timeout=setTimeout(()=>stop('已超时'),timeoutSeconds*1000)
     signal?.addEventListener('abort',abort,{once:true})
     if(signal?.aborted)abort()
@@ -148,7 +149,7 @@ export async function runTerminal(workspace,args,ask,signal,options={}){
   if(options.beforeEffects&&options.beforeEffects({commit:true})!==true)return '项目说明已变化，未执行命令；请重新审查说明和审批。'
   const check=proof&&options.verificationIntent?.()===intent?consumeVerification(proof):null
   if(proof&&!check)throw Error('验证脚本、输入、运行时或授权已变更，命令未执行。')
-  return executeApproved(current.path,command,timeoutSeconds,signal,options.onOutput,check)
+  return executeApproved(current.path,command,timeoutSeconds,signal,options.onOutput,check,options.lifecycle)
 }
 
 /** Prepare exactly one approved command, without executing until the host

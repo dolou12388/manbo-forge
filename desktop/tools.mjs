@@ -64,6 +64,6 @@ export async function execute(workspace,name,args,ask,signal,hooks={}){
     const result=await applyFileChanges(root,name,args,ask,signal,hooks)
     return result.text
   }
-  if(name==='run_terminal')return runTerminal(root,args,ask,signal,{onOutput:hooks.onOutput,beforeEffects:hooks.beforeEffects,verificationIntent:hooks.verificationIntent,fileAccess:access})
+  if(name==='run_terminal')return runTerminal(root,args,ask,signal,{onOutput:hooks.onOutput,beforeEffects:hooks.beforeEffects,verificationIntent:hooks.verificationIntent,fileAccess:access,lifecycle:hooks.terminalLifecycle})
   throw Error('未知工具')
 }

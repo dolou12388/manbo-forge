@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto'
 const id=()=>randomUUID(),cap=256,terminal=new Set(['completed','failed','cancelled','unknown'])
 // Volatile publication barriers are never serialized. In-flight saves may
 // contain the final state (for crash safety); it is not yet a user-visible fact.
+export const waitingControls=new WeakSet()
 export const publishingImages=new WeakSet(),movingTasks=new WeakSet(),publishingSummaries=new WeakSet()
 export const hiddenStudioVersion=(s,version)=>!!s?.backgroundRuns?.some(r=>publishingImages.has(r)&&r.artifactVersion===version)
 export function committedBackgroundView(s,view){
@@ -42,6 +43,23 @@ export function reserveBackground(db,s,{originTurnId,toolCallId,scope,model,labe
   }
   const row={kind,id:id(),runId:id(),originTurnId,toolCallId,sessionId:s.id,scope,profile:db.profile,projectId:s.projectId||'',root:s.root||'',model,label,source,startedAt:at,phase:'running',submitted:false,referenceDigest,referenceVersion,promptDigest}
   ;(s.backgroundRuns??=[]).push(row);return row
+}
+// Short foreground PowerShell and snapshot verification keep their original
+// executor. Until a real process enters background wait this view is transient:
+// fast commands consume no durable background quota and evict no history.
+const shortViews=new WeakMap()
+export const liveShortTerminal=(s,row)=>shortViews.get(s)?.has(row)===true
+export function observeShortTerminal(db,s,metadata){
+  const row={...metadata,kind:'terminal',id:id(),runId:id(),profile:db.profile,sessionId:s.id,projectId:s.projectId||'',root:s.root||'',phase:'running',submitted:true,source:null,startedAt:Date.now()}
+  let views=shortViews.get(s);if(!views)shortViews.set(s,views=new Set());views.add(row)
+  return {row,retain(){
+    if(!views.has(row))return true
+    try{
+      const reserved=reserveBackground(db,s,{...metadata,kind:'terminal'})
+      s.backgroundRuns[s.backgroundRuns.indexOf(reserved)]=row
+      views.delete(row);return true
+    }catch{return false} // journal of the original approved tool is still authoritative
+  },close(){views.delete(row)}}
 }
 export function transferBackground(row,at=Date.now()){
   if(row.phase!=='running'||row.source||!row.submitted||row.suggestionClosed||!row.suggestedAt||at>row.suggestedAt+120000)return false
@@ -91,18 +109,22 @@ export function recoverBackground(db){
 }
 export function publicBackground(db){
   const backgroundTasks=[],backgroundSuggestions=[],studioTaskReceipts=[],terminalTaskReceipts=[]
-  if(db.key)for(const s of db.sessions)for(const r of rows(s)){
+  if(db.key)for(const s of db.sessions)for(const r of [...rows(s),...(shortViews.get(s)||[])]){
     if(!r||r.profile!==db.profile||r.sessionId!==s.id||s.archived||db.projects?.some(p=>p.id===s.projectId&&p.archived))continue
     const {id,sessionId,originTurnId,toolCallId,label,startedAt}=r,base={kind:r.kind==='team'?'team':r.kind==='research'?'research':r.kind==='terminal'?'terminal':'image',id,sessionId,originTurnId,toolCallId,label,startedAt}
     const {phase,source,finishedAt,eventState,unread,detail,submitted}=r
     const safeSource=movingTasks.has(r)?null:source
     const current=publishingImages.has(r)?{...base,source:safeSource,phase:'running',submitted:!!submitted,unread:false}:{...base,phase,source:safeSource,finishedAt,eventState:publishingSummaries.has(r)?'dispatching':eventState,unread,submitted:!!submitted,detail:db.active===s.id?detail:undefined}
+    const waits=r.kind==='terminal'&&!safeSource&&originExists(s,r)&&r.waitMode==='background'
+    if(r.kind==='terminal'&&(r.projectId!==(s.projectId||'')||r.root!==(s.root||'')))continue
+    if(waits)current.waitMode='background'
+    if(r.kind==='terminal'&&!safeSource&&r.phase==='running'&&waitingControls.has(r)&&!publishingImages.has(r)&&db.active===s.id)current.canSetWait=true
     if(r.kind!=='research'&&r.kind!=='team'&&s.id===db.active&&originExists(s,r)){
       if(r.kind==='terminal')terminalTaskReceipts.push({...current,taskId:id,runId:r.runId,exitCode:publishingImages.has(r)?null:r.exitCode??null,truncated:!!r.truncated,output:typeof r.output==='string'?r.output.slice(-16000):''})
       else studioTaskReceipts.push(current)
     }
-    if(safeSource)backgroundTasks.push(current)
-    else if(r.suggestedAt&&!r.suggestionClosed&&r.phase==='running'&&s.id===db.active)backgroundSuggestions.push(base)
+    if(safeSource||waits)backgroundTasks.push(current)
+    if(!safeSource&&r.suggestedAt&&!r.suggestionClosed&&r.phase==='running'&&s.id===db.active)backgroundSuggestions.push(base)
   }
   return {backgroundTasks,backgroundSuggestions,studioTaskReceipts,terminalTaskReceipts}
 }
