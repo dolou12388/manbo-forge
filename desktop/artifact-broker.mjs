@@ -1,3 +1,4 @@
+import {documentStructuredExtensions} from './attachments/document-limits.mjs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {artifactCatalog,readArtifactVersion,createPickedArtifact,isArtifactVersionCurrent,artifactLimits} from './artifact-registry.mjs'
@@ -120,7 +121,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
         const a=read(ctx,p.id,p.fromVersionId),b=read(ctx,p.id,p.toVersionId)
         const detail=x=>x.name+' · '+x.bytes.length+' B · SHA-256 '+x.sha256
         if(/\.(?:pdf|png|jpe?g|webp)$/i.test(a.name))return {lines:[{kind:'remove',text:detail(a)},{kind:'add',text:detail(b)}],truncated:false,binary:true}
-        if(/\.(?:docx|xlsx|pptx)$/i.test(a.name)){
+        if(documentStructuredExtensions.includes(path.extname(a.name).slice(1).toLowerCase())){
           const av=await render(ctx,a,1),bv=await render(ctx,b,1)
           same(ctx,p.id,p.fromVersionId,a);same(ctx,p.id,p.toVersionId,b)
           return compareArtifactText(visibleArtifactText(av),visibleArtifactText(bv))
@@ -133,7 +134,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
       if(op==='preview')return {preview,sha256:a.sha256}
       if(op==='open'){await windowFor(ctx,p.id,p.versionId,a,preview);return {ok:true}}
       if(op!=='export')fail('成果请求无效')
-      const out=await dialog('showSaveDialog',host(),{title:/\.(?:html?|pdf|docx|pptx|xlsx)$/i.test(a.name)?'导出原文件（不是静态预览）':'导出 '+a.name,defaultPath:a.name,filters:[{name:'原文件格式',extensions:[path.extname(a.name).slice(1)]}],properties:['showOverwriteConfirmation','dontAddToRecent']})
+      const out=await dialog('showSaveDialog',host(),{title:(/\.html?$/i.test(a.name)||documentStructuredExtensions.includes(path.extname(a.name).slice(1).toLowerCase()))?'导出原文件（不是静态预览）':'导出 '+a.name,defaultPath:a.name,filters:[{name:'原文件格式',extensions:[path.extname(a.name).slice(1)]}],properties:['showOverwriteConfirmation','dontAddToRecent']})
       live(ctx)
       if(out.canceled||!out.filePath)return {cancelled:true}
       const destination=a.source==='studio'?inspectStudioExport({destination:out.filePath,digest:a.sha256,protectedRoots:protectedRoots()}):inspectExportDestination({destination:out.filePath,source:path.resolve(scope.s.root,a.path),name:a.name,protectedRoots:protectedRoots()})

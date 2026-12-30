@@ -145,7 +145,7 @@ export async function runTerminal(workspace,args,ask,signal,options={}){
   // checks are best effort on Windows and cannot eliminate OS-level races.
   const after=lstatSync(current.path,{bigint:true})
   if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)throw Error('审批期间工作目录已变更，未执行命令')
-  if(options.beforeEffects&&options.beforeEffects()!==true)return '项目说明已变化，未执行命令；请重新审查说明和审批。'
+  if(options.beforeEffects&&options.beforeEffects({commit:true})!==true)return '项目说明已变化，未执行命令；请重新审查说明和审批。'
   const check=proof&&options.verificationIntent?.()===intent?consumeVerification(proof):null
   if(proof&&!check)throw Error('验证脚本、输入、运行时或授权已变更，命令未执行。')
   return executeApproved(current.path,command,timeoutSeconds,signal,options.onOutput,check)
@@ -169,7 +169,7 @@ export async function prepareTerminal(workspace,args,ask,signal,prepareOptions={
     if(used)throw Error('已消费的命令审批，不会重新提交')
     used=true
     if(signal?.aborted)return {phase:'cancelled',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,detail:'已终止；命令未启动'}
-    const admit=()=>{
+    const admit=(commit=false)=>{
       const pathRejected={reasonCode:'path-changed',detail:'审批期间工作目录已变更，未执行命令'}
       try{
         const currentRoot=workspaceRoot(workspace)
@@ -179,7 +179,7 @@ export async function prepareTerminal(workspace,args,ask,signal,prepareOptions={
       }catch{return pathRejected}
       if(options.beforeEffects){
         let check
-        try{check=options.beforeEffects()}catch{}
+        try{check=options.beforeEffects({commit})}catch{}
         if(check!==true)return check?.reasonCode==='scope-changed'?check:{reasonCode:'guidance-changed',detail:'项目说明已变化，未执行命令；请重新审查说明和审批。'}
       }
       return true
@@ -188,6 +188,6 @@ export async function prepareTerminal(workspace,args,ask,signal,prepareOptions={
     if(admitted!==true)return {phase:'failed',treeSettled:true,launched:false,exitCode:null,output:'',truncated:false,...admitted}
     // READY may arrive long after the first check. Re-check the exact same
     // authority and directory just before submitting any command bytes.
-    return runContainedTerminal(selected.path,command,timeoutSeconds,signal,{beforeSubmit:admit,onOutput:options.onOutput,onLaunched:options.onLaunched,env:terminalEnvironment()})
+    return runContainedTerminal(selected.path,command,timeoutSeconds,signal,{beforeSubmit:()=>admit(true),onOutput:options.onOutput,onLaunched:options.onLaunched,env:terminalEnvironment()})
   }}
 }

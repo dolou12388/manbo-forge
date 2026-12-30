@@ -7,7 +7,7 @@ test('strict text, common encodings, code/formulas are literal and bounded',asyn
   expect(x.kind).toBe('text');expect(x.sections[0].text).toContain('fetch(')
   const u=await inspect('data.csv',Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from('测试,=1+2','utf16le')]));expect(u.sections[0].text).toBe('测试,=1+2')
   const big=await inspect('readme.md','😀中 a\n'.repeat(90000));expect(big.truncated).toBe(true);expect(big.sections.reduce((n,s)=>n+s.text.length,0)).toBeLessThanOrEqual(L.chars)
-  for(const name of ['../bad.txt','x\\y.txt','C:bad.txt','https://x.txt','bad.doc','bad.xlsm','bad.png','bad.','bad.exe','file.txt\u202eexe'])expect(()=>documentKind(name)).toThrow()
+  for(const name of ['../bad.txt','x\\y.txt','C:bad.txt','https://x.txt','bad.docm','bad.xlsm','bad.png','bad.','bad.exe','file.txt\u202eexe'])expect(()=>documentKind(name)).toThrow()
   await expect(inspect('x.txt',Buffer.from([0x00,0x02,0x03]))).rejects.toThrow('二进制')
   await expect(inspect('x.txt',Buffer.from([0xff,0x01]))).rejects.toThrow('UTF-8')
 })

@@ -1,4 +1,4 @@
-import {documentTextExtensions,validateDocumentOutput} from './attachments/document-limits.mjs'
+import {documentTextExtensions,documentStructuredExtensions,validateDocumentOutput} from './attachments/document-limits.mjs'
 import {inspectDocumentIsolated} from './attachments/document-client.mjs'
 import {inspectImage,limits as imageLimits} from './attachments/image-format.mjs'
 import {validatePngStream} from './attachments/png-stream.mjs'
@@ -8,7 +8,7 @@ import {projectStaticHtml} from './artifact-preview-html.mjs'
 export const artifactPreviewLimits=Object.freeze({bytes:16*1024*1024,textSourceBytes:2*1024*1024,textChars:131072,pdfPages:10000})
 const mimeByExt=Object.freeze({jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',png:'image/png'})
 const knownText=new Set(documentTextExtensions),plain=new Set(['txt','md','markdown','log','csv','tsv'])
-const office=new Set(['docx','xlsx','pptx'])
+const office=new Set(documentStructuredExtensions.filter(x=>x!=='pdf'))
 const invalid=()=>{throw Error('文件名称、类型或内容不符合安全预览要求')}
 function displayExt(name){
   if(typeof name!=='string'||name.length<3||name.length>255||name.trim()!==name||/[<>:"/\\|?*\p{Cc}\p{Cf}]/u.test(name)||/[ .]$/.test(name)||!name.includes('.'))invalid()
@@ -77,7 +77,8 @@ export async function buildArtifactPreview({name,bytes,page=1,signal,workerPath}
         ...(!text||p.textUnavailable?['本页未能提取可读文字，可查看上方页面图像。']:[]),...(p.truncated?['本页文字已按预览预算截断。']:[])]}
   }
   if(office.has(format)){
-    if(bytes.length<4||bytes[0]!==0x50||bytes[1]!==0x4b||bytes[2]!==3||bytes[3]!==4)invalid()
+    const magic=['doc','xls','ppt'].includes(format)?[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]:format==='rtf'?[0x7b,0x5c,0x72,0x74,0x66,0x31]:[0x50,0x4b,3,4]
+    if(bytes.length<magic.length||!magic.every((n,i)=>bytes[i]===n))invalid()
     const p=validateDocumentOutput(await (services.inspectDocument||inspectDocumentIsolated)({name,bytes},{workerPath,signal}))
     stopped();if(p.kind!==format)invalid()
     return {...base,kind:'document',sections:p.sections,truncated:p.truncated,warnings:['仅显示提取的文档内容，不还原原始排版、图形或媒体。',...p.warnings]}

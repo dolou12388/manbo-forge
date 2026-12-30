@@ -1,6 +1,6 @@
 # Manbo Forge 文档导航
 
-[项目首页](README.md) · [预览下载](https://dl.manbo.cloud/preview) · [0.32.2 更新说明](RELEASE-0.32.2.md)
+[项目首页](README.md) · [预览下载](https://dl.manbo.cloud/preview) · [0.32.3 候选说明](RELEASE-0.32.3.md)
 
 ## 使用客户端
 
@@ -30,7 +30,7 @@
 ## 开发与发布
 
 - [构建、测试和源码结构](README.md#从源码构建) · [贡献指南](CONTRIBUTING.md) · [开源准备历史基线](OSS-PREPARATION.md)
-- [图片附件](desktop/attachments/README.md) · [文档解析器](desktop/attachments/document-parser.md)
+- [图片附件](desktop/attachments/README.md) · [文档解析器](desktop/attachments/document-parser.md) · [常用文档格式与安全限制](desktop/attachments/document-common-formats.md)
 - [Windows 预览版发行](RELEASING.md) · [更新信任策略迁移](UPDATE-TRANSITION.md)
 - [项目许可证](LICENSE) · [第三方许可声明](THIRD-PARTY-NOTICES.md) · [第三方源码与重新构建](THIRD_PARTY_SOURCE.md)
 
@@ -40,6 +40,7 @@
 
 | 版本 | 主要内容 |
 | --- | --- |
+| [0.32.3 开发中](RELEASE-0.32.3.md) | 常用文档读取、文件交付、滚动与项目菜单 |
 | [0.32.2](RELEASE-0.32.2.md) | 完整访问、搜索兼容与中断恢复优化 |
 | [0.32.1](RELEASE-0.32.1.md) | 大文件引用、开发权限、交付与交互优化 |
 | [0.32.0](RELEASE-0.32.0.md) | 账户奖励、兑换码与商城 |

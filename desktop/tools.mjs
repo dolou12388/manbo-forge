@@ -8,7 +8,7 @@ import {runTerminal,terminalEnvironment} from './terminal-runtime.mjs'
 import {gitInspect} from './git-inspect.mjs'
 
 export const cleanEnv=terminalEnvironment
-export const toolNames=['list_files','read_file','search_files','write_file','edit_file','apply_patch','git_diff','run_terminal']
+export const toolNames=['list_files','read_file','read_document','search_files','write_file','edit_file','apply_patch','git_diff','run_terminal']
 export const mutatingTools=['write_file','edit_file','apply_patch','run_terminal']
 
 // Derive only from host-owned tool state after its durable outcome.
@@ -57,6 +57,7 @@ export async function execute(workspace,name,args,ask,signal,hooks={}){
     return (results.join('\n')||'(empty)')+(truncated?'\n[目录列表已截断]':'')
   }
   if(name==='read_file')return readTextFile(root,args.path,args.startLine,args.endLine,hooks.observedFiles,access)
+  if(name==='read_document'){if(!hooks.readDocument)throw Error('本轮未授权工作区文档读取');return hooks.readDocument(args,signal,access)}
   if(name==='search_files'){const value=await searchWorkspace(root,args,signal,access?()=>access.validate():undefined);access?.validate();return value}
   if(name==='git_diff')return gitInspect(root,args,signal)
   if(['write_file','edit_file','apply_patch'].includes(name)){

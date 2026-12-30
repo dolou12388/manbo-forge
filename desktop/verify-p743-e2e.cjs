@@ -25,7 +25,179 @@ module.exports=async({win,db,store,action,update,state,app})=>{
  dialog.showOpenDialog=async()=>({filePaths:[chosen],canceled:false});dialog.showMessageBox=async()=>({response:0})
  global.fetch=async(input,opts={})=>{const u=new URL(input?.url||input);assert.equal(u.origin,'https://api.manbo.cloud');if(u.pathname==='/api/pricing')return Response.json({success:true,data:[],supported_endpoint:{}});assert.equal(u.pathname,'/v1/models');assert.equal(new Headers(opts.headers).get('authorization'),'Bearer '+key);return Response.json({data:[{id:model}]})}
  try{
- if(phase.endsWith('-reopen')){
+ if(phase==='document-cancel'){
+  const fixture=require('./verify-workspace-document-fixture.json')
+  await apply('login',key);await until(()=>js("!!document.querySelector('main textarea')"),'signed-in real composer')
+  await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)
+  const owner=sess();assert.equal(owner.root,dir)
+  fs.writeFileSync(local('P743-CANCEL-TEST.docx'),Buffer.from(fixture.docx,'base64'))
+  fs.writeFileSync(local('离线文档（详细稿）.docx'),Buffer.from(fixture.docx,'base64'))
+  await send('P743_DOC_CANCEL')
+  // Test-only stage probe reports the actual utility process PID after spawn;
+  // the real host's AbortSignal and actual renderer stop action do the work.
+  const pid=await until(()=>globalThis.__p743DocParsingPid&&alive(globalThis.__p743DocParsingPid)&&globalThis.__p743DocParsingPid,'actual parsing utility spawned')
+  const start=Date.now()
+  await click('#send')
+  await until(()=>!alive(pid)&&!state().tasks.some(x=>x.id===owner.id),'cancelled utility and SDK task',12000)
+  const stopped=owner.messages.at(-1);assert.ok(['stopped','interrupted'].includes(stopped.runState))
+  assert.ok(!J(stopped.tools).includes('DOCX 42 & 中文'));assert.ok(!stopped.tools.some(t=>t.name==='read_document'&&t.phase==='completed'))
+  mark('Actual renderer stop killed original parsing utility without content transfer or replay',{elapsed:Date.now()-start})
+  await send('P743_DOC_COLD');await finished(owner,'P743_DOC_COLD_DONE')
+  mark('New authorized document read succeeded after cancellation')
+ }else if(phase==='document'||phase==='document-reopen'){
+  const fixture=require('./verify-workspace-document-fixture.json'),docs=[['离线文档（详细稿）.docx','docx'],['预算.xlsx','xlsx'],['演示.pptx','pptx'],['参考.pdf','pdf']]
+  const expanded=[['旧版文档（中文）.doc','doc','FORGE LEGACY DOC 中文正文'],['旧版预算.xls','xls','SECOND SHEET 8174'],['旧版演示.ppt','ppt','FORGE_BODY_1 中文正文'],['富文本.rtf','rtf','FORGE LEGACY DOC 中文正文'],['开放文档.odt','odt','FORGE LEGACY DOC 中文正文'],['开放表格.ods','ods','SECOND SHEET 8174'],['开放演示.odp','odp','FORGE ODP 第一页']]
+  if(phase==='document'){
+   await apply('login',key);await until(()=>js("!!document.querySelector('main textarea')"),'signed-in real composer')
+   await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)
+   const owner=sess();assert.equal(owner.root,dir)
+   for(const [name,kind] of [...docs,...expanded])fs.writeFileSync(local(name),Buffer.from(fixture[kind],'base64'))
+   fs.writeFileSync(local('broken.docx'),'invalid Office archive')
+   fs.writeFileSync(path.join(store,'external.docx'),Buffer.from(fixture.docx,'base64'))
+   await send('P743_DOC_READ');await finished(owner,'P743_DOC_READ_DONE')
+   const first=owner.messages.at(-1),reads=first.tools.filter(t=>t.name==='read_document')
+   assert.equal(reads.length,4);assert.ok(reads.every(t=>t.phase==='completed'&&t.status==='已完成'&&t.output.includes('不写入操作记录')))
+   assert.ok(!first.tools.some(t=>t.name==='run_terminal'))
+   assert.ok(!J(first.tools).includes('DOCX 42')&&!J(first.tools).includes('PDF page one 8174'))
+   assert.ok(!state().approval)
+   mark('Real native SDK read four local document formats by exact path under default permission; raw content excluded from operation logs')
+   for(const [prompt,count] of [['P743_DOC_LEGACY',4],['P743_DOC_ODF',3]]){
+    await send(prompt);await finished(owner,prompt+'_DONE')
+    const native=owner.messages.at(-1),items=native.tools.filter(t=>t.name==='read_document')
+    assert.equal(items.length,count);assert.ok(items.every(t=>t.phase==='completed'&&t.output.includes('不写入操作记录')))
+    assert.ok(!native.tools.some(t=>t.name==='run_terminal'))
+    assert.ok(!J(items).includes('FORGE LEGACY DOC 中文正文')&&!J(items).includes('SECOND SHEET 8174')&&!J(items).includes('FORGE_BODY_1 中文正文'))
+    mark('Real isolated SDK extraction '+prompt,{count})
+   }
+   // Same verified formats are accepted through the actual renderer/main
+   // attachment IPC and encrypted vault, with only extracted text sent.
+   for(const [name,kind,expected] of expanded){
+    const received=await js('window.manbo.documents.import('+J(owner.id)+',{name:'+J(name)+',bytes:Uint8Array.from(atob('+J(fixture[kind])+'),c=>c.charCodeAt(0))})')
+    assert.ok(!received?.error,received?.error)
+    const ref=state().documentDraft?.find(x=>x.name===name)
+    assert.ok(ref&&ref.kind===kind&&!ref.localReference)
+    const preview=await js('window.manbo.documents.preview('+J(owner.id)+','+J(ref.id)+')')
+    assert.ok(!preview?.error&&J(preview).includes(expected),'native structured preview '+kind)
+    assert.ok(!J(preview).includes('0M8R4KGxGuEA'),'raw CFB in preview')
+   }
+   assert.equal(state().documentDraft.length,7)
+   await send('P743_DOC_ATTACH');await finished(owner,'P743_DOC_ATTACH_DONE')
+   assert.equal(owner.messages.findLast(x=>x.role==='user').documents.length,7)
+   assert.equal(state().documentDraft.length,0)
+   mark('All seven additional formats entered through actual renderer document import, preview, vault and SDK submission; no original bytes transmitted')
+   await send('P743_DOC_DENIAL');await finished(owner,'P743_DOC_DENIAL_DONE')
+   const last=owner.messages.at(-1),checks=last.tools.filter(t=>t.name==='read_document')
+   assert.equal(checks.length,3);assert.deepEqual(checks.map(t=>t.phase),['failed','failed','completed'])
+   assert.ok(!last.tools.some(t=>t.name==='run_terminal'))
+   mark('Escape and malformed Office file failed; corrected independent exact document succeeded without terminal')
+   await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+   win.webContents.invalidate();await win.webContents.capturePage();await sleep(200)
+   const im=await win.webContents.capturePage();assert.ok(!im.isEmpty());fs.writeFileSync(path.join(evidence,'workspace-document-read.png'),im.toPNG())
+   fs.writeFileSync(saving,J({owner:owner.id,first:first.turnId}))
+  }else{
+   const saved=JSON.parse(fs.readFileSync(saving,'utf8')),owner=db.sessions.find(x=>x.id===saved.owner),first=owner.messages.find(x=>x.turnId===saved.first&&x.role==='assistant')
+   assert.equal(first.tools.filter(t=>t.name==='read_document'&&t.phase==='completed').length,4)
+   assert.ok(!J(first.tools).includes('DOCX 42'))
+   await send('P743_DOC_COLD');await finished(owner,'P743_DOC_COLD_DONE')
+   assert.equal(owner.messages.at(-1).tools.filter(x=>x.name==='read_document'&&x.phase==='completed').length,1)
+   mark('Cold encrypted-session restore retained redacted summaries and a new legitimate direct read succeeded')
+  }
+ }else if(phase==='delivery'||phase==='delivery-reopen'){
+  const name='离线验收报告（详细版）.docx',fixture=require('./verify-delivery-docx-fixture.json'),file=local(name)
+  const hash=bytes=>require('node:crypto').createHash('sha256').update(bytes).digest('hex')
+  const targetHash=hash(Buffer.from(fixture.second,'base64')),firstHash=hash(Buffer.from(fixture.first,'base64'))
+  const actionLog=path.join(evidence,'delivery-actions.jsonl'),actionRows=()=>fs.existsSync(actionLog)?fs.readFileSync(actionLog,'utf8').trim().split(String.fromCharCode(10)).filter(Boolean).map(x=>JSON.parse(x)):[]
+  const proofFile=path.join(evidence,'delivery-real-proof.json'),deliverySelector=(turn)=>'[data-run="'+turn+'"] .delivery-file'
+  if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+  const nativeMouse=async(expr,button='left')=>{
+   const r=await js("(()=>{const e="+expr+";if(!e)return null;e.scrollIntoView({block:'center',inline:'nearest'});const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()")
+   assert.ok(r);await sleep(100)
+   const hit=await js("(()=>{const e="+expr+";return e?.contains(document.elementFromPoint("+r.x+","+r.y+"))&&!e.disabled})()")
+   assert.ok(hit,'real mouse target not hit-testable')
+   const cd=win.webContents.debugger,buttons=button==='right'?2:1,x=Math.round(r.x),y=Math.round(r.y)
+   await cd.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
+   await cd.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button,buttons,clickCount:1})
+   await cd.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button,buttons:0,clickCount:1})
+  }
+  const buttonExpr=turn=>"Array.from(document.querySelectorAll("+J(deliverySelector(turn))+")).find(e=>e.title==="+J(file)+")"
+  const screenshot=async name=>{await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');win.webContents.invalidate();await win.webContents.capturePage();await sleep(200);const im=await win.webContents.capturePage();assert.ok(!im.isEmpty());fs.writeFileSync(path.join(evidence,name+'.png'),im.toPNG())}
+  if(phase==='delivery'){
+   await apply('login',key);await until(()=>js("!!document.querySelector('main textarea')"),'signed-in real composer')
+   await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)
+   const owner=sess();assert.equal(owner.root,dir)
+   await apply('permission','full');assert.equal(state().permission.mode,'full')
+   fs.writeFileSync(local('unchanged-output.txt'),'unchanged synthetic file')
+   await send('P743_DELIVERY_FAIL_FIRST');await finished(owner,'P743_DELIVERY_FAIL_FIRST_DONE')
+   const failed=owner.messages.at(-1),first=failed.tools.find(t=>t.name==='run_terminal')
+   assert.ok(first);assert.equal(first.status,'未成功');assert.equal(first.deliveryOutputs?.length||0,0)
+   assert.equal(hash(fs.readFileSync(file)),firstHash)
+   assert.equal(await js("document.querySelectorAll("+J(deliverySelector(failed.turnId))+").length"),0)
+   mark('Actual nonzero terminal generated a partial existing Chinese DOCX; no receipt or card')
+   await send('P743_DELIVERY_UPDATE');await finished(owner,'P743_DELIVERY_UPDATE_DONE')
+   const updated=owner.messages.at(-1),native=updated.tools.find(t=>t.name==='run_terminal'),receipts=native.deliveryOutputs
+   assert.equal(native.status,'已完成');assert.equal(hash(fs.readFileSync(file)),targetHash)
+   assert.deepEqual(receipts.map(r=>[path.basename(r.path),r.outputKind]),[[name,'updated'],['new-output.txt','created']])
+   assert.equal(receipts[0].beforeSha256,firstHash);assert.equal(receipts[0].sha256,targetHash)
+   assert.equal(fs.readFileSync(local('unchanged-output.txt'),'utf8'),'unchanged synthetic file');assert.ok(!exists('not-created.docx'))
+   await until(()=>js("!!("+buttonExpr(updated.turnId)+")"),'actual Chinese updated file card')
+   await until(()=>js("document.querySelectorAll("+J(deliverySelector(updated.turnId))+").length===2"),'only two verified cards')
+   const checkCardLayout=async()=>{
+    const geom=await js("(()=>{const f=document.querySelector('.thread'),r=f.getBoundingClientRect(),rows=[...document.querySelectorAll("+J(deliverySelector(updated.turnId))+")];return {viewport:innerWidth,body:document.documentElement.scrollWidth,cards:rows.map(b=>{const x=b.getBoundingClientRect(),y=b.querySelector('span').getBoundingClientRect();return {fits:x.left>=r.left-1&&x.right<=r.right+1&&y.left>=x.left-1&&y.right<=x.right+1,wrapped:getComputedStyle(b.querySelector('span')).whiteSpace==='normal',width:x.width,height:x.height}})}})()")
+    assert.ok(geom.body<=geom.viewport+1&&geom.cards.length===2&&geom.cards.every(c=>c.fits&&c.wrapped),JSON.stringify(geom))
+    return geom
+   }
+   const wideCard=await checkCardLayout()
+   win.setContentSize(850,700);await until(()=>js('Math.abs(innerWidth-850)<3'),'narrow Chinese file cards')
+   const narrowCard=await checkCardLayout();await js('('+buttonExpr(updated.turnId)+')?.scrollIntoView({block:"center"})');await screenshot('delivery-chinese-narrow')
+   mark('Full native filenames wrap inside chat column at wide and narrow 150% DPI; no horizontal overflow',{wideCard,narrowCard})
+   win.setContentSize(1240,820);await until(()=>js('Math.abs(innerWidth-1240)<3'),'restore normal delivery viewport')
+   await nativeMouse(buttonExpr(updated.turnId),'right')
+   await until(()=>js("document.querySelectorAll('.delivery-options button').length===4"),'real right-click options')
+   assert.equal(await js("document.activeElement.dataset.deliveryAction"),'open');await screenshot('delivery-chinese-menu')
+   await nativeMouse("document.querySelector('[data-delivery-action=openWith]')")
+   await until(()=>actionRows().length===1,'actual Windows Open With adapter call')
+   await nativeMouse(buttonExpr(updated.turnId));await until(()=>actionRows().length===2,'actual default open adapter call')
+   assert.deepEqual(actionRows(),[['openWith',file],['open',file]])
+   mark('Actual successful contained overwrite: before/after SHA receipt, genuine Chinese card, real mouse right Open With and left default; no actual OS launch')
+   await send('P743_DELIVERY_UNCHANGED');await finished(owner,'P743_DELIVERY_UNCHANGED_DONE')
+   const unchanged=owner.messages.at(-1),u=unchanged.tools.find(t=>t.name==='run_terminal')
+   assert.equal(u.status,'已完成');assert.equal(u.deliveryOutputs?.length||0,0);assert.equal(hash(fs.readFileSync(file)),targetHash)
+   assert.equal(await js("document.querySelectorAll("+J(deliverySelector(unchanged.turnId))+").length"),0)
+   mark('Successful same-byte rewrite not recorded as another output; prior verified card may be stale after rewrite')
+   await send('P743_DELIVERY_BAD_LINK');await finished(owner,fixture.badReply)
+   const bad=owner.messages.at(-1)
+   await until(()=>js("!!document.querySelector("+J('[data-run="'+bad.turnId+'"] .message-link-unverified')+")"),'unsupported sandbox visibly marked')
+   assert.equal(await js("document.querySelectorAll("+J(deliverySelector(bad.turnId))+").length"),0)
+   assert.equal(await js("document.querySelectorAll("+J('[data-run="'+bad.turnId+'"] a[href], [data-run="'+bad.turnId+'"] .message-browser-link')+").length"),0)
+   await nativeMouse("document.querySelector("+J('[data-run="'+bad.turnId+'"] .message-link-unverified')+")");await sleep(100)
+   assert.equal(actionRows().length,2);await screenshot('invalid-sandbox-not-clickable')
+   mark('Actual list_files plus model sandbox markdown remains visibly unavailable; no synthetic file row or OS open')
+   // A same-byte rewrite may legitimately invalidate the old identity receipt.
+   // Generate another verified change, leaving its exact hash/stamp intact for cold reopen.
+   fs.writeFileSync(file,Buffer.from(fixture.first,'base64'))
+   await send('P743_DELIVERY_FRESH');await finished(owner,'P743_DELIVERY_FRESH_DONE')
+   const last=owner.messages.at(-1),tr=last.tools.find(x=>x.name==='run_terminal'),r=tr.deliveryOutputs.find(x=>x.path===file)
+   assert.equal(r.outputKind,'updated');assert.equal(r.sha256,targetHash);assert.equal(r.beforeSha256,firstHash)
+   await until(()=>js("!!("+buttonExpr(last.turnId)+")"),'fresh cold-reopen receipt')
+   fs.writeFileSync(proofFile,J({owner:owner.id,turn:last.turnId,receiptHash:targetHash,receiptBefore:firstHash,messageCount:owner.messages.length,actionsBefore:actionRows().length}))
+   mark('Fresh exact host receipt prepared for real encrypted cold restart')
+  }else{
+   const saved=JSON.parse(fs.readFileSync(proofFile,'utf8')),owner=db.sessions.find(x=>x.id===saved.owner)
+   assert.ok(owner);if(db.active!==owner.id)await apply('select',owner.id)
+   assert.equal(owner.messages.length,saved.messageCount);assert.equal(owner.root,dir)
+   const answer=owner.messages.find(x=>x.turnId===saved.turn&&x.role==='assistant'),r=answer.tools.find(t=>t.name==='run_terminal').deliveryOutputs.find(x=>x.path===file)
+   assert.equal(r.outputKind,'updated');assert.equal(r.beforeSha256,saved.receiptBefore);assert.equal(r.sha256,saved.receiptHash)
+   assert.equal(hash(fs.readFileSync(file)),saved.receiptHash)
+   await until(()=>js("!!("+buttonExpr(saved.turn)+")"),'real cold persisted Chinese card')
+   await nativeMouse(buttonExpr(saved.turn));await until(()=>actionRows().length===saved.actionsBefore+1,'cold default open')
+   assert.deepEqual(actionRows().at(-1),['open',file]);await screenshot('delivery-cold-card')
+   fs.writeFileSync(file,Buffer.from(fixture.first,'base64'))
+   await nativeMouse(buttonExpr(saved.turn))
+   await until(()=>js("!!document.querySelector("+J('[data-run="'+saved.turn+'"] .delivery-files small[role=status]')+")"),'stale exact target rejected')
+   assert.equal(actionRows().length,saved.actionsBefore+1)
+   mark('Encrypted restart kept exact updated receipt without replay; changed bytes subsequently deny native open')
+  }
+ }else if(phase.endsWith('-reopen')){
   const prior=JSON.parse(fs.readFileSync(saving,'utf8')),owner=db.sessions.find(x=>x.id===prior.owner),row=owner?.backgroundRuns?.find(x=>x.id===prior.id)
   if(phase==='flow-reopen'){
    work=owner.root

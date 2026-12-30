@@ -23,7 +23,7 @@ const components={
   a:function BrowserLink({href,children}){
     const {onBrowserLink,browserLinkAllowed}=useContext(Actions)
     let url=null;try{const parsed=new URL(href);if(['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href}catch{}
-    return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:<span>{children}</span>
+    return url&&onBrowserLink?<button type="button" className="message-browser-link" title={browserLinkAllowed?'在内置浏览器中打开 '+url:'浏览器不可用或当前任务正在控制浏览器'} disabled={!browserLinkAllowed} onClick={()=>onBrowserLink(url)}>{children}</button>:url?<span>{children}</span>:<span className="message-link-unverified" title="此链接没有可验证的打开目标；本地文件请使用已核验的交付文件卡片">{children}<small className="citation-note"> · 链接不可用</small></span>
   }
 }
 const MarkdownBody=memo(function MarkdownBody({text,ids}){

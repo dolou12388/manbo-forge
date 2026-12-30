@@ -37,12 +37,18 @@ test('reference path shape supports Unicode spaces, metadata only and 20 attachm
   expect(()=>documentSuffix([{...docs[0],kind:'file'}],id)).toThrow()
   const fixture:any={info:{id:'native'},messages:[{type:'user',id:'user',text:'request'+documentInstruction+suffix},{type:'assistant',id:'reply',content:[
     {type:'tool',id:'call',name:'read_attached_document',time:{created:1},native:{opaque:'PRIVATE_OPAQUE'},state:{status:'completed',input:{path:localPath},content:[{type:'text',text:'PRIVATE_RAW_CHUNK'}],metadata:{raw:'PRIVATE_META'}}},
+    {type:'tool',id:'workspace',name:'read_document',state:{status:'completed',input:{path:'private.doc',cursor:'SECRET_CURSOR'},content:[{type:'text',text:'PRIVATE_EXTRACTED_BODY'}]}},
     {type:'tool',id:'other',name:'read_file',state:{status:'completed',content:[{type:'text',text:'keep unrelated output'}]}},
     {type:'text',text:'keep visible answer'}]}]}
   const clean=stripHistoricalDocuments(fixture),serialized=JSON.stringify(clean)
   expect(serialized).not.toContain('PRIVATE_RAW_CHUNK');expect(serialized).not.toContain('PRIVATE_OPAQUE')
-  expect(serialized).not.toContain('PRIVATE_META');expect(serialized).not.toContain(JSON.stringify(localPath))
+  expect(serialized).not.toContain('PRIVATE_META');expect(serialized).not.toContain('PRIVATE_EXTRACTED_BODY');expect(serialized).not.toContain('SECRET_CURSOR');expect(serialized).not.toContain(JSON.stringify(localPath))
   expect(serialized).not.toContain('localPath');expect(serialized).toContain('keep visible answer')
   expect(serialized).toContain('keep unrelated output')
   expect(clean.messages).toEqual(stripHistoricalDocuments(clean).messages)
+})
+
+test('all supported common structured attachment kinds survive the bounded native transfer',()=>{
+  for(const kind of ['doc','xls','ppt','rtf','odt','ods','odp'])expect(documentSuffix([{name:'中文.'+kind,kind,sections:[{label:'正文',text:'fixture'}],warnings:[],truncated:false}],id)).toContain('"kind":"'+kind+'"')
+  expect(()=>documentSuffix([{...docs[0],kind:'docm'}],id)).toThrow()
 })

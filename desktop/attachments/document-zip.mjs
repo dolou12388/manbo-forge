@@ -5,7 +5,11 @@ import {documentLimits as L} from './document-limits.mjs'
 const bad=()=>{throw Error('Office 容器损坏、格式不支持或压缩内容超限')}
 const validName=n=>n.length>0&&n.length<=512&&!/[\\:\u0000-\u001f\u007f%?#]/.test(n)&&!n.startsWith('/')&&!n.split('/').some((p,i,a)=>p==='.'||p==='..'||!p&&i!==a.length-1)
 const macro=n=>/(^|\/)(?:vba[^/]*|activex|embeddings|externallinks|oleobjects|customui)(?:\/|\.|$)|\.(?:exe|dll|js|vbs|xlsm|docm|pptm)$/i.test(n)||/\.bin$/i.test(n)&&!/^(word|xl|ppt)\/printerSettings\/printerSettings[1-9]\d*\.bin$/i.test(n)
-export function readOfficeZip(bytes){
+export function readOfficeZip(bytes){return readZip(bytes,false)}
+// ODF shares the same bounded ZIP verifier. The caller validates ODF semantics;
+// never extract filenames to disk or pass non-XML content to another decoder.
+export function readOdfZip(bytes){return readZip(bytes,true)}
+function readZip(bytes,odf){
   const b=Buffer.from(bytes),files=new Map(),raws=new Map()
   if(b.length<22||b.readUInt32LE(0)!==0x04034b50)bad()
   const eof=b.length-22
@@ -24,10 +28,11 @@ export function readOfficeZip(bytes){
     let name;try{name=new TextDecoder('utf-8',{fatal:true}).decode(nameBytes)}catch{bad()}
     if(!validName(name)||names.has(name.toLowerCase()))bad();names.add(name.toLowerCase())
     if(macro(name))throw Error('拒绝宏、OLE/ActiveX、外部工作簿链接或嵌入式可执行内容')
-    const isXml=/\.(?:xml|rels)$/i.test(name)
+    const isXml=/\.(?:xml|rels)$/i.test(name)||(odf&&name==="manifest.rdf")
     if((total+=raw)>L.zipExpanded||raw>L.zipExpanded||isXml&&raw>L.xml||raw>1024*1024&&raw>comp*160||name.endsWith('/')&&(raw!==0||comp!==0))bad()
     if(b.readUInt32LE(local)!==0x04034b50||b.readUInt16LE(local+4)!==needed||b.readUInt16LE(local+6)!==flags||b.readUInt16LE(local+8)!==method||b.readUInt16LE(local+26)!==fl)bad()
     const extra=b.readUInt16LE(local+28),start=local+30+fl+extra,last=start+comp
+    if(odf&&name==='mimetype'&&(local!==0||method!==0||extra!==0||flags&8||raw>128))bad()
     if(last>cd||!b.subarray(local+30,local+30+fl).equals(nameBytes))bad()
     let endLocal=last
     if(flags&8){
@@ -54,7 +59,11 @@ export function readOfficeZip(bytes){
       out=result.buffer
     }}catch{bad()}
     if(out.length!==r.raw||crc32(out)!==r.check)bad()
-    if(r.isXml)files.set(n,out)
+    if(r.isXml||(odf&&n==='mimetype'))files.set(n,out)
+  }
+  if(odf){
+    if(!files.has('mimetype')||!files.has('META-INF/manifest.xml')||!files.has('content.xml'))bad()
+    return {files,names:new Set(raws.keys())}
   }
   if(!files.has('[Content_Types].xml')||!files.has('_rels/.rels'))bad()
   return files

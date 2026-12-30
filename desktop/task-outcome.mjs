@@ -55,7 +55,7 @@ export const taskLabels=Object.freeze({
 const issueCodes=Object.freeze({'已拒绝':'denied','未执行':'skipped','冲突':'skipped','中断':'stopped','已回滚':'rolledBack'})
 
 const writes=new Set(['write_file','edit_file','apply_patch'])
-const localContext=new Set(['list_files','read_file','search_files','project_instructions'])
+const localContext=new Set(['list_files','read_file','read_document','search_files','project_instructions'])
 const norm=value=>typeof value==='string'?value.replaceAll('\\','/').replace(/^\.\//,'').toLowerCase():''
 const escapeRE=value=>value.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')
 const askedFor=(text,literal)=>new RegExp('(?:^|[^\\w./-])'+escapeRE(literal)+'(?=$|[^\\w./-]|\\.(?:\\s|$))','i').test(text)
@@ -127,7 +127,7 @@ function deniedWriteOnly(rows,changes){
     if(critical||running||status==='已撤销'||t.phase!=='completed'||!localContext.has(t.name))return false
     const p=norm(t.args?.path)
     if(t.name==='project_instructions')return t.args?.source==='task-admission'||p==='.'||targets.has(p)
-    if(t.name==='read_file')return targets.has(p)
+    if(t.name==='read_file'||t.name==='read_document')return targets.has(p)
     // Listing a target's directory is preparatory, unlike a separate write,
     // terminal command or read of another file.
     if(t.name==='list_files')return p==='.'||!p||[...targets].some(f=>f.startsWith(p+'/'))

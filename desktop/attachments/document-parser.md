@@ -1,8 +1,9 @@
 # P68.2 local document engine
 
 Entry point: main-process-only `inspectDocumentIsolated({name,bytes},{workerPath,signal})`
-from `document-client.mjs`. The caller admits a user-selected byte array and
-valid basename, then persists only the returned extraction. No caller-supplied
+from `document-client.mjs`. The caller admits a user-selected byte array or
+a verified current-workspace byte snapshot with a valid basename. Only
+the bounded text extraction can be used by the current model. No caller-supplied
 filesystem path or URL. `workerPath` must be the application's trusted absolute
 `document-worker.cjs`, not renderer input. Each request forks a single-use Electron
 utility process with empty environment, isolated no-network Chromium session,
@@ -11,7 +12,7 @@ and parent-side 384 MiB RSS sampling every 200 ms. At most two are admitted
 concurrently. OS/native allocation and same-user processes are outside the
 client's hard isolation guarantees; RSS observation is best-effort, not an OS
 sandbox/quota. On cancellation, timeout, invalid result or process exit, the
-parent kills the utility and never dispatches a model request. The parser never
+parent kills the utility and transfers no successful extraction. The parser never
 calls a renderer, Gemini/vision/OCR, PDF page renderer, shell, or browser.
 
 ## Extraction and limits
@@ -41,9 +42,14 @@ calls a renderer, Gemini/vision/OCR, PDF page renderer, shell, or browser.
   XLSX: workbook order, text/shared-string and numeric/cached cell values,
   literal formula text (never recalculated), row/cell labels; no formatting
   or graph extraction. Dates and cached formulas may differ from the live app.
-- No source document bytes, input paths or model credentials are logged or
-  written into temporary parser files. Source/metadata cleanup and encrypted
-  references are the main process's responsibilities.
+- Legacy DOC/XLS/PPT (97–2003/BIFF8), RTF and ODT/ODS/ODP use bounded,
+  read-only subsets without new runtime dependencies or external application
+  conversion. See [format capabilities and limitations](document-common-formats.md).
+  Unsupported, encrypted, active-content or ambiguous legacy structures fail closed.
+- The utility receives no source path or model credentials and writes no source
+  bytes into temporary parser files. The host's operation journal may record the
+  authorized document path and outcome, but not the raw extracted tool result.
+  Source/metadata cleanup and encrypted references remain host responsibilities.
 
 ## Windows local references (0.32.0 candidate)
 
@@ -61,7 +67,7 @@ not establish that authority.
 - Documents within 16 MiB use the existing bounded extractor when the 32 MiB
   inline budget allows. Larger documents (up to **512 MiB** each), files that
   don't fit the remaining inline budget, unknown formats (including SVG, HEIC,
-  GIF, DOC or BIN) and **known formats rejected by the bounded parser** are
+  GIF, unsupported Office variants or BIN) and **known formats rejected by the bounded parser** are
   retained as local references when native selection and identity checks pass.
   A clipboard blob with no local backing cannot use this fallback. Storage
   errors, account changes and failed commits are not retried as references.
@@ -78,9 +84,10 @@ not establish that authority.
   and length (4–8192 bytes). Follow its `nextOffset` for subsequent chunks.
   Its cumulative reply budget is limited to 24 KiB and eight attempts, shared
   with the original document turn's 30,000-character / 90,000-byte ceiling.
-  Referenced PDF/Office and unknown binaries are **not automatically parsed**;
-  the model may use preexisting separately authorized local tools to parse
-  the file. Attachment selection itself never grants shell execution or writes.
+  Referenced PDF/Office and unknown binaries are **not automatically parsed**.
+  A currently authorized workspace path can be read through the bounded
+  read_document tool if the supported format and file size permit it. Attachment
+  selection itself never grants shell execution, external file scope or writes.
   SVG and unknown media are neither rendered nor run. Non-UTF-8 selected text
   remains a reference even when its builtin chunk preview cannot decode it.
 - Do not confuse these private local-document controls with a model provider's

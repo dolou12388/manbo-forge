@@ -132,7 +132,7 @@ function Approval({a,run,permission,later,inline=false,origin}){
   </article></div>
 }
 const interactionLabels={browser_open:'打开网页',browser_read:'读取网页',browser_follow:'访问链接',browser_screenshot:'截取网页画面',browser_click_at:'按坐标点击网页',browser_request_takeover:'请求手动接管',browser_click:'点击网页控件',browser_type:'向网页输入',browser_select:'选择网页选项',browser_scroll:'滚动网页',browser_key:'网页按键',browser_back:'网页后退',browser_forward:'网页前进',browser_reload:'刷新网页',browser_tab:'管理浏览器标签页',browser_tabs:'列出浏览器标签页',browser_new_tab:'新建浏览器标签页',browser_switch_tab:'切换浏览器标签页',browser_close_tab:'关闭浏览器标签页',computer_observe:'读取窗口控件',computer_click:'点击窗口控件',computer_type:'向窗口输入',computer_scroll:'滚动窗口'}
-const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',read_attached_document:'读取附件',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
+const labels={...interactionLabels,github_lookup:'GitHub 检索',web_search:'网页搜索',delegate_tasks:'分配子任务',delegate_graph:'依赖调度',list_mcp_tools:'MCP 目录',call_mcp_tool:'MCP 调用',list_files:'列出目录',read_file:'读取',read_document:'读取文档',read_attached_document:'读取附件',search_files:'搜索',write_file:'写入',edit_file:'精准编辑',apply_patch:'多文件补丁',git_diff:'Git Diff',run_terminal:'终端',list_skills:'列出技能',load_skill:'加载技能',read_skill_resource:'读取技能资源',project_instructions:'项目指令'}
 
 function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false,onExpand,verbose=false}){
   const change=changes.find(c=>c.id===t.changeId)
@@ -407,7 +407,7 @@ function RenameDialog({target,run,close}){
       <footer><button type="button" onClick={close}>取消</button><button id="rename-save" type="submit" className="primary" disabled={!value.trim()||saving}>{saving?'保存中…':'保存'}</button></footer>
     </form></article></dialog>
 }
-function ContextMenu({target,run,rename,remove,deleteReason,close}){
+function ContextMenu({target,run,rename,remove,deleteReason,locked,close}){
   const project=target.kind==='project'
   const handoff=action=>{const {trigger,...item}=target;trigger.focus({preventScroll:true});close();action(item)}
   function change(type,value){
@@ -422,10 +422,11 @@ function ContextMenu({target,run,rename,remove,deleteReason,close}){
       })
     })
   }
-  return <NavigationMenu className="side-context" trigger={target.trigger} close={close} aria-label={project?'项目操作':'会话操作'} style={{left:target.x,top:target.y}}>
-    {!target.archived&&<button data-action="rename" role="menuitem" onClick={()=>handoff(rename)}><Pencil/>重命名</button>}
+  return <NavigationMenu className={'side-context'+(project?' project-context':'')} trigger={target.trigger} close={close} aria-label={project?'项目操作':'会话操作'} style={{left:target.x,top:target.y}}>
+    {!target.archived&&<button data-action="rename" role="menuitem" disabled={locked} onClick={()=>handoff(rename)}><Pencil/>重命名</button>}
+    {project&&!target.archived&&<button data-action="open-directory" role="menuitem" onClick={()=>change('openProjectDirectory',{id:target.id,scope:target.scope})}><FolderOpen/>在资源管理器中打开</button>}
     {!project&&!target.archived&&<button data-action="pin" role="menuitem" onClick={()=>change('pinSession',target.id)}><Pin/>{target.pinned?'取消置顶':'置顶'}</button>}
-    <button data-action={target.archived?'restore':'archive'} role="menuitem" onClick={()=>change(project?'archiveProject':'archiveSession',{id:target.id,archived:!target.archived})}>
+    <button data-action={target.archived?'restore':'archive'} role="menuitem" disabled={locked} onClick={()=>change(project?'archiveProject':'archiveSession',{id:target.id,archived:!target.archived})}>
       {target.archived?<ArchiveRestore/>:<Archive/>}{target.archived?'恢复':'归档'}
     </button>
     {!project&&<button data-action="delete" role="menuitem" className="context-danger" disabled={!!deleteReason} title={deleteReason||'永久删除会话'} onClick={()=>handoff(remove)}><Trash2/>删除</button>}
@@ -435,7 +436,7 @@ function ContextMenu({target,run,rename,remove,deleteReason,close}){
 function SidebarMenuButton({kind,item,name,locked,menu,showMenu}){
   const isProject=kind==='project'
   return <button className="context-trigger icon-btn" aria-label={name+'的操作'} aria-haspopup="menu" aria-expanded={menu?.kind===kind&&menu.id===item.id}
-    {...(isProject?{'data-project-menu':item.id}:{'data-session-menu':item.id})} disabled={locked} title="更多操作" onClick={e=>showMenu(kind,item,name,e)}><MoreHorizontal/></button>
+    {...(isProject?{'data-project-menu':item.id}:{'data-session-menu':item.id})} disabled={locked&&!isProject} title="更多操作" onClick={e=>showMenu(kind,item,name,e)}><MoreHorizontal/></button>
 }
 function SidebarChatRow({chat,indent=false,archived=false,s,view,state,run,locked,menu,showMenu}){
   const current=chat.id===s.id&&!archived&&!view
@@ -461,9 +462,14 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
   const projectMap=new Map(projects.map(p=>[p.id,p]))
   const activeProjects=projects.filter(p=>!p.archived)
   const general=sessions.filter(x=>(!x.projectId||x.automatic)&&!x.pinned&&!x.archived&&matches(x))
-  function showMenu(kind,item,name,e){
-    const trigger=e.currentTarget,rect=trigger.getBoundingClientRect()
-    setMenu(prev=>prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,pinned:item.pinned,archived:!!item.archived,trigger,x:Math.max(8,rect.right-142),y:Math.max(44,Math.min(rect.bottom+3,window.innerHeight-(kind==='session'?(item.archived?92:172):(item.archived?54:102))))})
+  function showMenu(kind,item,name,e,context=false){
+    if(context){e.preventDefault();e.stopPropagation()}
+    const trigger=context?e.currentTarget.querySelector('[data-project-toggle]'):e.currentTarget
+    if(!trigger)return
+    const rect=trigger.getBoundingClientRect(),project=kind==='project',width=project?180:142
+    const atPointer=context&&e.type==='contextmenu'&&(e.clientX!==0||e.clientY!==0)
+    const x=atPointer?e.clientX:context?rect.left:rect.right-width,y=atPointer?e.clientY:rect.bottom+3
+    setMenu(prev=>!context&&prev?.kind===kind&&prev.id===item.id?null:{kind,id:item.id,name,scope:state.rendererScope,pinned:item.pinned,archived:!!item.archived,trigger,x:Math.max(8,Math.min(x,window.innerWidth-width-8)),y:Math.max(44,Math.min(y,window.innerHeight-(project?134:(item.archived?92:172))))})
   }
   const rowProps={s,view,state,run,locked,menu,showMenu}
   return <aside className="side" aria-label="项目与会话">
@@ -488,7 +494,9 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
         if(q&&!projectMatches(p)&&!filtered.length)return null
         const expanded=q?true:!p.collapsed
         return <div className="project-group" key={p.id}>
-          <div className={'nav-row project-row'+(s.projectId===p.id?' active-project':'')}>
+          <div className={'nav-row project-row'+(s.projectId===p.id?' active-project':'')}
+            onContextMenu={e=>showMenu('project',p,p.name,e,true)}
+            onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10')showMenu('project',p,p.name,e,true)}}>
             <button className="nav-label project-toggle" data-project-toggle={p.id} aria-expanded={expanded} title={p.root} disabled={!!q} onClick={()=>!q&&run('toggleProject',p.id)}>
               <ChevronRight className={expanded?'expanded':''}/><Folder/><span>{p.name||'项目'}</span></button>
             <button className="icon-btn project-new" data-project-new={p.id} aria-label={'在'+p.name+'中新建会话'} title="在此项目中新建会话" onClick={()=>{run('projectNew',p.id)}}><Plus/></button>
@@ -502,7 +510,7 @@ function Sidebar({state,s,run,locked,onRename,onDelete,navigate,onClose,openTask
       {q&&!general.length&&!activeProjects.some(p=>projectMatches(p)||sessions.some(c=>c.projectId===p.id&&!c.archived&&matches(c)))&&<p className="search-empty">没有匹配的项目或会话</p>}
     </nav>
     <RailResize/>
-    {menu&&<ContextMenu key={menu.kind+':'+menu.id} target={menu} run={run} rename={onRename} remove={onDelete} deleteReason={localDeleteBusy?'请等待正在提交的任务或附件处理完成。':sessionDeletionPlan(state,{id:menu.id}).reason} close={()=>setMenu(null)}/>}
+    {menu&&<ContextMenu key={menu.kind+':'+menu.id} target={menu} run={run} locked={locked} rename={onRename} remove={onDelete} deleteReason={localDeleteBusy?'请等待正在提交的任务或附件处理完成。':sessionDeletionPlan(state,{id:menu.id}).reason} close={()=>setMenu(null)}/>}
     <AccountMenu state={state} locked={!!state.tasks.length} navigate={navigate} run={run}/>
   </aside>
 }
@@ -792,7 +800,7 @@ function Desktop({state,run}){
   const version=useRef(new Map()),sendLocks=useRef(new Set())
   const draft=v=>{if(s){version.current.set(s.id,(version.current.get(s.id)||0)+1);setDrafts(d=>({...d,[s.id]:v}))}}
   const input=useRef()
-  const {feed,follow,indices,first,earlier,scrollHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0)
+  const {feed,follow,indices,first,earlier,scrollHistory,wheelHistory,pointerHistory,jumpReply,gap,space}=useThreadWindow(s?.id,s?.messages?.length||0)
   const referenceDraft=useReferenceDraft(state,s)
   const replyDraft=useReplyDraft(state,s)
   const picker=usePromptPicker({state,session:s,text,input,draft,referenceDraft,enabled:!!s&&!snapshotOpen&&!view&&!page&&!taskTab&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval&&!(narrow&&!collapsed)&&!(showDock&&viewportWidth<1000)})
@@ -973,7 +981,7 @@ function Desktop({state,run}){
       {state.warning&&<div className="top-warning"><AlertCircle/>{state.warning}</div>}
       <div className={'conversation-stage'+(drop.over?' mf-drop-active':'')} key={s.id} data-drop-session={s.id} {...drop.props}>
         {drop.over&&<div className="mf-drop-overlay" role="status"><Paperclip/>松开添加附件</div>}
-        <section className="feed" ref={feed} onScroll={scrollHistory}>
+        <section className="feed" ref={feed} onScroll={scrollHistory} onWheelCapture={wheelHistory} onPointerDownCapture={pointerHistory}>
         {newConversation?<div className="welcome"><h1>{project?'在'+project.name+'中开始':'有什么想一起做的？'}</h1>
           {/* Keep the centered composer still when starter suggestions leave the tab order. */}
           {s.root&&<div className="welcome-suggestions" aria-hidden={text?true:undefined} style={text?{visibility:'hidden'}:undefined}>{[[BookOpen,'了解项目','请阅读当前工作空间，概括项目结构、技术栈和启动方式。'],[CodeXml,'审查代码','请审查项目中潜在的问题，按严重程度列出文件位置和建议。'],[Files,'整理文档','请阅读项目文档，提出整理方案，先不要改动文件。']].map(([Icon,label,prompt])=>

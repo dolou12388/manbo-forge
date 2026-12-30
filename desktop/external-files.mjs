@@ -50,7 +50,7 @@ function parents(drive,absolute,includeLeaf){
 export function fileTargets(name,args){
   if(name==='run_terminal')return absoluteFileName(args?.cwd)?[args.cwd]:[]
   if(name==='apply_patch')return Array.isArray(args?.edits)?args.edits.map(e=>e?.path):[]
-  if(['list_files','read_file','write_file','edit_file','search_files','project_instructions'].includes(name))return [args?.path??'.']
+  if(['list_files','read_file','read_document','write_file','edit_file','search_files','project_instructions'].includes(name))return [args?.path??'.']
   return []
 }
 export function openFileAccess(workspace,names,alive,saved=undefined,scope=undefined){

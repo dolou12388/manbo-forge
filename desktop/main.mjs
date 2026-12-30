@@ -10,6 +10,7 @@ import {createImageBroker,imageScope,imageRefs,recoverImageScopes} from './image
 import {DocumentVault,validateDocumentTurn} from './document-vault.mjs'
 import {createDocumentBroker,documentScope,recoverDocumentScopes} from './document-broker.mjs'
 import {attachedDocumentTool,attachedReadIds,createAttachedDocumentReader} from './attached-document-reader.mjs'
+import {workspaceDocumentTool,createWorkspaceDocumentReader} from './workspace-document-reader.mjs'
 import {sessionDeletionView,deleteSessionsLocally,reclaimDeletedSessionScopes} from './session-deletion.mjs'
 import {attachmentTurn,privateDocumentTasks,recoverAttachmentDrafts} from './document-input-policy.mjs'
 import {inspectDocumentIsolated} from './attachments/document-client.mjs'
@@ -46,6 +47,7 @@ import {externalGuide} from './external-guidance.mjs'
 import {storeChange,matchingChange,summarizeChange} from './change-state.mjs'
 import {defaultBase,planChat,materializeChat,discardPlan} from './chat-directory.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
+import {openProjectDirectory} from './project-explorer.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
 import {captureVerificationIntent} from './verification-intent.mjs'
 import {manualTurnReason,attachmentInspection,permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
@@ -1299,13 +1301,14 @@ async function processTool(j,msg){
       j.scheduleIssue='scope-invalid';send('账号或工作区范围已变化，未执行。');requestStop(j,'定时任务授权范围已变化');return
     }
   }
-  const interactiveTool=interactionNames.includes(msg.name),attachedRead=msg.name===attachedDocumentTool
+  const interactiveTool=interactionNames.includes(msg.name),attachedRead=msg.name===attachedDocumentTool,workspaceDocumentRead=msg.name===workspaceDocumentTool
+  if(workspaceDocumentRead&&!j.workspaceReader?.current()){send('本轮没有有效的工作区文档读取授权。');return}
   if(attachedRead&&(!j.attachedReader?.ids.length||!j.attachedReader.current())){send('本轮没有可用的文本附件读取授权，请重新添加文件后发送。');return}
   if(!Number.isSafeInteger(msg.id)||(msg.name!=='manbo_image'&&!attachedRead&&!interactiveTool&&!searchNames.includes(msg.name)&&!(['delegate_tasks','delegate_graph'].includes(msg.name)&&j.delegate&&(msg.name==='delegate_graph')===!!j.graphMode)&&!toolNames.includes(msg.name)&&!guidanceTools.includes(msg.name)&&!mcpNames.includes(msg.name))||
     !msg.args||typeof msg.args!=='object'||Array.isArray(msg.args)||Buffer.byteLength(JSON.stringify(msg.args))>256*1024){
     send('工具请求格式无效，未执行。');return
   }
-  if((j.imageTurn||j.documentTurn)&&searchNames.includes(msg.name)){send('带附件的回合不能将附件内容发送到搜索引擎；请另起纯文字查询。不要重试。');return}
+  if((j.imageTurn||j.documentTurn||j.workspaceDocumentRead)&&searchNames.includes(msg.name)){send('带附件的回合不能将附件内容发送到搜索引擎；请另起纯文字查询。不要重试。');return}
   if(j.referenceTurn&&searchNames.includes(msg.name)){send('带项目或工具引用的回合不会将引用信息发送到外部搜索引擎；请另起纯文字查询。不要重试。');return}
   if(j.replyTurn&&searchNames.includes(msg.name)){send('回复历史消息的回合不向外部搜索引擎传送引用内容；如需公开查询，请另起纯文字请求。不要重试。');return}
   if(j.memoryRefs?.length&&searchNames.includes(msg.name)){send('本轮引用项目记忆，不会将其内容传给外部搜索引擎。请用户另起公开关键词查询；不要重试或换源。');return}
@@ -1313,7 +1316,7 @@ async function processTool(j,msg){
   if(prior){
     // A duplicate broker message is never an instruction to run a side
     // effect again. Only return the saved result of this same call.
-    if(attachedRead)send('重复附件读取调用已阻止，请使用已有结果。')
+    if(attachedRead||workspaceDocumentRead)send('重复文档读取调用已阻止，请使用已有结果。')
     else if(prior.output!==undefined&&prior.phase!=='executing')send(prior.output)
     else send('重复工具调用被阻止，请勿重试。')
     return
@@ -1335,7 +1338,7 @@ async function processTool(j,msg){
   if(j.stopping||j.finalizing){item.phase='not_executed';item.status='未执行 · 已停止';await save();return}
   const controller=new AbortController(),toolSignal=AbortSignal.any([j.controller.signal,controller.signal])
   j.currentTool={item,controller}
-  let result,terminalExit,guidanceText='',approvedImage=null
+  let result,terminalExit,guidanceText='',approvedImage=null,documentTransfer
   try{
     // Do not let a model repackage a forbidden command as another shell
     // invocation or a file mutation in this turn. Review tools remain
@@ -1472,9 +1475,9 @@ async function processTool(j,msg){
         item.phase='not_executed';item.status='未执行 · 先核对项目说明'
       }else{
         let terminalProof=null,preparedOutputs=false
-        const beforeEffects=()=>{
+        const beforeEffects=({commit=true}={})=>{
           if(outside?outside.stillReviewed():j.guidance.stillReviewed(msg.name,msg.args)){
-            if(!preparedOutputs&&msg.name==='run_terminal'&&Array.isArray(msg.args.outputFiles)&&!j.graphMode&&!j.scheduleRun&&!j.recoveryRun&&msg.args.background!==true&&msg.args.dependsOnResult!==false){
+            if(commit&&!preparedOutputs&&msg.name==='run_terminal'&&Array.isArray(msg.args.outputFiles)&&!j.graphMode&&!j.scheduleRun&&!j.recoveryRun&&msg.args.background!==true&&msg.args.dependsOnResult!==false){
               preparedOutputs=true
               try{terminalProof=planCommandOutputs(db,j.session,msg.args.outputFiles,externalJobGuard(j,toolSignal).alive)}catch{/* Invalid declaration never expands file authority. */}
             }
@@ -1499,6 +1502,7 @@ async function processTool(j,msg){
         }else result=await execute(j.session.root,msg.name,msg.name==='run_terminal'?Object.fromEntries(Object.entries(msg.args).filter(([key])=>key!=='outputFiles')):msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
           verificationIntent:()=>!j.stopping&&!j.finalizing&&!manualTurnReason(j,permissionGrant)&&jobs.owns(j)&&permissionGrant&&j.verificationGrant===permissionGrant&&samePermissionScope(permissionGrant,j.permissionScope)&&samePermissionScope(validatedPermissionScope(j.session),permissionGrant)?j.verificationIntent:null,
           fileAccess,observedFiles:j.observedFiles??=new Map(),
+          ...(workspaceDocumentRead?{readDocument:async(args,signal,access)=>{const read=await j.workspaceReader.read(args,signal,access);documentTransfer=read.current;j.workspaceDocumentRead=true;return read.output}}:{}),
           checkpoint:receipt=>checkpointChange(j,item,receipt),beforeEffects,
           onOutput:text=>terminalProgress(j,item,text)
         })
@@ -1572,7 +1576,7 @@ async function processTool(j,msg){
   // Do not retain raw page content, window observations, inputs or URL in
   // the visible operation log. Native encrypted conversation has approved
   // model context, while the local logs contain only action/outcome.
-  item.output=attachedRead&&item.phase==='completed'?'已读取用户选择的文件分块；原文仅提供给本轮模型，不写入操作记录。':searchNames.includes(msg.name)&&item.phase==='completed'?(item.status==='未找到匹配结果'?'未找到匹配结果，未登记来源。':'公开检索已返回；可核对的材料见本轮来源。'):interactiveTool?(item.phase==='completed'?'交互已完成，已批准的结果提供给当前模型；详细内容不写入操作记录。':item.phase==='not_executed'?'交互未执行。':'交互失败或结果未知，请核对，不要自动重试。'):modelResult
+  item.output=workspaceDocumentRead&&item.phase==='completed'?'已提取本地文档文字；原文仅供本轮模型，不写入操作记录。':attachedRead&&item.phase==='completed'?'已读取用户选择的文件分块；原文仅提供给本轮模型，不写入操作记录。':searchNames.includes(msg.name)&&item.phase==='completed'?(item.status==='未找到匹配结果'?'未找到匹配结果，未登记来源。':'公开检索已返回；可核对的材料见本轮来源。'):interactiveTool?(item.phase==='completed'?'交互已完成，已批准的结果提供给当前模型；详细内容不写入操作记录。':item.phase==='not_executed'?'交互未执行。':'交互失败或结果未知，请核对，不要自动重试。'):modelResult
   // Commit the broker outcome before it can influence another model
   // step. If the save fails after an operation, stop; do not replay it.
   item.durationMs=Math.max(0,Math.round(performance.now()-toolStarted))
@@ -1580,7 +1584,7 @@ async function processTool(j,msg){
     requestStop(j,'操作可能已经执行，但结果保存失败；请核对工作区')
     return
   }
-  if(attachedRead&&item.phase==='completed'&&!j.attachedReader.current()){
+  if(item.phase==='completed'&&(attachedRead&&!j.attachedReader.current()||workspaceDocumentRead&&documentTransfer&&!documentTransfer())){
     item.status='已取消 · 未传递';item.output='本轮读取归属已变化，未传递文件内容。'
     if(!await toolLedger.outcome(item)){requestStop(j,'操作记录保存失败');return}
     update()
@@ -1740,14 +1744,14 @@ async function runManagedTerminal(j,item,args,source,signal,depends=false,before
         try{sendRuntime(j.runtime,{type:'terminalWait',runId:j.runId,id:item.callId,seconds:args.timeoutSeconds})}catch{row.submitted=false;throw Error('原会话不可用，未执行')}
       }
       entered=true;treeSettled=false
-      outcome=await plan.run(ctrl.controller.signal,{beforeEffects:()=>{
+      outcome=await plan.run(ctrl.controller.signal,{beforeEffects:admission=>{
         // An explicitly backgrounded, manually approved command can stay
         // valid when the user switches chats. Automatic full access must
         // retain its original scoped grant and epoch through native READY.
         if(!now(!source)||ctrl.controller.signal.aborted||!backgroundPass(entry)||item.approvals?.at(-1)!==approval||approval.decision!=='allowed'||
           approval.method==='full'&&(permissionGrant!==grant||permissionEpoch!==epoch||!approvalPolicy(j,approvedInfo).auto))
           return {reasonCode:'scope-changed',detail:'审批范围已变化，未执行命令'}
-        return beforeEffects?beforeEffects():true
+        return beforeEffects?beforeEffects(admission):true
       },
         onLaunched:()=>{entry.launched=true;ctrl.startSuggestion();if(source)launched({detached:true});update()},
         onOutput:(text,cut=false)=>{
@@ -2127,7 +2131,7 @@ async function endJob(j,msg){
   }
   j.controller.abort();cancelApproval(j)
   if(outcome!=='succeeded'||!checkpoint||j.runtime.closed||quitting){if(db.active===j.id)clearPermission();retireRuntime(j.runtime)}
-  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||j.referenceTurn||j.replyTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
+  else if(j.screenshotUsed||j.imageTurn||j.documentTurn||j.workspaceDocumentRead||j.referenceTurn||j.replyTurn||compactionAttempt)retireRuntime(j.runtime) // private per-turn data limited to this host
   else if(finished&&committed)armIdleRuntime(j.runtime)
   update()
   if(finished&&j.scheduleRun)scheduleNotify(committed?scheduleOutcome:'interrupted')
@@ -2581,6 +2585,18 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     !interactionAdmission.browserVision&&!interactionAdmission.computer&&!studioAdmission&&!memory.context&&
     !contexts.length&&!resumeAction&&!editAdmission
   const j=jobs.add({id:s.id,runId,session:s,contextRecoveryAllowed,recoveryProfile:db.profile,recoveryKey:keyProfile(db.key),terminalCapable:!!s.root&&!scheduledRun&&!advanced&&!team&&!auto&&!resumeAction&&!s.recovery?.length,referenceTurn:!!referenceTurn,replyTurn:!!replyTurn,imageTurn:!!imageTurn,imageRefs:imageTurn?.refs,documentTurn:!!documentTurn,documentRefs:documentTurn?.refs,mcp:scheduledRun?new MCP():mcp,runtime:r,scheduleRun:scheduledRun,contextPolicy,priorSkillPrefs:priorPrefs,memoryRefs:memory.refs,answer,secrets,researchBinding:runtimeBinding(s),researchPrompt:text,researchRequested:publicProjectInvestigation(text),recoveryRun:!!s.recovery?.length,permissionScope:scheduledRun?null:validatedPermissionScope(s),controller:new AbortController(),queue:Promise.resolve(),calls:new Map(),guidance,interaction:interactionAdmission})
+  // A newly requested foreground read is safe even when a separate prior
+  // interrupted task still has recovery receipts. Do not inherit managed
+  // terminal/side-effect capability, resume or external-path authority.
+  if(s.root&&!scheduledRun&&!advanced&&!team&&!auto&&!resumeAction){
+    const root=s.root,model=s.model,scope=runtimeBinding(s)
+    const valid=()=>!quitting&&!installHandoff&&jobs.owns(j)&&!j.stopping&&!j.finalizing&&!j.controller.signal.aborted&&
+      !deletionInProgress&&!retractionInProgress&&db.active===s.id&&db.key&&db.profile===j.recoveryProfile&&keyProfile(db.key)===j.recoveryKey&&
+      db.sessions.includes(s)&&!s.archived&&!projectFor(db,s)?.archived&&s.root===root&&s.model===model&&scope===runtimeBinding(s)&&s.messages.includes(answer)
+    j.workspaceReader=createWorkspaceDocumentReader({workspace:root,valid,roots:protectedExternalRoots,
+      initialDocumentContext:documentTurn?JSON.stringify(redactValue(documentTurn.content,secrets)):'',
+      parse:(input,signal)=>inspectDocumentIsolated(input,{owned:true,signal,workerPath:path.join(app.getAppPath(),'document-worker.cjs')}),redact:value=>redactString(value,j.secrets)})
+  }
   if(!scheduledRun&&!advanced&&!resumeAction&&!j.recoveryRun&&documentTurn&&attachedReadIds(documentTurn.refs).length){
     const scope=documentScope(db.profile,s),model=s.model
     const valid=()=>!quitting&&!installHandoff&&jobs.owns(j)&&!j.stopping&&!j.finalizing&&!j.controller.signal.aborted&&
@@ -2725,7 +2741,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
     if(studioAdmission&&studioEnabled()&&studioEpoch===studioAdmission.epoch&&db.active===s.id&&studioAdmission.bind===auditMedia()+'#'+mediaEpoch){
       j.studioRefs=studioAdmission.refs;j.studioBind=studioAdmission.bind;j.studioEpoch=studioEpoch
     }
-    sendRuntime(r,{type:'run',contextRecoveryAllowed,allowModelTimeoutRetry,...(!scheduledRun?{studioStatuses:studioContext(db,s),terminalStatuses:terminalContext(db,s),terminalCapable:j.terminalCapable}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),...(j.attachedReader?.ids.length?{attachmentReadIds:j.attachedReader.ids}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
+    sendRuntime(r,{type:'run',contextRecoveryAllowed,allowModelTimeoutRetry,...(!scheduledRun?{studioStatuses:studioContext(db,s),terminalStatuses:terminalContext(db,s),terminalCapable:j.terminalCapable,workspaceDocumentCapable:!!j.workspaceReader}:{}),...(j.studioBind?{studioReferences:j.studioRefs.map(({label,name})=>({label,name}))}:{}),...(scheduledRun?{scheduled:true,...(!scheduledRun.syntheticClock?{scheduleClaimAt:scheduledRun.startedAt,scheduleDeadline:scheduledRun.deadline}:{})}:{}),...(imageTurn?{userImages:imageTurn.pixels}:{}),...(documentTurn?{userDocuments:redactValue(documentTurn.content,secrets)}:{}),...(j.attachedReader?.ids.length?{attachmentReadIds:j.attachedReader.ids}:{}),autoLimit:advanced?undefined:auto?.limit,...(auto?.mode==='roster'?{rosterIds:auto.profiles.map(p=>p.id),peerCollaboration:!!auto.peerCollaboration}:{}),...(advanced?{teamBudget:advancedBudget.leader,...(auto.resume?{graphResume:true}:{graphLimit:6,rosterIds:auto.profiles.map(p=>p.id)})}:{}),runId,localId:s.id,key:db.key,model:s.model,text,workspace:!!s.root,directory:r.location,interactionBrowser:interactionAdmission.browser,browserVision:interactionAdmission.browserVision,interactionComputer:interactionAdmission.computer,
       ...(reasoningEffort!==undefined?{reasoningEffort}:{}),snapshot:r.initialized?null:snapshot,contexts,guidanceContexts:[...prepared.contexts,...rosterRefs],skillCount:prepared.availableCount,contextPolicy,...(memory.context?{memoryContext:memory.context}:{}),...(referenceTurn?{referenceContext:referenceTurn.context}:{}),...(replyTurn?{replyContext:replyTurn.context}:{})})
     if(imageTurn)imageTurn.pixels=null
     if(documentTurn)documentTurn.content=null
@@ -3073,6 +3089,7 @@ async function action(type,value){
   if(type==='permission'&&value==='default'){cancelBackground(e=>e.s.id===db.active,'本会话权限已收回');suppressBackground(active(),'本会话权限已收回');await downgradePermission();return}
   if(type==='globalPermission'&&value==='default'){cancelBackground(()=>true,'全局权限已收回');for(const s of db.sessions)suppressBackground(s,'全局权限已收回');await changeGlobalPermission('default');return}
   if(changing)throw Error('请等待当前操作完成')
+  if(type==='openProjectDirectory')return openProjectDirectory(db,rendererScope,value,directory=>shell.openPath(directory))
   changing=true
   try{
     if(jobs.size&&type.startsWith('interaction'))throw Error('请先结束运行中的任务，再修改浏览器与电脑授权')

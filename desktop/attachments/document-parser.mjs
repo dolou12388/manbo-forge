@@ -2,7 +2,13 @@ import {validateDocumentInput,validateDocumentOutput,DocumentResult,documentLimi
 import {decodeDocumentText} from './document-xml.mjs'
 import {inspectOffice} from './document-office.mjs'
 import {inspectPdf} from './document-pdf.mjs'
-export {documentKind,documentLimits,documentTextExtensions,validateDocumentInput,validateDocumentOutput} from './document-limits.mjs'
+import {readLegacyCfb} from './document-cfb.mjs'
+import {inspectLegacyDoc} from './document-legacy-doc.mjs'
+import {inspectLegacyPpt} from './document-legacy-ppt.mjs'
+import {inspectLegacyXls} from './document-legacy-xls.mjs'
+import {inspectRtf} from './document-rtf.mjs'
+import {inspectOdf} from './document-odf.mjs'
+export {documentKind,documentLimits,documentTextExtensions,documentStructuredExtensions,validateDocumentInput,validateDocumentOutput} from './document-limits.mjs'
 export async function inspectDocument(input){
   const kind=validateDocumentInput(input),bytes=Buffer.from(input.bytes)
   let result
@@ -27,6 +33,11 @@ export async function inspectDocument(input){
     r.warn('内容按纯文字读取：未执行代码、公式、脚本或外部链接。')
     result=r.result()
   }else if(kind==='pdf')result=await inspectPdf(bytes)
+  else if(kind==='doc')result=inspectLegacyDoc(readLegacyCfb(kind,bytes))
+  else if(kind==='ppt')result=inspectLegacyPpt(readLegacyCfb(kind,bytes))
+  else if(kind==='xls')result=inspectLegacyXls(readLegacyCfb(kind,bytes))
+  else if(kind==='rtf')result=inspectRtf(bytes)
+  else if(['odt','ods','odp'].includes(kind))result=inspectOdf(kind,bytes)
   else result=inspectOffice(kind,bytes)
   return validateDocumentOutput(result)
 }

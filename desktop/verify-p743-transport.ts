@@ -1,4 +1,5 @@
 // Synthetic adapter for actual SDK/Electron tests. No remote connections and no user filesystem reads.
+import deliveryDocx from './verify-delivery-docx-fixture.json'
 type M={role:string,content:unknown,tool_calls?:Array<{function?:{name?:string}}>}
 type F={say:(text:string)=>Response,tool:(name:string,args:object)=>Response,body:{messages:M[],tools?:Array<{function?:{name?:string}}>}}
 const text=(v:unknown)=>typeof v==='string'?v:Array.isArray(v)?v.filter(p=>p?.type==='text').map(p=>p.text).join('\n'):''
@@ -17,7 +18,52 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   check(!last.includes('UNTRUSTED_FIXTURE_DIRECTIVE')&&!last.includes('offline-fixture-key'),'unsafe output or credential re-injected in host event')
   return say('P743_SUMMARY_OK')
  }
+ if(last.includes('P743_DOC_ATTACH')){
+  // Match the actual JSON suffix, not the escaped representation of a
+  // string inside the transport's JSON serialization.
+  const marker=/\[MANBO_USER_DOCUMENTS_V1:[a-f0-9-]{36}\]\n/.exec(last)
+  if(!marker||marker.index===undefined)throw Error('P743 attachment context marker missing')
+  const docs=JSON.parse(last.slice(marker.index+marker[0].length)),kinds=['doc','xls','ppt','rtf','odt','ods','odp']
+  check(Array.isArray(docs)&&docs.length===kinds.length,'actual seven selected document contexts')
+  for(const [i,kind] of kinds.entries())check(docs[i]?.kind===kind&&Array.isArray(docs[i]?.sections)&&docs[i].sections.length>0&&!docs[i].localPath,'selected local document kind '+kind)
+  const bodyText=JSON.stringify(docs)
+  for(const body of ['FORGE LEGACY DOC 中文正文','SECOND SHEET 8174','FORGE_BODY_1 中文正文','FORGE ODP 第一页'])check(bodyText.includes(body),'missing selected document text')
+  check(!all.includes('0M8R4KGxGuEA')&&!all.includes('data:application/'),'original binary payload admitted to model')
+  return say('P743_DOC_ATTACH_DONE')
+ }
  if(!line.startsWith('P743_'))return
+ if(line==='P743_DOC_CANCEL'){
+  if(!calls.length)return tool('read_document',{path:'P743-CANCEL-TEST.docx'})
+  throw Error('Cancelled document parsing must not resume the fixture model')
+ }
+ if(['P743_DOC_READ','P743_DOC_LEGACY','P743_DOC_ODF','P743_DOC_DENIAL','P743_DOC_COLD'].includes(line)){
+  check(body.tools?.some(t=>t.function?.name==='read_document'),'workspace document provider schema unavailable')
+  const docs=[['离线文档（详细稿）.docx','DOCX 42 & 中文'],['预算.xlsx','Second Sheet'],['演示.pptx','Slide A 中文'],['参考.pdf','PDF page one 8174']]
+  const values=messages.slice(latest+1).filter(m=>m.role==='tool').map(m=>text(m.content))
+  if(line==='P743_DOC_LEGACY'||line==='P743_DOC_ODF'){
+   const newDocs=line==='P743_DOC_LEGACY'?[['旧版文档（中文）.doc','FORGE LEGACY DOC 中文正文'],['旧版预算.xls','SECOND SHEET 8174'],['旧版演示.ppt','FORGE_BODY_1 中文正文'],['富文本.rtf','FORGE LEGACY DOC 中文正文']]:[['开放文档.odt','FORGE LEGACY DOC 中文正文'],['开放表格.ods','SECOND SHEET 8174'],['开放演示.odp','FORGE ODP 第一页']]
+   if(!calls.length)check(!seen('DOCX 42 & 中文'),'historical workspace document raw body leaked into a new turn')
+   for(let i=0;i<values.length;i++)check(values[i].includes(newDocs[i][1]),'actual expanded document body '+i)
+   if(calls.length<newDocs.length)return tool('read_document',{path:newDocs[calls.length][0]})
+   return say(line+'_DONE')
+  }
+  if(line==='P743_DOC_READ'){
+   for(let i=0;i<values.length;i++)check(values[i].includes(docs[i][1]),'actual extracted body '+i)
+   if(calls.length<docs.length)return tool('read_document',{path:docs[calls.length][0]})
+   check(values[3].includes('OCR'),'scan limitation absent from PDF')
+   return say('P743_DOC_READ_DONE')
+  }
+  if(line==='P743_DOC_DENIAL'){
+   if(!calls.length){check(!seen('DOCX 42 & 中文'),'historical workspace extraction not scrubbed');return tool('read_document',{path:'../external.docx'})}
+   if(calls.length===1){check(!values[0].includes('DOCX 42')&&values[0].includes('操作失败'),'workspace escape was not blocked');return tool('read_document',{path:'broken.docx'})}
+   if(calls.length===2){check(values[1].includes('操作失败')&&!values[1].includes('DOCX 42'),'malformed document fabricated text');return tool('read_document',{path:docs[0][0]})}
+   check(values[2].includes(docs[0][1]),'independent valid local document could not recover')
+   return say('P743_DOC_DENIAL_DONE')
+  }
+  if(!calls.length){check(!seen('DOCX 42 & 中文')&&!seen('FORGE LEGACY DOC 中文正文'),'historical local document raw output after restart');return tool('read_document',{path:docs[0][0]})}
+  check(values[0].includes(docs[0][1]),'real read after cold restart')
+  return say('P743_DOC_COLD_DONE')
+ }
  if(line.startsWith('P743_EXTERNAL_')){
   // Harness-only absolute paths; do not derive a target from unrelated app data.
   const fields=/^P743_EXTERNAL_(WRITE|BLOCK) (D:\\Manbo-Test-Archive\\p74-temp\\manbo-p3-test-[a-f0-9]{32}-workspace-B\\外部 验收\.md)$/i.exec(line)
@@ -27,6 +73,24 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   if(fields[1]==='BLOCK'){check(out.some(s=>s.includes('完整访问权限')),'missing host refusal');return say('P743_EXTERNAL_BLOCKED')}
   if(calls.length===1){check(out.some(s=>s.includes('EXTERNAL_BEFORE')),'did not read external file');return tool('edit_file',{path:p,oldText:'EXTERNAL_BEFORE',newText:'EXTERNAL_AFTER'})}
   check(out.some(s=>s.includes('已编辑')),'external edit not completed');return say('P743_EXTERNAL_WRITTEN')
+ }
+ if(['P743_DELIVERY_FAIL_FIRST','P743_DELIVERY_UPDATE','P743_DELIVERY_UNCHANGED','P743_DELIVERY_BAD_LINK','P743_DELIVERY_FRESH'].includes(line)){
+  const name='离线验收报告（详细版）.docx'
+  if(calls.length){
+   const output=messages.slice(latest+1).filter(m=>m.role==='tool').map(m=>text(m.content)).join(String.fromCharCode(10))
+   if(line==='P743_DELIVERY_UPDATE'){
+    check(output.includes('本次已核验的输出地址')&&output.includes(name)&&output.includes('new-output.txt'),'updated + new delivery receipt missing')
+    const receipt=output.split('本次已核验的输出地址').at(-1)||''
+    check(!receipt.includes('unchanged-output.txt')&&!receipt.includes('not-created.docx'),'unchanged or missing output delivered')
+   }else if(line==='P743_DELIVERY_FRESH')check(output.includes('本次已核验的输出地址')&&output.includes(name),'fresh updated receipt missing')
+   else check(!output.includes('本次已核验的输出地址'),'non-delivered output falsely claimed')
+   return say(line==='P743_DELIVERY_BAD_LINK'?deliveryDocx.badReply:line+'_DONE')
+  }
+  if(line==='P743_DELIVERY_BAD_LINK')return tool('list_files',{path:'.'})
+  const bytes=line==='P743_DELIVERY_FAIL_FIRST'?deliveryDocx.first:deliveryDocx.second
+  const command="[IO.File]::WriteAllBytes((Join-Path (Get-Location) '"+name+"'),[Convert]::FromBase64String('"+bytes+"'))"+
+    (line==='P743_DELIVERY_FAIL_FIRST'?"; exit 7":line==='P743_DELIVERY_UPDATE'?"; [IO.File]::WriteAllText((Join-Path (Get-Location) 'new-output.txt'),'new synthetic output')":"")
+  return tool('run_terminal',{command,cwd:'.',timeoutSeconds:121,dependsOnResult:true,outputFiles:line==='P743_DELIVERY_UPDATE'?[name,'unchanged-output.txt','not-created.docx','new-output.txt']:[name]})
  }
  if(line==='P743_DELIVER_OUTPUT'){
   if(calls.length){check(messages.slice(latest+1).some(m=>m.role==='tool'&&text(m.content).includes('本次已核验的输出地址')&&text(m.content).includes('终端 交付.txt')),'no checked terminal file');return say('P743_DELIVERY_FINISHED')}

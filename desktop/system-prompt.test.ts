@@ -17,6 +17,9 @@ describe('Forge-owned prompt layers',()=>{
    expect(actionPolicy).toContain('completed, uncertain, billable or deployment operations')
    expect(actionPolicy).toContain('Do not automatically resume after Stop')
    expect(deliveryPolicy).toContain('outputFiles')
+   expect(deliveryPolicy).toContain('Do not emit sandbox:')
+   expect(deliveryPolicy).toContain('unchanged pre-existing file')
+   expect(deliveryPolicy).toContain('confirmed host receipts')
  })
  test('scope-specific instructions never promise non-mounted capabilities',()=>{
    expect(stableSystemPolicy({type:'run'},new Set(['web_search'])).slice(2)).toEqual([actionPolicy])
@@ -30,4 +33,11 @@ describe('Forge-owned prompt layers',()=>{
      expect(stableSystemPolicy(mode,new Set(),true)).toEqual([guidancePolicy,commonPolicy])
    }
  })
+})
+
+test('workspace document policy is available only for the mounted direct read capability',()=>{
+  const mounted=new Set(['read_document'])
+  expect(stableSystemPolicy({type:'run'},mounted).join(' ')).toContain('use read_document before any terminal unpacking')
+  for(const mode of [{type:'compact'},{type:'run',assistant:true},{type:'run',scheduled:true},{type:'run',graphResume:true},{type:'run',backgroundEvent:{}}] as PromptMode[])
+    expect(stableSystemPolicy(mode,mounted).join(' ')).not.toContain('use read_document')
 })

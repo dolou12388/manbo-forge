@@ -29,5 +29,16 @@ fs.writeFileSync(wp,s.replace(anchor,gate))
 const mp=path.join(stage,'desktop','main.mjs'),main=fs.readFileSync(mp,'utf8').replaceAll('\r\n','\n')
 const routes="open:file=>shell.openPath(file),copy:file=>clipboard.writeText(file),reveal:file=>shell.showItemInFolder(file),\n      openWith:file=>{const b=win.getNativeWindowHandle(),hwnd=b.length>=8?b.readBigUInt64LE(0):BigInt(b.readUInt32LE(0));return windowsOpenWith(file,String(hwnd))}"
 assert.equal(main.split(routes).length,2,'ambiguous native delivery-test routes')
-const spy=(op,ret)=>"file=>{if(process.env.MANBO_V6_TEST_PHASE!=='p74-e2e-shell-full'||file!==store+'-workspace-B\\\\外部 验收.md')throw Error('outside delivery fixture');fs.appendFileSync(path.join(store+'-evidence','delivery-actions.jsonl'),JSON.stringify(["+JSON.stringify(op)+",file])+'\\n');return "+ret+"}"
+const fullSuffix=JSON.stringify('-workspace-B'+path.sep+'外部 验收.md'),deliverySuffix=JSON.stringify('-workspace'+path.sep+'离线验收报告（详细版）.docx')
+const spy=(op,ret)=>"file=>{const phase=process.env.MANBO_V6_TEST_PHASE,full=phase==='p74-e2e-shell-full'&&file===store+"+fullSuffix+",delivery=['p74-e2e-shell-delivery','p74-e2e-shell-delivery-reopen'].includes(phase)&&file===store+"+deliverySuffix+";if(!full&&!delivery)throw Error('outside delivery fixture');fs.appendFileSync(path.join(store+'-evidence','delivery-actions.jsonl'),JSON.stringify(["+JSON.stringify(op)+",file])+"+JSON.stringify(String.fromCharCode(10))+");return "+ret+"}"
 fs.writeFileSync(mp,main.replace(routes,['open:'+spy('open',"''"),'openWith:'+spy('openWith','{cancelled:true}'),"copy:()=>{throw Error('not fixture clipboard')}","reveal:()=>{throw Error('not fixture folder')}"].join(',')))
+
+// A single known synthetic file deliberately holds only the isolated parser
+// in this disposable test stage. The host records its actual PID so the real
+// renderer Stop can be asserted at the process boundary. No production hook.
+const dw=path.join(stage,'desktop','attachments','document-worker.mjs'),dc=path.join(stage,'desktop','attachments','document-client.mjs')
+const dws=fs.readFileSync(dw,'utf8'),dcs=fs.readFileSync(dc,'utf8')
+const parseAnchor='const value=await inspectDocument(input)',pidAnchor="child.once('message',m=>{"
+assert.equal(dws.split(parseAnchor).length,2);assert.equal(dcs.split(pidAnchor).length,2)
+fs.writeFileSync(dw,dws.replace(parseAnchor,"if(input.name==='P743-CANCEL-TEST.docx')await new Promise(r=>setTimeout(r,15000))\n    "+parseAnchor))
+fs.writeFileSync(dc,dcs.replace(pidAnchor,"if(name==='P743-CANCEL-TEST.docx')child.once('spawn',()=>{globalThis.__p743DocParsingPid=child.pid})\n        "+pidAnchor))

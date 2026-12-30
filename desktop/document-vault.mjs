@@ -2,12 +2,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {chooseReference,verifyReference,referenceLimits,referenceUnavailableNotice,referenceEncodingNotice} from './document-reference.mjs'
-import {referenceDocumentKind} from './attachments/document-limits.mjs'
+import {referenceDocumentKind,documentStructuredExtensions} from './attachments/document-limits.mjs'
 import {isLargeLocalImage} from './image-input.mjs'
 const largeImageNotice='文件超出直接视觉输入上限；仅提供本地路径，未验证图像内容、未解码或上传。可通过经批准的本地工具缩放、转换或分块处理。'
 
 export const DOCUMENT_LIMITS=Object.freeze({count:20,raw:16*1024*1024,referenceRaw:referenceLimits.bytes,chunk:referenceLimits.chunk,turnRaw:32*1024*1024,chars:65536,sections:128,encoded:128*1024,wireChars:30000})
-const L=DOCUMENT_LIMITS,idRE=/^[a-f0-9]{64}$/,kinds=new Set(['text','pdf','docx','xlsx','pptx'])
+const L=DOCUMENT_LIMITS,idRE=/^[a-f0-9]{64}$/,kinds=new Set(['text',...documentStructuredExtensions])
 const invalid='文件引用无效、已损坏或不属于当前会话'
 const storage='本机文件安全存储不可用，请检查磁盘空间与权限'
 class VaultError extends Error{}

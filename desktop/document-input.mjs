@@ -1,9 +1,9 @@
 import {planImport,RAW_BATCH_BYTES,isLargeLocalImage} from './image-input.mjs'
-import {documentTextExtensions,referenceDocumentKind,documentLimits} from './attachments/document-limits.mjs'
+import {documentTextExtensions,documentStructuredExtensions,referenceDocumentKind,documentLimits} from './attachments/document-limits.mjs'
 
 export const MAX_DOCUMENT_COUNT=20,MAX_DOCUMENT_BYTES=documentLimits.raw,MAX_REFERENCE_BYTES=512*1024*1024,MODEL_DOCUMENT_CHARS=30000
 // Aligned with the local text / Office / PDF parser. MIME alone cannot select a parser.
-const extensions=new Set([...documentTextExtensions,'pdf','docx','xlsx','pptx'])
+const extensions=new Set([...documentTextExtensions,...documentStructuredExtensions])
 const imageExtensions=new Set(['png','jpg','jpeg','webp'])
 const directImageTypes=new Set(['image/png','image/jpeg','image/webp'])
 const ext=name=>name.split('.').pop().toLowerCase()

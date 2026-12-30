@@ -2,14 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
-import {documentTextExtensions} from './attachments/document-limits.mjs'
+import {documentTextExtensions,documentStructuredExtensions} from './attachments/document-limits.mjs'
 import {isProtectedSegment} from './workspace-paths.mjs'
 
 // Trusted main-process boundary. Never accept a destination or a ticket over IPC.
 // inspect is read-only. The host shows its own overwrite prompt and revalidates
 // the session, source version and original bytes before calling write, synchronously.
 const MAX=16*1024*1024,tickets=new WeakMap()
-const formats=new Set([...documentTextExtensions,'pdf','docx','xlsx','pptx','png','jpg','jpeg','webp'])
+const formats=new Set([...documentTextExtensions,...documentStructuredExtensions,'png','jpg','jpeg','webp'])
 const bad='不能导出到此位置。请选择本地普通文件，保留原扩展名，并避开系统、隐藏和凭据目录。'
 const changed='目标文件或目录已变化；未覆盖该文件。请重新选择导出位置。'
 const must=(ok,message=bad)=>{if(!ok)throw Error(message)}

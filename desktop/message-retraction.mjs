@@ -17,7 +17,7 @@ const exact=(x,fields)=>record(x)&&Object.keys(x).length===fields.length&&Object
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[0-9a-f]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x)
 const terminal=new Set(['succeeded','failed','interrupted','stopped'])
 const fileTools=new Set(['write_file','edit_file','apply_patch'])
-const readonly=new Set(['list_files','read_file','read_attached_document','search_files','git_diff','project_instructions','list_skills','load_skill','read_skill_resource','list_mcp_tools','web_search','github_lookup','delegate_tasks'])
+const readonly=new Set(['list_files','read_file','read_document','read_attached_document','search_files','git_diff','project_instructions','list_skills','load_skill','read_skill_resource','list_mcp_tools','web_search','github_lookup','delegate_tasks'])
 const noEffect=new Set(['rejected','conflict','rolled_back','interrupted'])
 const contextFields=['contextUsage','contextLastAttempt','contextHistory','contextCompaction','contextAutoHold']
 const warning='仅撤回本机会话末轮及可证明的本轮项目文件变更；已经发送到模型或联网服务的数据、已产生的费用和外部副作用不能撤回。不会删除项目文件以外的数据或回退其它会话。'

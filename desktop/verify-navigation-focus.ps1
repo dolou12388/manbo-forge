@@ -1,10 +1,11 @@
-param([switch]$Baseline)
+param([switch]$Baseline,[switch]$ProjectVisual)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $out=Join-Path ([IO.Path]::GetTempPath()) ('manbo-nav-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $out | Out-Null
 $env:MANBO_NAV_FIXTURE=$out
 $env:MANBO_NAV_BASELINE=[int]$Baseline.IsPresent
+$env:MANBO_NAV_VISUAL=[int]$ProjectVisual.IsPresent
 foreach($f in 'index.html','style.css','workspace.css','team-workspace.css','agent-roster.css','snapshot-dialog.css'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $out}
 & (Get-Command bun.exe -ErrorAction Stop).Source build (Join-Path $PSScriptRoot 'ui.jsx') --target=browser --outfile (Join-Path $out 'ui.js')
 if($LASTEXITCODE){throw 'Could not build renderer'}

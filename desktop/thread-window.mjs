@@ -54,11 +54,21 @@ export function useThreadWindow(id,total){
     else if(jump.anchor?.isConnected)jump.el.scrollTop+=jump.anchor.getBoundingClientRect().top-jump.top
   },[id,range,first,end,tail])
 
+  // A host update can commit before the next native scroll event or pointer
+  // release. Stop following as soon as the reader starts a real interaction;
+  // otherwise a small wheel step is lost and a clicked row can move away.
+  function wheelHistory(e){
+    if(!e.ctrlKey&&e.deltaY<0&&e.currentTarget.scrollHeight>e.currentTarget.clientHeight+1)follow.current=false
+  }
+  function pointerHistory(e){
+    if(e.button===0&&e.target?.closest?.('[data-message-index]'))follow.current=false
+  }
   function scrollHistory(e){
     const el=e.currentTarget
     if(pending.current)return
     const bottom=el.scrollHeight-el.scrollTop-el.clientHeight
-    follow.current=bottom<90
+    // Only the actual tail resumes following, allowing fractional-DPI rounding.
+    follow.current=bottom<=2
     if(follow.current){
       if(first!==tail)setRange({id,tail,start:tail,end:tail})
       return
@@ -80,5 +90,5 @@ export function useThreadWindow(id,total){
       move(Math.max(0,tail-page),tail,tail)
     }
   }
-  return {feed,follow,indices,first,earlier,scrollHistory,jumpReply,gap,space:Math.min(8000000,(tail-end)*200)}
+  return {feed,follow,indices,first,earlier,scrollHistory,wheelHistory,pointerHistory,jumpReply,gap,space:Math.min(8000000,(tail-end)*200)}
 }

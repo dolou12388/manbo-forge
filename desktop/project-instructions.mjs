@@ -48,7 +48,7 @@ export function instructionTargets(toolName,args={}){
   if(typeof args!=='object'||args===null||Array.isArray(args))throw Error('项目说明目标参数无效')
   if(['list_files','search_files','git_diff','read_project_instructions','project_instructions'].includes(toolName))
     return normalizeTargets([args.path??'.'])
-  if(['read_file','edit_file','write_file'].includes(toolName))
+  if(['read_file','read_document','edit_file','write_file'].includes(toolName))
     return normalizeTargets([args.path])
   if(toolName==='apply_patch'){
     if(!Array.isArray(args.edits)||args.edits.length===0||args.edits.length>L.edits)

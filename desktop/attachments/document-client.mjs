@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto'
 let running=0
 let isolated
 export function parserBytes(source,owned=false){
-  // Only DocumentVault's private, exact-size snapshot may be borrowed.
+  // Only a caller-owned private, exact-size document snapshot may be borrowed.
   // Never send a pooled backing buffer or a view of caller-owned input.
   return owned&&source.buffer instanceof ArrayBuffer&&!source.byteOffset&&source.byteLength===source.buffer.byteLength
     ?new Uint8Array(source.buffer):new Uint8Array(source)

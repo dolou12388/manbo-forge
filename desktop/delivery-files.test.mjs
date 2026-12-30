@@ -53,6 +53,66 @@ test('terminal needs explicit bounded newly-created actual files, no old documen
   expect(get().map(r=>r.path)).toEqual([p('导出 项目.csv')]);t.callId=4;expect(get()).toEqual([]);t.callId=3;t.phase='unknown';expect(get()).toEqual([]);t.phase='completed';t.status='未成功';expect(get()).toEqual([])
   expect(()=>planCommandOutputs(db,s,['../outside','foo'],alive)).toThrow()
 })
+test('successful declared workspace overwrite proves changed Unicode bytes; unchanged, missing, outside and aliases are not delivered',()=>{
+  const name='离线验收报告（详细版）.docx',same='未变化.docx',missing='不存在.docx',outside=path.join(external,'外部已有.docx')
+  fs.writeFileSync(p(name),'first draft')
+  fs.writeFileSync(p(same),'same bytes')
+  fs.writeFileSync(outside,'outside before')
+  const prove=planCommandOutputs(db,s,[name,same,missing,outside,'新建.docx'],alive)
+  // Same bytes rewritten must not be mistaken for an updated deliverable.
+  fs.writeFileSync(p(name),'verified second draft')
+  fs.writeFileSync(p(same),'same bytes');fs.writeFileSync(outside,'outside changed')
+  fs.writeFileSync(p('新建.docx'),'new bytes')
+  const r=prove(id,7)
+  expect(r.map(x=>[path.basename(x.path),x.outputKind])).toEqual([[name,'updated'],['新建.docx','created']])
+  expect(r[0].beforeSha256).toBe(hash('first draft'))
+  expect(r[0].sha256).toBe(hash('verified second draft'));expect(r[0].beforeStamp).toBeTruthy()
+  const t={name:'run_terminal',callId:7,phase:'completed',decision:'allowed',status:'未成功',deliveryOutputs:r};m.tools=[t]
+  expect(get()).toEqual([]);t.status='已完成';t.phase='unknown';expect(get()).toEqual([]);t.phase='completed'
+  expect(get().map(x=>x.name)).toEqual([name,'新建.docx'])
+  const q={turnId:id,id:get().find(x=>x.name===name).id}
+  expect(deliveryTarget(db,s,q,alive).path).toBe(p(name))
+  const prior=r[0].beforeSha256;r[0].beforeSha256=r[0].sha256;expect(get().map(x=>x.name)).toEqual(['新建.docx']);r[0].beforeSha256=prior
+  // Legacy created-only receipt remains usable after upgrade.
+  delete r[1].outputKind;expect(get().map(x=>x.name)).toEqual([name,'新建.docx'])
+  fs.writeFileSync(p(name),'another revision');expect(()=>deliveryTarget(db,s,q,alive)).toThrow()
+  expect(()=>planCommandOutputs(db,s,[name,p(name)],alive)).toThrow()
+})
+test('atomic replacement of a declared workspace filename is deliverable only when content actually differs',()=>{
+  fs.writeFileSync(p('输出.docx'),'old bytes');fs.writeFileSync(p('相同.docx'),'same bytes')
+  const prove=planCommandOutputs(db,s,[p('输出.docx'),'相同.docx'],alive)
+  for(const [name,bytes] of [['输出.docx','new bytes'],['相同.docx','same bytes']]){
+    fs.writeFileSync(p(name+'.temporary'),bytes);fs.renameSync(p(name),p(name+'.old'));fs.renameSync(p(name+'.temporary'),p(name))
+  }
+  const got=prove(id,10)
+  expect(got.map(x=>[path.basename(x.path),x.outputKind])).toEqual([['输出.docx','updated']])
+  expect(got[0].beforeStamp).not.toBe(got[0].stamp)
+  expect(got[0].beforeSha256).toBe(hash('old bytes'));expect(got[0].sha256).toBe(hash('new bytes'))
+})
+test('preimage and completion hashes have independent bounded budgets; oversized existing files and unchanged files are excluded',()=>{
+  const names=['第一.docx','第二.docx','第三.docx','过大.docx']
+  for(const [i,name] of names.entries()){const fd=fs.openSync(p(name),'w');fs.ftruncateSync(fd,16*1024**2+(i===3?1:0));fs.closeSync(fd)}
+  const prove=planCommandOutputs(db,s,names,alive)
+  for(const name of names){const fd=fs.openSync(p(name),'r+');fs.writeSync(fd,Buffer.from('X'),0,1,0);fs.closeSync(fd)}
+  const r=prove(id,5)
+  expect(r.map(x=>path.basename(x.path))).toEqual(names.slice(0,2))
+  expect(r.every(x=>x.outputKind==='updated'&&x.sha256!==x.beforeSha256)).toBe(true)
+})
+test('path aliases, hard links, replaced parent and revoked scope cannot mint overwrite receipts',()=>{
+  const sub=path.join(root,'documents');fs.mkdirSync(sub);fs.writeFileSync(path.join(sub,'稿.docx'),'before')
+  const prove=planCommandOutputs(db,s,['documents/稿.docx'],alive)
+  fs.renameSync(sub,path.join(root,'old-documents'));fs.mkdirSync(sub);fs.writeFileSync(path.join(sub,'稿.docx'),'new unrelated file')
+  expect(prove(id,8)).toEqual([])
+  fs.linkSync(path.join(sub,'稿.docx'),p('linked.docx'))
+  expect(()=>planCommandOutputs(db,s,['linked.docx'],alive)).toThrow()
+  fs.unlinkSync(p('linked.docx'))
+  fs.symlinkSync(sub,p('redirected'),'junction')
+  expect(()=>planCommandOutputs(db,s,['redirected/稿.docx'],alive)).toThrow()
+  fs.rmdirSync(p('redirected'))
+  const later=planCommandOutputs(db,s,['documents/稿.docx'],alive)
+  fs.writeFileSync(path.join(sub,'稿.docx'),'changed')
+  db.active=randomUUID();expect(()=>later(id,9)).toThrow()
+})
 test('external receipt needs the same active grant; host app/storage/skills and their parents cannot be opened even under full access',async()=>{
   const f=path.join(external,'外部 文件.md');await write(f,'hi');expect(get().map(x=>x.path)).toEqual([f]);allowed=false;expect(get()).toEqual([])
   const secure=path.join(external,'fresh-store');fs.mkdirSync(secure);const denied=q=>excludesApplicationRoots(q,[secure])

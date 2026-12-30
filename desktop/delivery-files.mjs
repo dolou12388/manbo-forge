@@ -73,11 +73,15 @@ function candidates(db,s,turnId,checkExternal,id,writeId){
     if(writeId||tool?.name!=='run_terminal'||tool.phase!=='completed'||tool.status!=='已完成'||tool.decision!=='allowed'||!Array.isArray(tool.deliveryOutputs)||tool.deliveryOutputs.length>8)continue
     for(const r of tool.deliveryOutputs){
       if(r?.scope!==sc||r.turnId!==turnId||r.callId!==tool.callId||!idPattern.test(r.sha256))continue
+      // Older created-only receipts have no outputKind. For updated outputs,
+      // keep actual before/after evidence tied to this successful exact call.
+      if(r.outputKind!==undefined&&!['created','updated'].includes(r.outputKind)||r.outputKind==='updated'&&(!idPattern.test(r.beforeSha256)||r.beforeSha256===r.sha256||typeof r.beforeStamp!=='string'||!r.beforeStamp))continue
       try{add(r.path,token(sc,turnId,r.callId,r.path,r.stamp),()=>{
-        const t=r.external?openFileAccess(s.root,[r.path],checkExternal)?.resolve(r.path,{kind:'file'}):safePath(s.root,path.relative(s.root,r.path),{kind:'file'})
+        const get=()=>r.external?openFileAccess(s.root,[r.path],checkExternal)?.resolve(r.path,{kind:'file'}):safePath(s.root,path.relative(s.root,r.path),{kind:'file'})
+        const t=get()
         must(t&&t.path===r.path&&parentTrail(r.path)===r.parents)
         const stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(stamp===r.stamp)
-        if(id)must(readHash(t.path,stamp,16*1024**2)===r.sha256)
+        if(id){const checked=outputSnapshot({get,path:r.path,parents:r.parents},()=>true);must(checked.stamp===r.stamp&&checked.sha256===r.sha256)}
         return {}
       })}catch{}
       if(items.length>=maxItems)break
@@ -113,12 +117,33 @@ function candidates(db,s,turnId,checkExternal,id,writeId){
   }
   return items
 }
-// Capture only the specifically declared paths on the host immediately before
-// launching the approved foreground process. No directory enumeration/inference
-// from shell prose. A pre-existing file is never claimed as a newly created output.
+const outputFileMax=16*1024**2,outputBatchMax=32*1024**2
+function workspaceOutput(root,target){
+  const relative=path.relative(root,target)
+  return relative&&!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep)
+}
+// Snapshot only the declared regular file; both the handle identity and the
+// original, non-redirected parent chain must stay stable throughout the hash.
+// Reserve byte budget before reading, including a later rejected snapshot.
+function outputSnapshot(row,consume){
+  const t=row.get()
+  must(t?.stat?.isFile()&&t.stat.nlink===1&&t.path===row.path&&parentTrail(t.path)===row.parents)
+  const bytes=t.stat.size
+  must(Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=outputFileMax&&consume(bytes))
+  const stamp=identity(fs.lstatSync(t.path,{bigint:true})),sha256=readHash(t.path,stamp,outputFileMax)
+  const after=row.get()
+  must(after?.stat?.isFile()&&after.path===t.path&&after.stat.size===bytes&&parentTrail(t.path)===row.parents&&identity(fs.lstatSync(t.path,{bigint:true}))===stamp)
+  return {stamp,sha256,bytes}
+}
+// Capture specifically declared paths immediately before a foreground command
+// is submitted. Existing workspace files are eligible only if a new stable
+// content hash proves the successful command actually updated that output.
+// No directory enumeration, inference from prose, or unchanged old files.
 export function planCommandOutputs(db,s,paths,externalAlive){
   const sc=owner(db,s)
-  must(Array.isArray(paths)&&paths.length>0&&paths.length<=8&&new Set(paths.map(p=>String(p).toLowerCase())).size===paths.length)
+  must(Array.isArray(paths)&&paths.length>0&&paths.length<=8)
+  const distinct=new Set();let beforeBytes=0
+  const consumeBefore=n=>beforeBytes+n<=outputBatchMax?(beforeBytes+=n,true):false
   const rows=paths.map(p=>{
     must(typeof p==='string'&&p.length<=1024)
     const external=absoluteFileName(p)
@@ -126,17 +151,28 @@ export function planCommandOutputs(db,s,paths,externalAlive){
     // directory or an implicitly broadened search when a claimed target is missing.
     const a=external?openFileAccess(s.root,[p],externalAlive):null
     const t=external?a.resolve(p,{kind:'file',allowMissing:true}):safePath(s.root,p,{kind:'file',allowMissing:true})
-    must(goodName(t.path,db));return {external,path:t.path,existed:!!t.stat,parents:parentTrail(t.path),get:()=>a?a.resolve(p,{kind:'file'}):safePath(s.root,p,{kind:'file'})}
+    const k=t.path.toLowerCase()
+    must(goodName(t.path,db)&&!distinct.has(k));distinct.add(k)
+    const row={external,path:t.path,existed:!!t.stat,parents:parentTrail(t.path),get:()=>a?a.resolve(p,{kind:'file'}):safePath(s.root,p,{kind:'file'})}
+    // Retain the created-only rule for pre-existing files outside the workspace.
+    if(row.existed&&workspaceOutput(s.root,row.path))try{row.before=outputSnapshot(row,consumeBefore)}catch{/* no stable preimage, no updated delivery */}
+    return row
   })
+  must(owner(db,s)===sc)
   return (turnId,callId)=>{
     must(owner(db,s)===sc&&uuid(turnId)&&Number.isSafeInteger(callId))
-    const out=[];let bytes=0
-    for(const r of rows){if(r.existed)continue
-      try{const t=r.get();must(t.path===r.path&&parentTrail(t.path)===r.parents&&t.stat.size<=16*1024**2&&bytes+t.stat.size<=32*1024**2)
-        const stamp=identity(fs.lstatSync(t.path,{bigint:true})),sha256=readHash(t.path,stamp,16*1024**2)
-        out.push({scope:sc,turnId,callId,path:t.path,parents:r.parents,stamp,sha256,external:r.external});bytes+=t.stat.size
+    const out=[];let afterBytes=0
+    const consumeAfter=n=>afterBytes+n<=outputBatchMax?(afterBytes+=n,true):false
+    for(const r of rows){
+      if(r.existed&&!r.before)continue
+      try{
+        const value=outputSnapshot(r,consumeAfter)
+        if(r.existed&&value.sha256===r.before.sha256)continue
+        out.push({scope:sc,turnId,callId,path:r.path,parents:r.parents,stamp:value.stamp,sha256:value.sha256,external:r.external,
+          outputKind:r.existed?'updated':'created',...(r.existed?{beforeStamp:r.before.stamp,beforeSha256:r.before.sha256}:{})})
       }catch{/* No proof, no deliverable. */}
     }
+    must(owner(db,s)===sc)
     return out
   }
 }

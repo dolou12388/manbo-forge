@@ -9,8 +9,9 @@ describe('file attachment renderer preflight',()=>{
     expect(isImageFile(file('hi.txt',10,'image/jpeg'))).toBeTrue()
     expect(isImageFile(file('data.webp'))).toBeTrue()
     expect(isImageFile(file('scan.pdf',10,'application/pdf'))).toBeFalse()
-    for(const name of ['a','a.exe','a.zip','成绩.doc','a.ppt','a.xls'])expect(planDocuments([file(name)])[0].reference).toBeTrue()
+    for(const name of ['a','a.exe','a.zip','成绩.docm','a.pptm','a.xlsb'])expect(planDocuments([file(name)])[0].reference).toBeTrue()
     expect(planDocuments([file('table.csv'),file('slides.pptx'),file('contract.docx'),file('run.ps1')])).toHaveLength(4)
+    for(const ext of ['doc','xls','ppt','rtf','odt','ods','odp'])expect(planDocuments([file('中文.'+ext)])[0].reference).toBeFalse()
     for(const name of ['https://example.com/a.pdf','C:\\Users\\private\\a.txt','/etc/private.txt','bad\u0000.txt','a.webp'])expect(()=>planDocuments([file(name)])).toThrow()
   })
   test('counts and combined raw-byte budget include previously selected files and images',()=>{

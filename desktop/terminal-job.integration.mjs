@@ -146,6 +146,23 @@ test('actual AGENTS.md guidance changed between approval and READY blocks comman
   assert.equal(checks,2);assert.equal(launches,0);assert.equal(r.phase,'failed');assert.equal(r.reasonCode,'guidance-changed');assert.equal(r.launched,false);assert.equal(r.treeSettled,true)
   assert(!fs.existsSync(path.join(project,'never-submitted.txt')));await assert.rejects(p.run(),/不会重新提交/)
 })
+test('declared output preimage is taken only at actual READY submission; preparation-time mutation is not a delivery',{timeout:45000},async()=>{
+  const outer=fixture(),root=path.join(outer,'project');fs.mkdirSync(root)
+  const {randomUUID}=await import('node:crypto')
+  const {keyProfile}=await import('./runtime-state.mjs'),{planCommandOutputs}=await import('./delivery-files.mjs')
+  const id=randomUUID(),s={id:randomUUID(),projectId:randomUUID(),root,messages:[]}
+  const db={key:'offline-fixture-key',profile:keyProfile('offline-fixture-key'),active:s.id,sessions:[s],projects:[{id:s.projectId,root}]}
+  const file=path.join(root,'离线验收报告（详细版）.docx')
+  fs.writeFileSync(file,'before preparation')
+  const prepare=await preparationFixture(outer,'Start-Sleep -Seconds 3')
+  const p=await prepare(root,{command:"Write-Output 'NO OUTPUT CHANGE'",timeoutSeconds:8},async()=>true)
+  const stages=[];let proof=null
+  const externalChange=setTimeout(()=>fs.writeFileSync(file,'changed before actual command'),300)
+  let r
+  try{r=await p.run(undefined,{beforeEffects:({commit})=>{stages.push(commit);if(commit)proof=planCommandOutputs(db,s,[path.basename(file)],()=>true);return true}})}finally{clearTimeout(externalChange)}
+  assert.deepEqual(stages,[false,true]);assert.equal(r.phase,'completed');assert.equal(r.exitCode,0)
+  assert.equal(fs.readFileSync(file,'utf8'),'changed before actual command');assert.deepEqual(proof(id,1),[])
+})
 test('withdrawn original approval scope during real helper preparation blocks submission without a new approval',{timeout:45000},async()=>{
   const root=fixture(),prepare=await preparationFixture(root,'Start-Sleep -Seconds 3')
   let approvals=0,checks=0,launches=0,allowed=true

@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {matchingChange} from './change-state.mjs'
-import {documentTextExtensions} from './attachments/document-limits.mjs'
+import {documentTextExtensions,documentStructuredExtensions} from './attachments/document-limits.mjs'
 import {maxFileBytes} from './file-changes.mjs'
 import {permissionScope} from './permission-policy.mjs'
 import {privateResearchText} from './research-sources.mjs'
@@ -52,7 +52,7 @@ function classified(relative,secrets){
   let kind
   if(['jpg','jpeg','png','webp'].includes(format))kind='image'
   else if(format==='pdf')kind='pdf'
-  else if(['docx','xlsx','pptx'].includes(format))kind='document'
+  else if(documentStructuredExtensions.includes(format))kind='document'
   else if(['html','htm'].includes(format))kind='html'
   else if(documentTextExtensions.includes(format))kind=['txt','md','markdown','log','csv','tsv'].includes(format)?'text':'code'
   else return null
