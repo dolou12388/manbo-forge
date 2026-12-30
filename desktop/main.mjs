@@ -25,7 +25,7 @@ import {authorizeURL,billing,chatCatalog,pair,request,session} from './account.m
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {createHash,randomUUID} from 'node:crypto'
-import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,markInterrupted,redactString,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
+import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,recoveryPromptIds,markInterrupted,redactString,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
 import {pathToFileURL} from 'node:url'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -49,7 +49,8 @@ import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
 import {captureVerificationIntent} from './verification-intent.mjs'
 import {manualTurnReason,attachmentInspection,permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
-import {permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
+import {explicitlyRequestedCommand} from './full-local-policy.mjs'
+import {fullPolicyVersion,permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
 import {changeSkillFiles} from './skill-files.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
 import {ComposerReferences,referenceScope,referencePayload,checkReferenceSend,commandReferences} from './composer-references.mjs'
@@ -574,7 +575,7 @@ async function downgradePermission(){
   clearPermission();update()
   if(!await save())throw Error('权限已在本次运行撤回，但保存会话配置失败，请检查存储')
 }
-const fullPermissionLimits='允许在可信项目中直接读写普通文件、运行开发和测试命令、检查本机服务；项目程序以当前 Windows 用户权限运行。删除、发布、未知脚本和对外操作仍单独确认。完整访问不授权生图、浏览器、电脑或 MCP。'
+const fullPermissionLimits='完整访问允许本会话直接运行本机命令、自定义构建测试、操作工作区内外文件并使用本机开发服务，不再逐条按命令名称确认。项目程序按当前 Windows 用户现有权限执行，可能访问其他文件及网络；不是操作系统沙箱，不会自动提权，请只用于可信项目。明确的高风险本机操作会被完整访问策略禁止，不弹逐次审批；已识别的外部变更需要本轮实际用户明确指定命令。未获授权时，可切回默认权限重新发起。完整访问不授予生图、账户、浏览器、电脑或 MCP 等独立权限。'
 async function enableFullPermission(s){
   const scope=validatedPermissionScope(s)
   const rootless=!!db.key&&!!s&&s===active()&&!s?.archived&&!s?.root&&!s?.projectId
@@ -1071,7 +1072,7 @@ function currentRead(j,info){
 function activeFullAccessGrant(j){
   if(!j||j.localOnly||j.scheduleRun||j.stopping||j.finalizing||j.controller?.signal.aborted||!jobs.owns(j)||j.session.id!==db.active)return null
   const current=validatedPermissionScope(j.session)
-  return permissionGrant?.policyVersion===2&&samePermissionScope(j.permissionScope,current)&&samePermissionScope(permissionGrant,current)&&samePermissionScope(configuredPermissionScope(db,j.session),current)?permissionGrant:null
+  return permissionGrant?.policyVersion===fullPolicyVersion&&samePermissionScope(j.permissionScope,current)&&samePermissionScope(permissionGrant,current)&&samePermissionScope(configuredPermissionScope(db,j.session),current)?permissionGrant:null
 }
 function approvalPolicy(j,info){
   if(j.scheduleRun)return {auto:false,reason:'定时任务按默认权限执行，本次操作必须明确批准。'}
@@ -1085,17 +1086,33 @@ function approvalPolicy(j,info){
   if(info.kind==='mcp')return {auto:false,reason:'MCP 工具必须逐次确认，完整访问权限不适用'}
   const current=validatedPermissionScope(j.session)
   const grant=activeFullAccessGrant(j)
-  const reason=manualTurnReason(j)
+  const reason=manualTurnReason(j,grant)
   if(reason&&!attachmentInspection(j,info,grant))return {auto:false,reason}
-  try{return permissionDecision({grant,scope:current,info,localOnly:!!j.localOnly})}
+  try{return permissionDecision({grant,scope:current,info,localOnly:!!j.localOnly,explicitExternal:info.kind==='shell'&&explicitlyRequestedCommand(j.researchPrompt,info.detail)})}
   catch{return {auto:false,reason:'权限范围或操作无法安全识别，需要逐项确认'}}
 }
 
+function fullLocalForbiddenResult(reason){return '未执行（完整访问策略禁止）：'+reason+'。这不是用户拒绝，不会弹出审批。不得改用其他解释器、编码、别名或文件工具绕过；可只读核对并向用户说明安全替代方案。确需执行时，请由用户切回默认权限并重新发起任务。'}
+function fullLocalForbiddenError(j,item,info,reason){
+  // No approval card and no execution lease. This is a host denial, not a
+  // user's rejection. Preserve the durable receipt in ordinary tool history.
+  j.fullLocalForbidden??={callId:item.callId,reason}
+  appendApproval(item,info,'policy','forbidden',reason,j.secrets)
+  item.hostIssue='fullLocalForbidden';item.decision='not_granted';item.phase='not_executed';item.status='未执行 · 完整访问策略禁止'
+  return Object.assign(Error(reason),{code:'FORGE_FULL_LOCAL_FORBIDDEN'})
+}
 async function askApproval(j,item,info,approvalSignal){
   if(approvalSignal?.aborted)return false
   if(!jobs.owns(j)||j.stopping||j.finalizing||j.controller.signal.aborted||j.currentTool?.controller.signal.aborted)return false
   if(jobs.terminalBusy&&info.kind!=='research')throw Error('已有终端进程占用全局写入权限，未执行。请等待结束，不要重试。')
   const policy=approvalPolicy(j,info)
+  if(policy.forbidden){
+    const error=fullLocalForbiddenError(j,item,info,policy.reason)
+    // A declined transaction must finish its durable rejected receipt;
+    // throwing here would bypass the file broker's normal finalization.
+    if(info.kind==='file')return false
+    throw error
+  }
   if(policy.auto){
     if(!jobs.acquire(j,info))throw Error('其他任务正在修改同一工作区，未执行。请等待完成，不要自动重试。')
     const grant=permissionGrant,epoch=permissionEpoch
@@ -1215,10 +1232,10 @@ function applyObservedChangeState(s,item){
 const protectedExternalRoots=()=>[store,globalSkillRoot,app.getAppPath(),path.dirname(process.execPath),process.resourcesPath].filter(Boolean)
 function externalJobGuard(j,signal){
   const grant=typeof activeFullAccessGrant==='function'?activeFullAccessGrant(j):null,epoch=permissionEpoch
-  return {grant,alive:target=>excludesApplicationRoots(target,protectedExternalRoots())&&!!grant&&grant.policyVersion===2&&epoch===permissionEpoch&&!signal.aborted&&!j.scheduleRun&&!manualTurnReason(j)&&activeFullAccessGrant(j)===grant}
+  return {grant,alive:target=>excludesApplicationRoots(target,protectedExternalRoots())&&!!grant&&grant.policyVersion===fullPolicyVersion&&epoch===permissionEpoch&&!signal.aborted&&!j.scheduleRun&&!manualTurnReason(j,grant)&&activeFullAccessGrant(j)===grant}
 }
 function externalUserGuard(s){
-  const grant=permissionGrant,epoch=permissionEpoch,alive=target=>excludesApplicationRoots(target,protectedExternalRoots())&&!!db.key&&!!grant&&grant.policyVersion===2&&permissionGrant===grant&&epoch===permissionEpoch&&active()===s&&!quitting&&!s.recovery?.length&&samePermissionScope(grant,validatedPermissionScope(s))&&configuredPermissionScope(db,s)?.policyVersion===2&&samePermissionScope(grant,configuredPermissionScope(db,s))
+  const grant=permissionGrant,epoch=permissionEpoch,alive=target=>excludesApplicationRoots(target,protectedExternalRoots())&&!!db.key&&!!grant&&grant.policyVersion===fullPolicyVersion&&permissionGrant===grant&&epoch===permissionEpoch&&active()===s&&!quitting&&!s.recovery?.length&&samePermissionScope(grant,validatedPermissionScope(s))&&configuredPermissionScope(db,s)?.policyVersion===fullPolicyVersion&&samePermissionScope(grant,configuredPermissionScope(db,s))
   return {grant,epoch,alive}
 }
 async function performUndo(s,id){
@@ -1320,6 +1337,10 @@ async function processTool(j,msg){
   j.currentTool={item,controller}
   let result,terminalExit,guidanceText='',approvedImage=null
   try{
+    // Do not let a model repackage a forbidden command as another shell
+    // invocation or a file mutation in this turn. Review tools remain
+    // available to inspect a safe alternative; a new user request may act.
+    if(j.fullLocalForbidden&&mutatingTools.includes(msg.name))throw fullLocalForbiddenError(j,item,{kind:msg.name==='run_terminal'?'shell':'file',title:msg.name,cwd:j.session.root},'本轮已有完整访问策略禁止的命令，后续变更已停止')
     const targets=fileTargets(msg.name,msg.args),guard=targets.some(absoluteFileName)?externalJobGuard(j,toolSignal):null
     const fileAccess=guard?openFileAccess(j.session.root,targets,guard.alive,undefined,guard.grant):null
     const outside=externalGuide(j.guidance,msg.name,msg.args,fileAccess)
@@ -1470,13 +1491,13 @@ async function processTool(j,msg){
         const managed=msg.name==='run_terminal'&&j.terminalCapable&&(independent||msg.args.timeoutSeconds>120)
         if(managed){
           const {background,dependsOnResult,outputFiles,...args}=msg.args
-          const answer=await runManagedTerminal(j,item,args,independent&&background===true?'model':null,toolSignal,!independent,beforeEffects)
+          const answer=await runManagedTerminal(j,item,args,independent&&background===true?'model':null,toolSignal,!independent,beforeEffects,fileAccess)
           result=answer.text;terminalExit=answer.exitCode
           if(answer.detached){j.detachedTerminal=true;item.phase='completed';item.status='已移交后台'}
           else if(answer.phase==='completed'){item.phase='completed';item.status='已完成'}
           else {item.phase=answer.phase==='cancelled'?'unknown':answer.phase;item.status=answer.status}
         }else result=await execute(j.session.root,msg.name,msg.name==='run_terminal'?Object.fromEntries(Object.entries(msg.args).filter(([key])=>key!=='outputFiles')):msg.args,async info=>{checkGraph();const allowed=await askApproval(j,item,info);if(allowed)checkGraph();return allowed},toolSignal,{
-          verificationIntent:()=>!j.stopping&&!j.finalizing&&!manualTurnReason(j)&&jobs.owns(j)&&permissionGrant&&j.verificationGrant===permissionGrant&&samePermissionScope(permissionGrant,j.permissionScope)&&samePermissionScope(validatedPermissionScope(j.session),permissionGrant)?j.verificationIntent:null,
+          verificationIntent:()=>!j.stopping&&!j.finalizing&&!manualTurnReason(j,permissionGrant)&&jobs.owns(j)&&permissionGrant&&j.verificationGrant===permissionGrant&&samePermissionScope(permissionGrant,j.permissionScope)&&samePermissionScope(validatedPermissionScope(j.session),permissionGrant)?j.verificationIntent:null,
           fileAccess,observedFiles:j.observedFiles??=new Map(),
           checkpoint:receipt=>checkpointChange(j,item,receipt),beforeEffects,
           onOutput:text=>terminalProgress(j,item,text)
@@ -1506,7 +1527,10 @@ async function processTool(j,msg){
   }catch(e){
     if(searchNames.includes(msg.name))j.researchBlocked=true
     result='操作失败 '+e.message
-    if(item.decision==='allowed'&&['executing','unknown'].includes(item.phase)){
+    if(e?.code==='FORGE_FULL_LOCAL_FORBIDDEN'){
+      result=fullLocalForbiddenResult(e.message)
+      item.phase='not_executed';item.status='未执行 · 完整访问策略禁止';item.decision='not_granted'
+    }else if(item.decision==='allowed'&&['executing','unknown'].includes(item.phase)){
       item.phase='unknown';item.status='失败 · 请核对实际结果'
     }else if(j.stopping||item.phase==='not_executed'||item.phase==='awaiting_approval'){
       item.phase='not_executed';item.status='未执行 · 已停止'
@@ -1525,6 +1549,11 @@ async function processTool(j,msg){
   syncGuidance(j)
   progressWrites.forget(j,'tool')
   applyObservedChangeState(j.session,item)
+  if(item.hostIssue==='fullLocalForbidden'){
+    // A file receipt records rejection by the broker, not a human click.
+    item.phase='not_executed';item.status='未执行 · 完整访问策略禁止';item.decision='not_granted'
+    result=(guidanceText?guidanceText+'\n\n本次工具结果：\n':'')+fullLocalForbiddenResult(j.fullLocalForbidden.reason)
+  }
   // Guidance changed after approval but before an effect. Retain the real
   // approval decision; do not turn this into a user denial or a success.
   if(item.guidanceBlocked&&(!item.changeId||item.phase==='not_executed')){
@@ -1673,7 +1702,7 @@ function backgroundNotice(row){
 }
 // Both eligible routes share this one exact approved execution. The lease
 // lives outside conversation writers and is released only by OS-tree proof.
-async function runManagedTerminal(j,item,args,source,signal,depends=false,beforeEffects){
+async function runManagedTerminal(j,item,args,source,signal,depends=false,beforeEffects,fileAccess){
   const s=j.session,answer=j.answer,scope=safeBackgroundScope(s)
   const now=(requireActive=true)=>!!scope&&!signal.aborted&&jobs.owns(j)&&!j.finalizing&&!j.stopping&&(!requireActive||db.active===s.id)&&s.messages.includes(answer)&&scope===safeBackgroundScope(s)&&!deletionInProgress&&!retractionInProgress&&!quitting&&!installHandoff
   if(!now()||!s.root||!j.terminalCapable)throw Error('命令范围已变化，未执行')
@@ -1682,7 +1711,7 @@ async function runManagedTerminal(j,item,args,source,signal,depends=false,before
   const plan=await prepareTerminal(s.root,args,info=>{
     approvedInfo={...info,managedTerminal:true,risk:(source?'执行方式：后台；':depends?'执行方式：前台；当前步骤等待实际结果。':'执行方式：前台；耗时较长时可建议移交后台。')+info.risk}
     return askApproval(j,item,approvedInfo,signal)
-  },signal)
+  },signal,{fileAccess})
   if(!plan)return {text:'用户拒绝，未执行命令。不要重试。',phase:'not_executed',status:'已拒绝'}
   const approval=item.approvals?.at(-1),grant=permissionGrant,epoch=permissionEpoch
   if(!now()||item.decision!=='allowed'||approval?.decision!=='allowed')throw Error('审批范围已变化，未执行')
@@ -2439,7 +2468,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   jobs.admit(s.id)
   requireProtocol(db,s.model)
   const reasoningEffort=scheduledRun||auto?.resume?undefined:admitSessionReasoning(s,reasoningRoute(db,s.model))
-  if(resumeAction&&(!s.recovery?.length||text!==resumeInstruction||tasks||auto||imageTurn||documentTurn||scheduledRun||referenceTurn||replyTurn||editAdmission))throw Error('中断恢复范围已变化')
+  if(resumeAction&&(!recoveryPromptIds(s).length||text!==resumeInstruction||tasks||auto||imageTurn||documentTurn||scheduledRun||referenceTurn||replyTurn||editAdmission))throw Error('中断恢复范围已变化')
   if(s.retractJournal)throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
   if(referenceTurn&&(scheduledRun||tasks||auto))throw Error('请移除引用或关闭协同后发送')
   if(replyTurn&&(scheduledRun||tasks||auto||s.recovery?.length))throw Error('请移除回复引用或结束会话恢复后发送')
@@ -2540,7 +2569,13 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(scheduledRun)invalidateRetraction(s)
   else captureRetraction(db,s,runId,{workspaceAllowed:retractionWorkspaceAllowed(s),priorTitle:priorRetractTitle})
   if(editAdmission)delete s.pendingMessageEdit
-  s.messages.push({role:'user',...(resumeAction?resumeMessage():{text}),createdAt:answer.startedAt,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {}),...(replyTurn?{replyRef:replyTurn.ref}:{})},answer)
+  const userMessage={role:'user',...(resumeAction?resumeMessage():{text}),createdAt:answer.startedAt,turnId:runId,...(scheduledRun?{scheduledTaskId:scheduledRun.id}:{}),...(imageTurn?{attachments:imageTurn.refs}: {}),...(documentTurn?{documents:documentTurn.refs}: {}),...(referenceTurn?{references:referenceTurn.views}: {}),...(replyTurn?{replyRef:replyTurn.ref}:{})}
+  // Only a new manual message acknowledges an earlier visible interruption.
+  // Keep s.recovery intact for recoveryContexts and all authority checks; this
+  // flag merely dismisses the old composer prompt at the durable admission.
+  const acknowledged=!scheduledRun&&!auto?.resume&&!editAdmission&&!resumeAction?recoveryPromptIds(s):[]
+  if(acknowledged.length)userMessage.recoveryAcknowledged=acknowledged
+  s.messages.push(userMessage,answer)
   db.sessions=[s,...db.sessions.filter(other=>other!==s)]
   const contextRecoveryAllowed=!!contextPolicy.autoCompact&&!scheduledRun&&!privateTurn&&!advanced&&!team&&!auto&&
     !interactionAdmission.browserVision&&!interactionAdmission.computer&&!studioAdmission&&!memory.context&&
@@ -2566,6 +2601,7 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   // Save admission before sending to the SDK. No tool can run when this
   // first durable write fails.
   if(!await save(contextPolicy.autoCompact||!!s.retractCheckpoint)){
+    delete userMessage.recoveryAcknowledged
     s.skillPrefs=priorPrefs
     void endJob(j,{outcome:'interrupted',error:'保存新任务失败，未提交模型请求',admitted:false,modelRequests:0})
     throw Error('保存新任务失败，未提交模型请求')
@@ -3313,7 +3349,7 @@ async function action(type,value){
       }
     }
     else if(type==='detach'){if(s.pendingDirectory)throw Error('当前已使用默认目录');clearPermission();if(s.messages.length||s.native||s.changes?.length||s.imageDraft?.length||s.documentDraft?.length)create();else attachProject(db,s,'')}
-    else if(['autoSend','teamSend','send'].includes(type)||(type==='continue'&&s?.recovery?.length)){
+    else if(['autoSend','teamSend','send'].includes(type)||(type==='continue'&&recoveryPromptIds(s).length)){
       if(!s||!s.model||!db.models.includes(s.model))throw Error(modelWarning||'请先选择可用的对话模型')
       if(images.pending(s)||documents.pending(s))throw Error('附件正在处理，请稍后再发送')
       if(type==='continue'&&(s.imageDraft?.length||s.documentDraft?.length))throw Error('继续中断任务不会自动发送附件，请先检查草稿并主动发送或移除附件')

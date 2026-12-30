@@ -47,7 +47,7 @@ try {
             $tap=Get-Content -Encoding UTF8 -LiteralPath $stdout -Raw
             $total=[regex]::Match($tap,'(?m)^# tests (\d+)\s*$')
             $pass=[regex]::Match($tap,'(?m)^# pass (\d+)\s*$')
-            if ($p.ExitCode -ne 0 -or !$total.Success -or !$pass.Success -or [int]$total.Groups[1].Value -lt 30 -or $total.Groups[1].Value -ne $pass.Groups[1].Value -or $tap -notmatch '(?m)^# fail 0\s*$' -or $tap -notmatch '(?m)^# cancelled 0\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$') { throw "Native integration suite failed or produced an incomplete result; logs: $fixture" }
+            if ($p.ExitCode -ne 0 -or !$total.Success -or !$pass.Success -or [int]$total.Groups[1].Value -lt 31 -or $total.Groups[1].Value -ne $pass.Groups[1].Value -or $tap -notmatch '(?m)^# fail 0\s*$' -or $tap -notmatch '(?m)^# cancelled 0\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$') { throw "Native integration suite failed or produced an incomplete result; logs: $fixture" }
             $global:LASTEXITCODE=0
         } finally { $env:ELECTRON_RUN_AS_NODE=$oldRunAsNode }
     } else { & $bun run $Task }

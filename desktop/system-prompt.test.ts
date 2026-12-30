@@ -11,6 +11,11 @@ describe('Forge-owned prompt layers',()=>{
    expect(commonPolicy).toContain('never pretend')
    expect(actionPolicy).toContain('never bypass')
    expect(actionPolicy).toContain('advice-only')
+   expect(actionPolicy).toContain('known unexecuted read-only failure')
+   expect(actionPolicy).toContain('correct the parameters and retry at most once')
+   expect(actionPolicy).toContain('Continue independent authorized work')
+   expect(actionPolicy).toContain('completed, uncertain, billable or deployment operations')
+   expect(actionPolicy).toContain('Do not automatically resume after Stop')
    expect(deliveryPolicy).toContain('outputFiles')
  })
  test('scope-specific instructions never promise non-mounted capabilities',()=>{

@@ -19,13 +19,13 @@ test('legacy consent and foreign/global overrides cannot silently enable expande
  db.permissionDefaults={[db.profile]:'full'};expect(configuredPermissionScope(db,s)).toBeNull()
  s.permissionOverride={mode:'full',projectId:s.projectId,root:s.root};expect(configuredPermissionScope(db,s)).toBeNull()
  setGlobalPermissionPreference(db,'full');expect(configuredPermissionScope(db,s)).toBeNull()
- delete s.permissionOverride;expect(configuredPermissionScope(db,s).policyVersion).toBe(2)
+ delete s.permissionOverride;expect(configuredPermissionScope(db,s).policyVersion).toBe(3)
  setSessionPermissionPreference(db,s,'full');db.profile='user-88';expect(configuredPermissionScope(db,s)).toBeNull()
  s.permissionOverride={mode:'full',pending:true,root:'',projectId:null};expect(bindPendingPermissionPreference(db,s)).toBe(false)
  expect(permissionPreferences(db,s).configuredMode).toBe('default')
 }))
-test('new owner grant supports project-defined names, compound steps, selected tests and loopback health; default and legacy do not',()=>fixture(({root,db,s,scope,info})=>{
- setSessionPermissionPreference(db,s,'full');const grant=configuredPermissionScope(db,s)
+test('legacy v2 command classifier supports project-defined names, compound steps, selected tests and loopback health; default and legacy do not',()=>fixture(({root,db,s,scope,info})=>{
+ setSessionPermissionPreference(db,s,'full');const grant={...scope,policyVersion:2}
  for(const cmd of ['Get-Content -LiteralPath README.md -TotalCount 2','Get-Content -LiteralPath README.md | Select-Object -First 1','pwd','node.exe --version','go version','node --check verify.cjs','node --test tests/app.test.cjs','python -m pytest tests/test_local.py -q','npm.cmd run our-offline-gate','node --check verify.cjs; npm.cmd run our-offline-gate','Invoke-WebRequest -UseBasicParsing -Method Head -MaximumRedirection 0 -TimeoutSec 3 -Uri http://127.0.0.1:31234/health']){
   const action=info(cmd);expect(permissionDecision({grant,scope,info:action}).auto,cmd).toBe(true)
   for(const g of [scope,null,{...grant,sessionId:'other'}])expect(permissionDecision({grant:g,scope,info:action}).auto,cmd).toBe(false)

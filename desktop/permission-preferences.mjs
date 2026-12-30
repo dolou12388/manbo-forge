@@ -1,13 +1,15 @@
 import {permissionScope} from './permission-policy.mjs'
 
+import {fullLocalPolicyVersion} from './full-local-policy.mjs'
+
 // Only verified account/Key profiles can own persisted preferences.
 // A preference is not a tool grant: a new canonical, active workspace scope
 // still has to pass permissionScope and the existing approval classifier.
 const ownerOk=db=>!!db?.key&&typeof db.profile==='string'&&/^(?:user-[1-9][0-9]*|key-[a-f0-9]{64})$/.test(db.profile)
 // A new grant changes the scope of the owner’s consent. Never interpret the old
 // persisted bare “full” as acceptance of these expanded development permissions.
-export const fullPolicyVersion=2
-const fullSetting='full-v2'
+export const fullPolicyVersion=fullLocalPolicyVersion
+const fullSetting='full-v3'
 const modeOk=v=>v==='default'||v==='full'
 const activeOk=(db,s)=>ownerOk(db)&&!!s&&db.active===s.id&&Array.isArray(db.sessions)&&db.sessions.includes(s)&&!s.archived
 

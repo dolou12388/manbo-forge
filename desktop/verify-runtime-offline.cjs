@@ -35,6 +35,12 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo,autoRefre
   const js=code=>win.webContents.executeJavaScript(code)
   const session=()=>db.sessions.find(s=>s.id===db.active)
   const answer=()=>session().messages.at(-1)
+  const shot=async name=>{
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+    win.webContents.invalidate();await wait(180);await win.webContents.capturePage()
+    const image=await win.webContents.capturePage();assert.ok(!image.isEmpty())
+    fs.writeFileSync(path.join(store,name+'.png'),image.toPNG())
+  }
   async function until(fn,label,ms=40000){
     const end=Date.now()+ms
     while(Date.now()<end){if(await fn())return;await wait(120)}
@@ -186,9 +192,34 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo,autoRefre
     await until(()=>!state().busy,'running terminal stopped',20000)
     assert.equal(answer().runState,'interrupted')
     assert.ok(answer().tools.some(t=>t.name==='run_terminal'&&t.phase==='unknown'))
-    await send('P3_TERM_RESUME');await settled('P3_TERM_RESUME_OK')
+    const interrupted=answer(),oldTurn=interrupted.turnId
+    await until(()=>js('!!document.querySelector("#resume")&&!!document.querySelector(".message-error")'),'old interrupted prompt and red card')
+    await shot('manual-send-before')
+    // A rejected admission is not a new turn and must not dismiss the prompt.
+    const beforeCount=session().messages.length
+    await assert.rejects(action('send',{text:'not admitted',documentIds:['invalid-document-id']}))
+    assert.equal(session().messages.length,beforeCount)
+    assert.ok(state().sessions.find(s=>s.id===oldId).recoveryAvailable)
+    fs.writeFileSync(path.join(workspace,'regex-compat.txt'),'Inspect P3_REGEX_MATCH_A\nPROJECT SKILL P3_REGEX_MATCH_B\nroutine P3_REGEX_MATCH_C\nother\n')
+    await send('P3_TERM_RESUME')
+    await until(async()=>state().busy&&answer().tools.some(t=>t.name==='search_files'&&t.phase==='completed')&&!state().sessions.find(s=>s.id===oldId).recoveryAvailable&&await js('!document.querySelector("#resume")&&!!document.querySelector(".message-error")'),'manual new turn hides old prompt while actual SDK search runs')
+    assert.ok(session().recovery.includes(oldTurn),'safety ledger must survive until native checkpoint')
+    assert.equal(interrupted.runState,'interrupted')
+    const admitted=await require('./read-fixture-session.cjs')(store,safeStorage)
+    const durable=admitted.sessions.find(s=>s.id===oldId)
+    assert.deepEqual(durable.messages.at(-2).recoveryAcknowledged,[oldTurn])
+    assert.ok(durable.recovery.includes(oldTurn));assert.equal(durable.messages.at(-1).runState,'running')
+    const searches=answer().tools.filter(t=>t.name==='search_files')
+    assert.equal(searches.length,2,'only one deliberate corrected reissue')
+    assert.equal(searches[0].phase,'failed')
+    assert.match(searches[0].output,/操作失败 正则表达式无效.*请修正模式或改用文本搜索/)
+    assert.equal(searches[1].phase,'completed')
+    const result=searches[1].output
+    for(const name of ['P3_REGEX_MATCH_A','P3_REGEX_MATCH_B','P3_REGEX_MATCH_C'])assert.ok(result.includes(name))
+    await shot('manual-send-running')
+    await settled('P3_TERM_RESUME_OK')
     assert.equal(fs.statSync(terminalFile).mtimeMs,terminalTime)
-    console.log('P3 RUNNING TERMINAL STOP, UNKNOWN OUTCOME, NO REPLAY OK')
+    console.log('P3 RUNNING TERMINAL STOP, UNKNOWN OUTCOME, MANUAL PROMPT DISMISSED, REGEX CORRECTED RETRY, NO REPLAY OK')
     await send('P3_CRASH_AFTER_TOOL');await approve(true)
     await until(()=>!state().busy,'worker crash',25000)
     assert.equal(answer().runState,'interrupted')
@@ -197,8 +228,10 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo,autoRefre
     assert.ok(session().recovery.length)
     console.log('P3 WORKER CRASH AFTER APPROVED WRITE RECORDED OK')
     await send('P3_APP_CRASH');await waitApproval()
+    await until(()=>js('!document.querySelector("#resume")&&!!document.querySelector(".message-error")'),'later manual send dismisses old prompt before crash')
     const saved=await require('./read-fixture-session.cjs')(store,safeStorage)
-    const last=saved.sessions.find(s=>s.id===oldId).messages.at(-1)
+    const savedSession=saved.sessions.find(s=>s.id===oldId),last=savedSession.messages.at(-1)
+    assert.ok(savedSession.messages.at(-2).recoveryAcknowledged?.length)
     assert.equal(last.runState,'running');assert.ok(last.tools.some(t=>t.phase==='awaiting_approval'))
     console.log('P3 ABRUPT APP EXIT WITH DURABLE PENDING APPROVAL OK')
     app.exit(73);return
@@ -209,6 +242,9 @@ module.exports=async({win,db,store,action,update,state,app,runtimeInfo,autoRefre
     assert.ok(answer().tools.some(t=>t.phase==='not_executed'))
     assert.ok(session().recovery.length>=2)
     assert.ok(!fs.existsSync(path.join(workspace,'app-crash-denied.txt')))
+    await until(()=>js('!!document.querySelector("#resume")&&!!document.querySelector(".message-error")'),'new interruption replaces earlier hidden prompt on cold reopen')
+    assert.ok(session().messages.at(-2).recoveryAcknowledged?.length)
+    await shot('new-interruption-after-reopen')
     const before=fs.statSync(path.join(workspace,'once.txt')).mtimeMs
     const nativeId=session().native.data.info.id
     await send('P3_RECOVER');await settled('P3_RECOVER_OK')

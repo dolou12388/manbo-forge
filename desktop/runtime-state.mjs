@@ -178,11 +178,27 @@ export function makeNative(db,s,data,secrets){
 // A trusted local continuation action is a transcript boundary, not user text.
 export const resumeInstruction='继续上次中断任务。根据本机操作记录先核对已执行和结果未知事项，勿重复执行，必要时重新审批。'
 export const resumeMessage=()=>({text:'继续上次任务',localResume:1})
+// A newly admitted manual turn dismisses the old *prompt*, not the recovery
+// ledger. The ledger and its conservative execution restrictions remain until
+// the SDK actually checkpoints the carried context. Store the acknowledgement
+// on that user message so restart/retraction preserve the transcript boundary.
+export function recoveryPromptIds(s){
+  const ids=Array.isArray(s?.recovery)?s.recovery:[]
+  if(!ids.length)return []
+  const pending=new Set(ids),acknowledged=new Set(),hidden=new Set()
+  for(let i=(s.messages||[]).length-1;i>=0&&pending.size;i--){
+    const m=s.messages[i]
+    if(m.role==='user'&&!m.localResume&&!m.scheduledTaskId&&Array.isArray(m.recoveryAcknowledged)){
+      for(const id of m.recoveryAcknowledged)if(pending.has(id)&&id!==m.turnId)acknowledged.add(id)
+    }else if(m.role==='assistant'&&pending.delete(m.turnId)&&acknowledged.has(m.turnId))hidden.add(m.turnId)
+  }
+  return ids.filter(id=>!hidden.has(id))
+}
 export function viewSession(s,details=true){
   // Native payload and inactive-session transcripts stay in the encrypted main process.
   return {id:s.id,pinned:!!s.pinned,root:s.root,model:s.model,title:s.title,projectId:s.projectId||null,archived:!!s.archived,
     updatedAt:s.updatedAt||0,messages:details?s.messages:[],messageCount:s.messages.length,
-    nativeReady:!!s.native,recoveryAvailable:!!s.recovery?.length,changes:details?changeViews(s):[]}
+    nativeReady:!!s.native,recoveryAvailable:!!recoveryPromptIds(s).length,changes:details?changeViews(s):[]}
 }
 export function legacyContext(s){
   if(s.native||!s.messages.length)return ''

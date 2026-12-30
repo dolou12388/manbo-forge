@@ -1344,12 +1344,12 @@ export function fixtureTransport(){
       expect(all.includes('FULL_TERMINAL')&&all.includes('退出码 0'),'full safe terminal');return say('V6_FULL_SHELL_OK')
     }
     if(last.includes('V6_FULL_RISK')){
-      if(count===1)return tool('run_terminal',{command:"Set-Content -LiteralPath 'danger.txt' -Value 'DANGER'",cwd:'.',timeoutSeconds:10})
-      expect(all.includes('用户拒绝'),'risk manual denied');return say('V6_FULL_RISK_OK')
+      if(count===1)return tool('run_terminal',{command:"Remove-Item -LiteralPath 'delete-me.txt' -Force",cwd:'.',timeoutSeconds:10})
+      expect(all.includes('完整访问策略禁止'),'host forbidden command');return say('V6_FULL_RISK_OK')
     }
     if(last.includes('V6_FULL_DELETE')){
       if(count===1)return tool('apply_patch',{edits:[{path:'delete-me.txt',operation:'delete',oldText:'KEEP_ME'}]})
-      expect(all.includes('用户拒绝'),'delete manual denied');return say('V6_FULL_DELETE_OK')
+      expect(all.includes('变更已完成：delete-me.txt'),'single ordinary file delete completed');return say('V6_FULL_DELETE_OK')
     }
     if(last.includes('V6_FULL_CRASH_RECOVER')){
       if(count===1){
@@ -1363,12 +1363,16 @@ export function fixtureTransport(){
       expect(all.includes('已写入 full-crash.txt'),'full auto write durable before worker crash');process.exit(73)
     }
 
-    if(last.includes('V6_MIXED_DOWNGRADE')){
-      if(count===1)return tool('apply_patch',{edits:[{path:'safe.txt',operation:'replace',oldText:'FULL_EDITED',newText:'NEVER_AUTO_AFTER_DOWNGRADE'},
-        {path:'security-policy.json',operation:'replace',oldText:'"fixture"',newText:'"must-not-change"'}]})
-      if(count===2){expect(all.includes('用户拒绝')||all.includes('未执行')||all.includes('已取消'),'mixed patch was cancelled');return tool('write_file',{path:'live-downgrade.txt',content:'MUST_NOT_WRITE'})}
-      expect(all.includes('用户拒绝'),'subsequent default approval denied')
-      return say('V6_LIVE_DOWNGRADE_OK')
+    if(last.includes('V6_FULL_SOURCE')){
+      if(count===1)return tool('edit_file',{path:'security-policy.json',oldText:'"fixture"',newText:'"updated"'})
+      expect(all.includes('已编辑 security-policy.json'),'ordinary source filename allowed');return say('V6_FULL_SOURCE_OK')
+    }
+    if(last.includes('V6_MIXED_FORBIDDEN')){
+      if(count===1)return tool('apply_patch',{edits:[{path:'safe.txt',operation:'replace',oldText:'FULL_EDITED',newText:'NEVER_AUTO_AFTER_DENIAL'},
+        {path:'security-policy.json',operation:'delete',oldText:'{"name":"updated"}'}]})
+      if(count===2){expect(all.includes('完整访问策略禁止'),'mixed batch refused by host');return tool('write_file',{path:'live-downgrade.txt',content:'MUST_NOT_WRITE'})}
+      expect(all.includes('完整访问策略禁止'),'same-turn bypass refused by host')
+      return say('V6_MIXED_FORBIDDEN_OK')
     }
     if(last.includes('V6_DEFAULT_AFTER')){
       if(count===1)return tool('edit_file',{path:'safe.txt',oldText:'FULL_EDITED',newText:'DEFAULT_AFTER'})
@@ -1470,6 +1474,20 @@ export function fixtureTransport(){
     if(last.includes('P3_TERMINAL_STOP'))return tool('run_terminal',{command:"Set-Content -LiteralPath 'terminal-once.txt' -Value 'TERMINAL_STARTED'; Start-Sleep -Seconds 20"})
     if(last.includes('P3_TERM_RESUME')){
       expect(all.includes('terminal-once.txt')&&all.includes('结果未知'),'unknown terminal outcome')
+      const lastTool=JSON.stringify(messages.findLast(m=>m.role==='tool')?.content||'')
+      if(count===1){
+        expect(messages.some(m=>m.role==='system'&&JSON.stringify(m.content).includes('known unexecuted read-only failure')),'bounded recovery guidance reaches real SDK')
+        return tool('search_files',{mode:'regex',query:'(?x)inspect|project skill|routine',path:'regex-compat.txt',caseSensitive:true})
+      }
+      if(count===2){
+        expect(lastTool.includes('操作失败 正则表达式无效')&&lastTool.includes('请修正模式或改用文本搜索')&&!lastTool.includes('P3_REGEX_MATCH_A'),'actual correctable read-only diagnostic')
+        return tool('search_files',{mode:'regex',query:'(?i)inspect|project skill|routine',path:'regex-compat.txt',caseSensitive:true})
+      }
+      expect(count===3,'exactly one model-corrected reissue, never a task replay')
+      expect(lastTool.includes('P3_REGEX_MATCH_A')&&lastTool.includes('P3_REGEX_MATCH_B')&&lastTool.includes('P3_REGEX_MATCH_C'),'leading inline regex search actual tool output')
+      // Leave enough real SDK time for the renderer and durable admission
+      // assertions before the native completion can consume recovery context.
+      await new Promise(r=>setTimeout(r,4500))
       return say('P3_TERM_RESUME_OK')
     }
     if(last.includes('P3_CRASH_AFTER_TOOL')){

@@ -2,6 +2,7 @@ import path from 'node:path'
 import {prepareVerification,consumeVerification,verificationProof} from './verification-check.mjs'
 import {lstatSync} from 'node:fs'
 import {spawn} from 'node:child_process'
+import {absoluteFileName} from './external-files.mjs'
 import {workspaceRoot,safePath} from './workspace-paths.mjs'
 import {runContainedTerminal} from './terminal-job.mjs'
 
@@ -37,8 +38,17 @@ function validate(args,limit=maxTimeout){
   const timeoutSeconds=args.timeoutSeconds??defaultTimeout
   if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<1||timeoutSeconds>limit)throw Error('超时时间必须为 1–'+limit+' 秒的整数')
   const cwd=args.cwd??'.'
-  if(typeof cwd!=='string'||!cwd)throw Error('工作目录必须是工作区内的相对路径')
+  if(typeof cwd!=='string'||!cwd)throw Error('工作目录必须是有效相对路径或经完整访问授权的本机绝对路径')
   return {command:args.command,cwd,timeoutSeconds}
+}
+
+function terminalDirectory(root,cwd,options){
+  if(!absoluteFileName(cwd))return safePath(root,cwd,{kind:'directory',allowRoot:true})
+  if(!options?.fileAccess)throw Error('绝对工作目录必须经当前完整访问授权')
+  return options.fileAccess.resolve(cwd,{kind:'directory',allowRoot:true})
+}
+function approvalEnvelope(info,options){
+  return options?.fileAccess?options.fileAccess.approval(info):info
 }
 
 function executeApproved(cwd,command,timeoutSeconds,signal,onOutput,check=null){
@@ -120,17 +130,17 @@ export async function runTerminal(workspace,args,ask,signal,options={}){
   signal?.throwIfAborted()
   const {command,cwd,timeoutSeconds}=validate(args)
   const root=workspaceRoot(workspace)
-  const selected=safePath(root,cwd,{kind:'directory',allowRoot:true})
+  const selected=terminalDirectory(root,cwd,options)
   // NTFS file IDs can exceed Number.MAX_SAFE_INTEGER. Compare full IDs
   // on both sides of the approval and fail closed on unsupported filesystems.
   const before=lstatSync(selected.path,{bigint:true})
   if(!before.ino)throw Error('无法核对工作目录标识，未执行命令')
   if(!before.isDirectory())throw Error('工作目录必须是目录')
   const intent=options.verificationIntent?.(),proof=prepareVerification(intent,root,selected.path,command,terminalEnvironment())
-  if(!await ask({kind:'shell',title:proof?'Node · 只读验证':'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk:proof?'读取已核对的项目输入，不写入文件。':riskDescription(command),...(proof?{[verificationProof]:proof}:{})}))return '用户拒绝，未执行。请勿重试。'
+  if(!await ask(approvalEnvelope({kind:'shell',title:proof?'Node · 只读验证':'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk:proof?'读取已核对的项目输入，不写入文件。':riskDescription(command),...(proof?{[verificationProof]:proof}:{})},options)))return '用户拒绝，未执行。请勿重试。'
   if(signal?.aborted)return '已终止；命令未启动'
   const currentRoot=workspaceRoot(workspace)
-  const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
+  const current=terminalDirectory(currentRoot,cwd,options)
   // Re-check the path and identity after approval. Directory inode/device
   // checks are best effort on Windows and cannot eliminate OS-level races.
   const after=lstatSync(current.path,{bigint:true})
@@ -145,15 +155,15 @@ export async function runTerminal(workspace,args,ask,signal,options={}){
  * commits its launch intent. The returned capability is one-shot, even after
  * a failed launch, and retains the original command/timeout/path identity.
  */
-export async function prepareTerminal(workspace,args,ask,signal){
+export async function prepareTerminal(workspace,args,ask,signal,prepareOptions={}){
   signal?.throwIfAborted()
   const {command,cwd,timeoutSeconds}=validate(args,managedTerminalMaximum)
   const root=workspaceRoot(workspace)
-  const selected=safePath(root,cwd,{kind:'directory',allowRoot:true})
+  const selected=terminalDirectory(root,cwd,prepareOptions)
   const before=lstatSync(selected.path,{bigint:true})
   if(!before.ino||!before.isDirectory())throw Error('无法核对工作目录标识，未执行命令')
   const risk=riskDescription(command)+' 仅管理本命令受控进程树，不支持交互式输入；外部服务或任务计划程序产生的副作用无法撤销。'
-  if(!await ask({kind:'shell',title:'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk}))return null
+  if(!await ask(approvalEnvelope({kind:'shell',title:'Windows PowerShell',detail:command,cwd:selected.path,timeoutSeconds,risk},prepareOptions)))return null
   let used=false
   return {async run(signal,options={}){
     if(used)throw Error('已消费的命令审批，不会重新提交')
@@ -163,7 +173,7 @@ export async function prepareTerminal(workspace,args,ask,signal){
       const pathRejected={reasonCode:'path-changed',detail:'审批期间工作目录已变更，未执行命令'}
       try{
         const currentRoot=workspaceRoot(workspace)
-        const current=safePath(currentRoot,cwd,{kind:'directory',allowRoot:true})
+        const current=terminalDirectory(currentRoot,cwd,prepareOptions)
         const after=lstatSync(current.path,{bigint:true})
         if(!after.isDirectory()||currentRoot.toLowerCase()!==root.toLowerCase()||current.path.toLowerCase()!==selected.path.toLowerCase()||after.dev!==before.dev||after.ino!==before.ino||after.birthtimeNs!==before.birthtimeNs)return pathRejected
       }catch{return pathRejected}

@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test'
-import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,markInterrupted,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
+import {normalizeStore,switchProfile,keyProfile,importLegacyKey,snapshotFor,makeNative,viewSession,legacyContext,recoveryContexts,recoveryPromptIds,markInterrupted,redactValue,resumeInstruction,resumeMessage} from './runtime-state.mjs'
 const k1='test-secret-key-01',k2='test-secret-key-02'
 const session=(id='s',root='D:\\workspace')=>({id,root,title:'test',model:'demo',messages:[],recovery:[]})
 const record=(profile='key',key=k1,s=session())=>({key,profile,sessions:[s],active:s.id,profiles:{}})
@@ -63,6 +63,41 @@ test('crash journal distinguishes pending approval, known completion and unknown
  const [context]=recoveryContexts(s);expect(context.turnId).toBe('turn');expect(context.text).toContain('已写入 b')
  expect(context.text).toContain('结果未知');expect(s.recovery).toEqual(['turn'])
  markInterrupted(s,m,'again');expect(s.recovery).toEqual(['turn'])
+})
+test('manual admission dismisses only earlier recovery prompts, retaining their complete safety ledger',()=>{
+ const s=session(),other=session('other')
+ const stopped={role:'assistant',turnId:'old',runState:'running',tools:[{name:'run_terminal',phase:'executing',status:'进行中'}]}
+ s.messages.push({role:'user',turnId:'old',text:'old task'},stopped);markInterrupted(s,stopped,'stop')
+ const second={role:'assistant',turnId:'other-old',runState:'running',tools:[]}
+ other.messages.push({role:'user',turnId:'other-old'},second);markInterrupted(other,second,'stop')
+ expect(recoveryPromptIds(s)).toEqual(['old']);expect(viewSession(s).recoveryAvailable).toBe(true)
+ const pending={role:'user',turnId:'new',text:'new task',recoveryAcknowledged:recoveryPromptIds(s)}
+ const answer={role:'assistant',turnId:'new',runState:'running',tools:[]}
+ s.messages.push(pending,answer)
+ expect(viewSession(s).recoveryAvailable).toBe(false)
+ expect(viewSession(other).recoveryAvailable).toBe(true)
+ expect(stopped.runState).toBe('interrupted');expect(stopped.tools[0].phase).toBe('unknown')
+ expect(s.recovery).toEqual(['old']);expect(recoveryContexts(s)[0].text).toContain('结果未知')
+ // A failed admission rolls back the acknowledgement, without deleting the
+ // old interrupted message or changing the prior ledger.
+ delete pending.recoveryAcknowledged
+ expect(recoveryPromptIds(s)).toEqual(['old'])
+ pending.recoveryAcknowledged=['old']
+ const cold=record(keyProfile(k1),k1,JSON.parse(JSON.stringify(s)))
+ normalizeStore(cold)
+ expect(recoveryPromptIds(cold.sessions[0])).toEqual(['new'])
+ expect(cold.sessions[0].recovery).toEqual(['old','new'])
+ markInterrupted(s,answer,'later stop');expect(recoveryPromptIds(s)).toEqual(['new'])
+ s.messages.splice(-2,2);s.recovery=['old'] // retract the newer pair
+ expect(recoveryPromptIds(s)).toEqual(['old'])
+})
+test('explicit continue and an acknowledgement preceding its interrupted turn cannot silence a prompt',()=>{
+ const s=session();s.recovery=['old','future']
+ s.messages=[{role:'assistant',turnId:'old',runState:'interrupted'},
+   {role:'user',turnId:'resume',localResume:1,recoveryAcknowledged:['old']},
+   {role:'user',turnId:'ordinary',recoveryAcknowledged:['future']},
+   {role:'assistant',turnId:'future',runState:'interrupted'}]
+ expect(recoveryPromptIds(s)).toEqual(['old','future'])
 })
 test('unsupported store and malformed/oversize native transfer fail closed',()=>{
  const db=record(keyProfile(k1));const s=db.sessions[0];expect(()=>normalizeStore({...db,schemaVersion:99})).toThrow()

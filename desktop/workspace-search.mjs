@@ -196,10 +196,28 @@ function nestedRules(root,dirRel,parents,b,signal){
 
 // Arbitrary JS regex runs only in an isolated worker using bounded input.
 // The parent timer terminates even a catastrophic backtracking expression.
+// Search tools commonly receive a leading PCRE-style global modifier from
+// models/grep. Convert only an unambiguous prefix to JS flags. Scoped or
+// mid-pattern groups retain the runtime's native syntax/validation.
+function regexParameters(query,caseSensitive){
+  let source=query
+  const flags=new Set(caseSensitive?[]:['i'])
+  for(;;){
+    const prefix=/^\(\?([ims]*)(?:-([ims]+))?\)/.exec(source)
+    if(!prefix||!prefix[1]&&!prefix[2])break
+    const enabled=prefix[1],disabled=prefix[2]||''
+    if(new Set(enabled+disabled).size!==enabled.length+disabled.length)throw Error('invalid modifier')
+    for(const flag of enabled)flags.add(flag)
+    for(const flag of disabled)flags.delete(flag)
+    source=source.slice(prefix[0].length)
+  }
+  if(!source)throw Error('empty regex')
+  return {source,flags:[...'ims'].filter(flag=>flags.has(flag)).join('')}
+}
 const regexWorkerSource=`
   const {parentPort,workerData}=require('node:worker_threads')
   let regex,error
-  try{regex=new RegExp(workerData.query,workerData.caseSensitive?'':'i')}
+  try{regex=new RegExp(workerData.source,workerData.flags)}
   catch{error='正则表达式无效'}
   parentPort.on('message',({lines,max})=>{
     if(error){parentPort.postMessage({error});return}
@@ -212,8 +230,8 @@ const regexWorkerSource=`
   })
 `
 class RegexMatcher{
-  constructor(query,caseSensitive){
-    this.worker=new Worker(regexWorkerSource,{eval:true,execArgv:[],resourceLimits:{maxOldGenerationSizeMb:32,maxYoungGenerationSizeMb:8,stackSizeMb:4},workerData:{query,caseSensitive}})
+  constructor(spec){
+    this.worker=new Worker(regexWorkerSource,{eval:true,execArgv:[],resourceLimits:{maxOldGenerationSizeMb:32,maxYoungGenerationSizeMb:8,stackSizeMb:4},workerData:spec})
     this.worker.on('error',()=>{})
     this.first=true
   }
@@ -267,7 +285,11 @@ export async function searchWorkspace(workspace,args={},signal,assertScope){
     typeof caseSensitive!=='boolean'||!Number.isInteger(maxResults)||maxResults<1||maxResults>limits.results)
     throw Error('搜索参数无效（名称/全文/正则，最多 100 条，查询必须为非空单行文本）')
   // Validate regex syntax on the parent without running it; worker performs matches.
-  if(mode==='regex'){try{new RegExp(query,caseSensitive?'':'i')}catch{throw Error('正则表达式无效')}}
+  let regexSpec
+  if(mode==='regex'){
+    try{regexSpec=regexParameters(query,caseSensitive);new RegExp(regexSpec.source,regexSpec.flags)}
+    catch{throw Error('正则表达式无效；请修正模式或改用文本搜索（支持开头 (?i) 等修饰）')}
+  }
   const selected=safePath(root,scope,{allowRoot:true})
   const b={deadline:Date.now()+limits.elapsedMs,entries:0,dirs:0,files:0,readBytes:0,
     ignored:0,skipped:0,skippedRules:0,longLines:0,outputBytes:0}
@@ -352,7 +374,7 @@ export async function searchWorkspace(workspace,args={},signal,assertScope){
     }finally{dir.closeSync()}
   }
   try{
-    if(mode==='regex')matcher=new RegexMatcher(query,caseSensitive)
+    if(mode==='regex')matcher=new RegexMatcher(regexSpec)
     // Enforce inherited ignore rules even when a subdirectory or a file was
     // explicitly supplied as the search scope. Like Git, ignored parents are
     // pruned: re-include a parent to allow rules inside its descendants.

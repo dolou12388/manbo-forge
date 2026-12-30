@@ -8,7 +8,8 @@ import {workspaceRoot,safePath} from './workspace-paths.mjs'
 // It does not change the session's workspace root or authorize another tool.
 const check=(ok,why)=>{if(!ok)throw Error(why)}
 const key=p=>p.toLowerCase()
-const approvals=new WeakMap()
+const approvals=new WeakMap(),terminalApprovals=new WeakMap()
+const terminalDirectoryProof=Symbol('host checked external terminal directory')
 export const absoluteFileName=p=>typeof p==='string'&&/^[a-z]:[\\/]/i.test(p)
 const dirId=p=>{
   const st=fs.lstatSync(p,{bigint:true})
@@ -47,6 +48,7 @@ function parents(drive,absolute,includeLeaf){
   return result.join('|')
 }
 export function fileTargets(name,args){
+  if(name==='run_terminal')return absoluteFileName(args?.cwd)?[args.cwd]:[]
   if(name==='apply_patch')return Array.isArray(args?.edits)?args.edits.map(e=>e?.path):[]
   if(['list_files','read_file','write_file','edit_file','search_files','project_instructions'].includes(name))return [args?.path??'.']
   return []
@@ -85,6 +87,14 @@ export function openFileAccess(workspace,names,alive,saved=undefined,scope=undef
     const row=map.get(key(native(name).n));check(row,'该外部路径不属于本次工具请求');return row
   }
   return Object.freeze({root,assertLive,approval(info){
+      if(scope&&info.kind==='shell'&&absoluteFileName(info.cwd)){
+        const row=rowFor(info.cwd),check=()=>checkRow(row,{kind:'directory',allowMissing:false})
+        const t=check(),proof=Object.freeze({})
+        terminalApprovals.set(proof,{scope,check,cwd:t.path,command:info.detail,timeoutSeconds:info.timeoutSeconds})
+        // A Symbol-keyed host capability survives the managed runner's object
+        // spread but cannot appear in JSON/IPC sent by the model or renderer.
+        info[terminalDirectoryProof]=proof
+      }
       if(scope&&absoluteFileName(info.title)&&info.kind==='file'){
         const row=rowFor(info.title),target=checkRow(row,{kind:'file',allowMissing:true});
         if(!row.local&&info.create===!target.stat)approvals.set(info,{scope,check:()=>checkRow(row,{kind:'file',allowMissing:true}),seal:JSON.stringify(info)})
@@ -107,6 +117,11 @@ export function receiptAccess(workspace,receipts,alive){
     saved.set(k,{parent:f.externalParent,guidance:f.externalGuidance})
   }
   return openFileAccess(workspace,names,alive,saved)
+}
+
+export function matchesExternalTerminalApproval(info,scope){
+  const a=terminalApprovals.get(info?.[terminalDirectoryProof]);if(!a||!scope||a.scope.root!==scope.root||a.scope.profile!==scope.profile||a.scope.sessionId!==scope.sessionId||a.scope.projectId!==scope.projectId||a.cwd!==info.cwd||a.command!==info.detail||a.timeoutSeconds!==info.timeoutSeconds)return false
+  try{return a.check().path===info.cwd}catch{return false}
 }
 
 export function matchesExternalFileApproval(info,scope){

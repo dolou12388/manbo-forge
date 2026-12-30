@@ -137,6 +137,21 @@ test('name, full-text and regex mode: casing, line numbers, scope, strict UTF-8 
     await expect(searchWorkspace(root,{...opts,maxResults:101})).rejects.toThrow()
   }finally{clean(root)}
 })
+test('leading global regex modifiers preserve case overrides and do not reinterpret literal searches',async()=>{
+  const root=fixture()
+  try{
+    write(root,'compat.txt','Inspect\nPROJECT SKILL\nroutine\ninspect\nother\n(?i)inspect\n')
+    const pattern='(?i)inspect|project skill|routine'
+    const result=await searchWorkspace(root,{mode:'regex',query:pattern,caseSensitive:true})
+    for(const n of [1,2,3,4,6])expect(result).toContain('compat.txt:'+n+':')
+    expect(result).not.toContain('compat.txt:5:')
+    const exact=await searchWorkspace(root,{mode:'regex',query:'(?im-s)(?-i)^inspect$'})
+    expect(exact).toContain('compat.txt:4:');expect(exact).not.toContain('compat.txt:1:')
+    const literal=await searchWorkspace(root,{mode:'text',query:'(?i)inspect'})
+    expect(literal).toContain('compat.txt:6:');expect(literal).not.toContain('compat.txt:1:')
+    for(const query of ['(?i)','(?x)inspect','(?i-i)inspect','(?i)['])await expect(searchWorkspace(root,{mode:'regex',query})).rejects.toThrow('正则表达式无效')
+  }finally{clean(root)}
+})
 test('unsafe ignore file fails closed instead of searching an excluded subtree',async()=>{
   const root=fixture(),outside=fixture()
   try{

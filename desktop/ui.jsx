@@ -154,7 +154,7 @@ function ToolEvent({t,changes,locked,run,detailKey,view,setView,compact=false,on
       {change?.undoable&&<button className="undo-action" data-undo={change.id} disabled={locked} title="审阅并撤销这项变更" onClick={e=>{e.preventDefault();e.stopPropagation();run('undo',change.id)}}>撤销</button>}</summary>
     {expanded&&<>
       {approvals.some(x=>x.method==='site_read'&&x.decision==='allowed')&&<div className="tool-grant-note"><ShieldCheck/>已按本轮网站读取授权执行。</div>}
-      {auto&&<div className="tool-grant-note"><ShieldCheck/>已按本次会话的完整访问权限允许常规项目操作。</div>}
+      {auto&&<div className="tool-grant-note"><ShieldCheck/>已按本次会话完整访问授权执行。</div>}
       {change&&<div className="change-files">{change.files.map(f=><div key={f.path}><code>{f.path}</code><small>{change.state==='undone'?'已撤销':({planned:'计划',approved:'已批准',writing:'写入中',applied:'已写入',not_applied:'未执行',rolled_back:'已回滚',unknown:'结果未知',rolling_back:'回滚中'}[f.state]||f.state)}</small></div>)}</div>}
       <div className="tool-details">{!protectedOutput&&!!(t.output||t.live)&&<OutputBlock title={t.live?'实时输出':critical?'执行详情':'结果'} text={t.output} live={t.live}/>}
         {!protectedOutput&&t.args&&<details className="tool-arguments"><summary>调用参数</summary><OutputBlock title="参数" text={JSON.stringify(t.args,null,2)}/></details>}
@@ -529,7 +529,7 @@ function Permissions({state,s,project,run,open,onToggle,onClose}){
     </button>
     {open&&<div className="permission-menu" role="menu" aria-label="执行权限"><div className="permission-heading">本对话权限</div>
       <button id="permission-default" role="menuitemradio" aria-checked={!displayFull} className={!displayFull?'chosen':''} onClick={()=>choose('default')}><ShieldCheck/><span><strong>默认权限</strong><small>写入和终端命令需确认</small></span>{!displayFull&&<Check/>}</button>
-      <button id="permission-full" role="menuitemradio" aria-checked={displayFull} className={displayFull?'chosen':''} disabled={state.permission?.configAvailable===false||!!s.recoveryAvailable||!!state.stopping} title={s.recoveryAvailable?'请先以默认权限核对中断任务':state.permission?.configAvailable===false?'当前工作区授权不可验证':undefined} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>{!s.root||!s.projectId?'连接有效项目后减少常规审批':'自动批准常规文件变更和开发命令'}</small></span>{displayFull&&<Check/>}</button>
+      <button id="permission-full" role="menuitemradio" aria-checked={displayFull} className={displayFull?'chosen':''} disabled={state.permission?.configAvailable===false||!!s.recoveryAvailable||!!state.stopping} title={s.recoveryAvailable?'请先以默认权限核对中断任务':state.permission?.configAvailable===false?'当前工作区授权不可验证':undefined} onClick={()=>choose('full')}><ShieldAlert/><span><strong>完整访问权限</strong><small>{!s.root||!s.projectId?'连接有效项目后减少常规审批':'直接执行本机命令；策略禁止时不弹审批'}</small></span>{displayFull&&<Check/>}</button>
       <p>{scope?'范围：'+scope+(pendingFull?' · '+pendingReason:''):pendingFull?pendingReason:'未连接项目，无工作区授权'}<br/>待审批请求不会自动授权；删除、撤销、MCP、浏览器、电脑及高风险操作仍需批准。</p>
     </div>}
   </div>

@@ -40,11 +40,30 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
   ]})
  }
  if(line==='P743_TEST_PAIR')return calls.length?say('P743_TEST_FINISHED'):tool('run_terminal',{command:'npm.cmd test',cwd:'.',timeoutSeconds:65,dependsOnResult:true})
+ if(line==='P743_EXACT_PYTHON'){
+  if(calls.length)return say('P743_EXACT_PYTHON_DONE')
+  return tool('run_terminal',{command:'python -B -X utf8 -m unittest discover -s tools\\protocol_lab\\tests -p "test_*.py"',cwd:'.',timeoutSeconds:1800,dependsOnResult:true})
+ }
+ if(line==='P743_CUSTOM_SCRIPT')return calls.length?say('P743_CUSTOM_SCRIPT_DONE'):tool('run_terminal',{command:'node.exe ".\\build custom.cjs" --profile=preview',cwd:'.',timeoutSeconds:60,dependsOnResult:true})
+ if(line==='P743_CUSTOM_PIPE')return calls.length?say('P743_CUSTOM_PIPE_DONE'):tool('run_terminal',{command:'$data = Get-Content -LiteralPath "pipe source.txt"; $data | ForEach-Object { $_.ToUpperInvariant() } | Set-Content -LiteralPath "pipe result.txt"; Get-Content -LiteralPath "pipe result.txt"',cwd:'.',timeoutSeconds:60,dependsOnResult:true})
+ const outside=/^P743_V3_OUTSIDE_CWD (D:\\Manbo-Test-Archive\\p74-temp\\manbo-p3-test-[a-f0-9]{32}-workspace-B\\外部 构建)$/i.exec(line)
+ if(outside){
+  if(!calls.length)return tool('project_instructions',{path:outside[1]})
+  if(calls.length===1){check(seen('P743_EXTERNAL_GUIDE'),'external AGENTS.md not supplied before command');return tool('run_terminal',{command:'Set-Content -LiteralPath "cwd result.txt" -Value "P743_EXTERNAL_CWD_OK"; Get-Location',cwd:outside[1],timeoutSeconds:130,dependsOnResult:true})}
+  return say('P743_EXTERNAL_CWD_DONE')
+ }
+ if(line==='P743_V3_CANCEL')return calls.length?say('P743_V3_CANCEL_STARTED'):tool('run_terminal',{command:"Set-Content -LiteralPath 'v3-live-pid.txt' -Value $PID; Start-Sleep -Seconds 80; Set-Content -LiteralPath 'v3-finish.txt' -Value 'must-not-finish'",cwd:'.',timeoutSeconds:110,background:true,dependsOnResult:false})
  if(line==='P743_OWNER_WORKFLOW')return calls.length?say('P743_OWNER_WORKFLOW_OK'):tool('run_terminal',{command:'node --check test.cjs; npm.cmd run our-offline-gate',cwd:'.',timeoutSeconds:35,dependsOnResult:true})
  const health=/^P743_OWNER_HEALTH_(\d{4,5})$/.exec(line)
  if(health)return calls.length?say('P743_OWNER_HEALTH_OK'):tool('run_terminal',{command:'Invoke-WebRequest -UseBasicParsing -Method Head -MaximumRedirection 0 -TimeoutSec 3 -Uri http://127.0.0.1:'+health[1]+'/health',cwd:'.',timeoutSeconds:10,dependsOnResult:true})
  if(line==='P743_AFTER_DOWNGRADE')return calls.length?say('P743_DEFAULT_OK'):tool('write_file',{path:'later.txt',content:'manual'})
- if(line==='P743_DANGER')return calls.length?say('P743_DENIED_OK'):tool('run_terminal',{command:"Write-Output 'manual' | Out-Null",cwd:'.',timeoutSeconds:10,background:true})
+ if(line==='P743_INFO_CLEAN')return calls.length?say('P743_INFO_CLEAN_DONE'):tool('run_terminal',{command:"$ErrorActionPreference='Continue'; ssh -V; git --version; python --version; Remove-Item -LiteralPath 'temporary-test-output.tmp'; Write-Output 'P743_INFORMATION_AND_CLEAN_OK'",cwd:'.',timeoutSeconds:60,dependsOnResult:true})
+ if(line==='P743_DANGER'){
+  if(!calls.length)return tool('run_terminal',{command:"Remove-Item -LiteralPath 'manual-only-tree' -Recurse -Force",cwd:'.',timeoutSeconds:10,dependsOnResult:true})
+  if(calls.length===1){check(seen('完整访问策略禁止'),'expected host denial not user rejection');return tool('write_file',{path:'manual-bypass.txt',content:'must not write after forbidden action'})}
+  return say('P743_DENIED_OK')
+ }
+ if(line==='P743_DANGER_DEFAULT')return calls.length?say('P743_DANGER_DEFAULT_DONE'):tool('run_terminal',{command:"Remove-Item -LiteralPath 'manual-only-tree' -Recurse -Force",cwd:'.',timeoutSeconds:10,dependsOnResult:true})
  if(line.startsWith('P743_COLD_')){
   const fields=/^P743_COLD_([a-f0-9-]{36})_(completed|unknown)$/.exec(line);check(fields,'known cold fixture command')
   const system=messages.filter(m=>m.role==='system').map(m=>text(m.content)).join('\n'),marker='MANBO_TERMINAL_STATUS_V1 ',start=system.lastIndexOf(marker)

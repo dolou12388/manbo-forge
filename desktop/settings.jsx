@@ -104,7 +104,7 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
             </select>
           </div>
           <div className="pref-row pref-setting-row">
-            <div className="pref-setting-info"><label htmlFor="global-permission">默认权限</label><small id="global-permission-note">适用于未单独设置的会话。完整访问可自动编辑文件、运行构建和测试，请仅用于可信项目。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前会话使用独立权限。':''}</small></div>
+            <div className="pref-setting-info"><label htmlFor="global-permission">默认权限</label><small id="global-permission-note">适用于未单独设置的会话。完整访问直接执行本机开发操作，仅用于可信项目。{state.permission?.overrideMode&&state.permission.overrideMode!=='inherit'?' 当前会话使用独立权限。':''}</small></div>
             <select id="global-permission" aria-describedby="global-permission-note" title="适用于未设置独立权限的会话" value={state.permission?.globalMode||'default'} onChange={e=>run('globalPermission',e.target.value)}>
               <option value="default">默认权限</option><option value="full">完整访问权限</option>
             </select>

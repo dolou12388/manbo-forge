@@ -10,6 +10,7 @@ test('model success never masks a blocked, denied, failed or uncertain operation
     [{phase:'failed'},'toolFailed'],
     [{phase:'completed',status:'未成功'},'toolFailed'],
     [{phase:'not_executed',decision:'denied'},'denied'],
+    [{phase:'not_executed',decision:'not_granted',hostIssue:'fullLocalForbidden',status:'未执行 · 完整访问策略禁止'},'skipped'],
     [{phase:'not_executed',status:'未执行 · 已达上限'},'skipped'],
     [{phase:'executing'},'unconfirmed'],
     [{phase:'unknown'},'unconfirmed'],
@@ -23,6 +24,8 @@ test('model success never masks a blocked, denied, failed or uncertain operation
     expect(operationState(answer.tools[0],answer).critical).toBeTruthy()
     expect(answer.runState).toBe('succeeded')
   }
+  const forbidden={name:'run_terminal',phase:'not_executed',decision:'not_granted',hostIssue:'fullLocalForbidden',status:'未执行 · 完整访问策略禁止'}
+  expect(operationState(forbidden,turn(forbidden)).critical).toBe('未执行')
   expect(taskOutcome(turn())).toBe('succeeded')
   expect(taskOutcome(turn(done,{phase:'failed'}))).toBe('mixed')
   expect(taskOutcome(turn({phase:'unknown'},done))).toBe('unconfirmed')

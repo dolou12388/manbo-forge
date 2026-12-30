@@ -7,6 +7,7 @@ export function receiptForTool(receipts,tool,originTurnId){
 }
 
 export function toolStatus(t,change){
+  if(t.hostIssue==='fullLocalForbidden'&&(!change||change.state==='rejected'))return '未执行 · 完整访问策略禁止'
   return ({undone:'已撤销',undo_unknown:'撤销结果未知',partial:'部分结果未知',unknown:'结果未知',rolled_back:'已回滚',conflict:'未执行 · 冲突',rejected:'未执行 · 已拒绝',interrupted:'未执行 · 中断'}[change?.state]||t.status||({completed:'已完成',requested:'准备中',awaiting_approval:'待审批',executing:'执行中',cancelled:'已停止',failed:'失败',unknown:'结果未知',not_executed:'未执行'}[t.phase])||'状态未记录')
 }
 export function toolRunning(t,status){

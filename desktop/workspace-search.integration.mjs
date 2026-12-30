@@ -76,3 +76,15 @@ test('Electron/V8 cancels an in-flight regex search without waiting for its watc
   assert(recovered.includes('sample.txt:1:'),recovered)
   assert(!recovered.includes(watchdog),recovered)
 })
+
+test('Electron/V8 accepts the observed leading (?i) regex through the bounded search worker',{timeout:15000},async()=>{
+  assert(process.versions.electron&&process.versions.v8,'Run using Electron')
+  const root=fixture()
+  fs.writeFileSync(path.join(root,'compat.txt'),'Inspect\nPROJECT SKILL\nroutine\nother\n')
+  const result=await searchWorkspace(root,{mode:'regex',query:'(?i)inspect|project skill|routine',caseSensitive:true})
+  for(const n of [1,2,3])assert(result.includes('compat.txt:'+n+':'),result)
+  assert(!result.includes('compat.txt:4:'),result)
+  fs.writeFileSync(path.join(root,'compat.txt'),evil)
+  const bounded=await searchWorkspace(root,{...options,path:'compat.txt',query:'(?i)'+options.query})
+  assert(bounded.includes(watchdog+'（结果可能不完整）'),bounded)
+})

@@ -72,6 +72,6 @@ test('a failed pre-execution grant never writes; a failed post-execution ACK doe
 })
 test('plain local read results retain regular saves; permission decisions, including denials, use barriers',async()=>{
   const modes=[],j=toolJournal(async flag=>{modes.push(flag);return true})
-  for(const item of [{name:'read_file'},{name:'git_diff'},{decision:'denied'},{approvals:[{decision:'cancelled'}]},{changeId:'id'}])expect(await j.outcome(item)).toBe(true)
-  expect(modes).toEqual([false,false,true,true,true])
+  for(const item of [{name:'read_file'},{name:'git_diff'},{decision:'denied'},{approvals:[{decision:'cancelled'}]},{decision:'not_granted',hostIssue:'fullLocalForbidden',approvals:[{method:'policy',decision:'forbidden'}]},{changeId:'id'}])expect(await j.outcome(item)).toBe(true)
+  expect(modes).toEqual([false,false,true,true,true,true])
 })
