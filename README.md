@@ -4,19 +4,19 @@
 
 Manbo Forge 是面向 Windows 的开源 AI Agent 桌面客户端，基于 OpenCode SDK 构建，接入 ManboAPI 提供的对话与图像模型。它在同一个桌面工作空间内组织项目、聊天、工具操作和多 Agent 协同。
 
-当前公开预览版为 **0.32.5**，详见[完整访问权限修复](RELEASE-0.32.5.md)。上一公开预览版为 [0.32.4](RELEASE-0.32.4.md)。当前源码候选 [0.32.6](RELEASE-0.32.6.md) 待发布。实际可下载版本以预览下载页为准。本仓库仅包含客户端源码及构建、测试所需的材料，不含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
+当前公开预览版为 **0.32.6**，详见[后台终端等待与设置返回按钮修复](RELEASE-0.32.6.md)。上一公开预览版为 [0.32.5](RELEASE-0.32.5.md)。实际可下载版本以预览下载页为准。本仓库仅包含客户端源码及构建、测试所需的材料，不含 ManboAPI 服务端、账户数据库、部署配置或生产凭证。
 
 ## 下载与安装
 
 - **最新预览版**：[说明与下载](https://dl.manbo.cloud/preview) · [直接下载安装器](https://dl.manbo.cloud/download/preview) · [对应源码](https://dl.manbo.cloud/preview/sources)
 - 历史 0.18.3 下载：[dl.manbo.cloud](https://dl.manbo.cloud/)
-- 发布附件：[CNB Releases](https://cnb.cool/manbo-forge/releases) · [0.32.5 固定版本](https://cnb.cool/manbo-forge/releases/-/releases/tag/v0.32.5) · [对应客户端源码](https://github.com/dolou12388/manbo-forge/tree/d179568fbd52d5fa7f7f0efa746d2f3ee4aac28e) · [公开校验记录](https://github.com/dolou12388/manbo-forge/blob/c3a805c7fda762ebf4f305791554b1626788d27a/release-keys/v0.32.5-bootstrap.json)
+- 发布附件：[CNB Releases](https://cnb.cool/manbo-forge/releases) · [0.32.6 固定版本](https://cnb.cool/manbo-forge/releases/-/releases/tag/v0.32.6) · [对应客户端源码](https://github.com/dolou12388/manbo-forge/tree/40e2a1863fdd84356a686ba9dd12f6f30e5cfa64) · [公开校验记录](https://github.com/dolou12388/manbo-forge/blob/4e13a4e6a3b19177ec7ef8183f0f74b8ec3d5c12/release-keys/v0.32.6-bootstrap.json)
 
 适用于 Windows 11 x64（其他 Windows 版本未在本次源码发布中确认）。下载对应版本的 Setup EXE，核对发布页面公布的完整性校验值（SHA-256），按安装向导选择目录。为了兼容既有安装与历史数据，内部可执行文件仍名为 `Manbo Agent.exe`。
 
 **安装前请核对来源。** 0.18.3 不支持自动更新。自 0.18.4 起，预览客户端使用固定公钥验证 Ed25519 更新清单和安装包完整性，安装仍需确认。首次安装请对照[预览下载页](https://dl.manbo.cloud/preview)所列对应版本的 GitHub 校验记录核对 SHA-256。
 
-0.32.5 安装器采用 Ed25519 发行清单验签，没有可信 Windows Authenticode 签名，Windows 可能提示未知发布者。请勿关闭系统防护或导入来历不明的证书。无法确认来源时不要运行。详见[签名策略](SIGNING.md)和[版本目录](DOCUMENTATION.md#版本说明)。
+0.32.6 安装器采用 Ed25519 发行清单验签，没有可信 Windows Authenticode 签名，Windows 可能提示未知发布者。请勿关闭系统防护或导入来历不明的证书。无法确认来源时不要运行。详见[签名策略](SIGNING.md)和[版本目录](DOCUMENTATION.md#版本说明)。
 
 ## 快速开始
 
