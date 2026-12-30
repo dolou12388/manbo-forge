@@ -5,6 +5,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {dialog} from 'electron'
+import {planChat} from './chat-directory.mjs'
 import {normalizeStore} from './runtime-state.mjs'
 const reportMarker='MANBO_INSTALLER_FIXTURE_REPORT'
 export async function runInstalledFixture({app,win,db,store,action,softwareUpdates,save,state,update,distribution}){
@@ -29,7 +30,10 @@ export async function runInstalledFixture({app,win,db,store,action,softwareUpdat
         messages:[{role:'user',turnId:'fixture-turn',text:'INSTALLER_SYNTHETIC_HISTORY'},{role:'assistant',model:'fixture-model',turnId:'fixture-turn',runState:'succeeded',text:'保留既有历史',tools:[]}],
         native:{version:1,scope:{profile:'key-installer-fixture',session:'fixture-session',root:''},data:{info:{id:'fixture-native',metadata:{manboSession:'fixture-session'}},messages:[{id:'native-fixture-msg',type:'user',text:'native synthetic transfer marker'}]}},recovery:[],changes:[],localEvents:[]
       }]})
-      normalizeStore(db);assert.ok(await save())
+      normalizeStore(db)
+      // Match startup directory planning before snapshotting the synthetic history.
+      assert.ok(planChat(db,db.sessions[0],root))
+      assert.ok(await save())
       const cipher=await fs.readFile(path.join(store,'sessions.dat'))
       assert.ok(!cipher.includes(Buffer.from('INSTALLER_SYNTHETIC_HISTORY')))
       await fs.writeFile(path.join(root,'history.json'),JSON.stringify({sessions:db.sessions,profile:db.profile,active:db.active,cipherSHA256:createHash('sha256').update(cipher).digest('hex')}))
