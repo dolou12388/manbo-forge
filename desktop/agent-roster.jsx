@@ -72,18 +72,18 @@ export function AgentTeamSettings({state,session,team,setTeam,run}){
   const edit=patch=>setTeam(t=>confirmTeamConfiguration({...t,...patch},state))
   const chooseMode=mode=>setTeam(t=>confirmTeamConfiguration(selectTeamMode(t,mode,state),state))
   function choose(i,patch){setTeam(t=>confirmTeamConfiguration({...t,tasks:t.tasks.map((r,n)=>n===i?{...r,...patch}:r)},state))}
-  return <section className="ar-settings"><h1>协同</h1>
+  return <section className="ar-settings"><h1>子代理</h1>
     <section className="ar-turn" aria-labelledby="ar-turn-title"><h2 id="ar-turn-title">下一条消息</h2>
       <div className="ar-choice" role="radiogroup" aria-labelledby="ar-turn-title">
-        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>不协同</span></label>
-        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
-        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
+        <label><input type="radio" name="team-mode" id="team-off" checked={!team.auto&&!team.enabled} disabled={locked} onChange={()=>chooseMode('off')}/><span>单 Agent</span></label>
+        <label title="由主 Agent 决定是否分工"><input type="radio" name="team-mode" id="auto-enable" checked={team.auto} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('auto')}/><span>自动调度</span></label>
+        <label title="指定两名助手的任务"><input type="radio" name="team-mode" id="team-enable" checked={team.enabled} disabled={locked||!!state.member||!models.length} onChange={()=>chooseMode('manual')}/><span>手动分工</span></label>
       </div>
       {team.auto&&<div className="ar-mode-fields">
         <label className="pref-row">调度方式<select id="auto-route" value={team.route} onChange={e=>edit({route:e.target.value,peerCollaboration:false})}><option value="roster">按成员能力分工</option><option value="graph">依赖调度</option><option value="model">统一使用同一模型</option></select></label>
         {['roster','graph'].includes(team.route)?<p className="ar-pool" id="auto-pool">{pool.length?'候选成员：'+pool.map(p=>p.name).join('、'):'没有可用成员。'}</p>:<label className="pref-row">助手模型<select aria-label="自动调度助手模型" value={team.model} onChange={e=>edit({model:e.target.value})}><option value="">跟随主模型</option>{options}</select></label>}
         <label className="pref-row">人数上限<select id="auto-limit" value={team.limit} onChange={e=>edit({limit:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>{n} 名助手</option>)}</select></label>
-        {team.route==='graph'&&<><label className="pref-row" title="包含主 Agent 与协同成员的本地保守预算；实际计费可能不同">Token 预算<select id="graph-budget" value={team.budget||128000} onChange={e=>edit({budget:Number(e.target.value)})}>{[64000,128000,256000].map(n=><option key={n} value={n}>{n/1000}K</option>)}</select></label><p className="ar-pool">最多 6 项依赖任务 · 只读成果 · 主 Agent 审批修改</p></>}
+        {team.route==='graph'&&<><label className="pref-row" title="包含主 Agent 与子代理的本地保守预算；实际计费可能不同">Token 预算<select id="graph-budget" value={team.budget||128000} onChange={e=>edit({budget:Number(e.target.value)})}>{[64000,128000,256000].map(n=><option key={n} value={n}>{n/1000}K</option>)}</select></label><p className="ar-pool">最多 6 项依赖任务 · 只读成果 · 主 Agent 审批修改</p></>}
         {team.route==='roster'&&<div className="ar-peer-setting">
           <label className="pref-row ar-mode" title="允许只读成员相互提问、回复及复核"><b>成员联调</b>
             <input className="pref-toggle" type="checkbox" id="peer-collaboration" aria-describedby={team.peerCollaboration||Math.min(team.limit,pool.length)<2?'ar-peer-note':undefined} checked={!!team.peerCollaboration} disabled={locked||(!team.peerCollaboration&&Math.min(team.limit,pool.length)<2)} onChange={e=>edit({peerCollaboration:e.target.checked})}/></label>
