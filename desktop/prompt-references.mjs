@@ -53,6 +53,6 @@ export function addReference(entries,value){
 export function referenceSendIssue(entries,command,team){
   if(!entries.length)return ''
   if(command)return '引用不会发送给搜索引擎。请移除引用或改为普通对话。'
-  if(team)return '引用仅用于主模型，请关闭协同或移除引用。'
+  if(team)return '引用仅用于主模型，请关闭子代理或移除引用。'
   return ''
 }

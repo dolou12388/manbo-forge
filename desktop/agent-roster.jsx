@@ -30,7 +30,7 @@ function Roster({state,run,locked}){
     commit('saveAgentProfile',data,()=>{setDraft(null);notify('已保存“'+data.name+'”。');focusBack(data.id)})
   }
   return <section className="agent-roster" aria-labelledby="agent-roster-title">
-    <header className="ar-head"><div><h2 id="agent-roster-title" title="当前账户的成员，编辑不调用模型">成员库</h2></div>
+    <header className="ar-head"><div><h2 id="agent-roster-title" title="当前账户的成员，编辑不调用模型">子代理成员库</h2></div>
       <button type="button" className="ar-add" id="agent-add" ref={add} disabled={block||!!draft||profiles.length>=12||!models.length} onClick={()=>begin(null)}><Plus/>添加成员</button></header>
     {!models.length&&<p className="ar-status">当前没有可选模型。</p>}
     {profiles.length>=12&&<p className="ar-status">成员库已满（12 位）。</p>}
@@ -43,7 +43,7 @@ function Roster({state,run,locked}){
           <input type="checkbox" data-agent-enabled={p.id} checked={p.enabled} disabled={block||!!draft||(!available&&!p.enabled)} aria-label={'启用 '+p.name} className="pref-toggle" onChange={e=>{const enabled=e.target.checked;commit('saveAgentProfile',{id:p.id,name:p.name,model:p.model,capability:p.capability,enabled},()=>notify('已'+(enabled?'启用':'停用')+'“'+p.name+'”。'))}}/></label>
           <button type="button" className="icon-btn" data-agent-edit={p.id} disabled={block||!!draft} aria-label={'编辑 '+p.name} title="编辑" onClick={()=>begin(p)}><Pencil/></button>
           <button type="button" className="icon-btn" data-agent-remove={p.id} disabled={block||!!draft} aria-label={'删除 '+p.name} title="删除" onClick={()=>{setConfirm(p.id);notify('')}}><Trash2/></button></div>
-        {confirm===p.id&&<div className="ar-confirm" role="group" aria-label="确认删除成员"><span>删除“{p.name}”？以往的协同记录会保留。</span>
+        {confirm===p.id&&<div className="ar-confirm" role="group" aria-label="确认删除成员"><span>删除“{p.name}”？以往的子代理记录会保留。</span>
           <button type="button" onClick={()=>{setConfirm(null);focusBack(p.id)}} disabled={block}>取消</button><button type="button" className="ar-danger" id="agent-delete-confirm" disabled={block} onClick={()=>commit('removeAgentProfile',{id:p.id},()=>{setConfirm(null);notify('已删除“'+p.name+'”。');focusBack()})}>确认删除</button></div>}
       </li>})}</ul>}
     {!profiles.length&&!draft&&<div className="ar-empty"><Users/><strong>还没有成员</strong></div>}

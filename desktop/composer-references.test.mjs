@@ -161,7 +161,7 @@ test('bounded strict renderer shape and worker-only context validation',()=>{
   const id=randomUUID()
   expect(referencePayload({text:'read',referenceTokens:[id]})).toEqual({value:{text:'read'},tokens:[id]})
   for(const wrong of ['src/a',null,[id,id],[...Array(9)].map(()=>randomUUID()),[{path:'a'}]])expect(()=>referencePayload({text:'read',referenceTokens:wrong})).toThrow()
-  expect(()=>checkReferenceSend('autoSend','task',[id])).toThrow('关闭协同')
+  expect(()=>checkReferenceSend('autoSend','task',[id])).toThrow('关闭子代理')
   expect(()=>checkReferenceSend('teamSend','task',[id])).toThrow()
   expect(()=>checkReferenceSend('send',' /gitHub test',[id])).toThrow('搜索命令')
   expect(()=>checkReferenceSend('send','normal',[id])).not.toThrow()

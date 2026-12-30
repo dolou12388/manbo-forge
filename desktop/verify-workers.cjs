@@ -25,7 +25,20 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
     }
     throw Error(label+' '+JSON.stringify(state().workers.map(r=>[r.name,r.processStatus,r.pending])))
   }
+  const mixed=process.env.MANBO_P764_MIXED==='1'
   if(process.env.MANBO_V6_TEST_PHASE==='p763-reopen'){
+    if(mixed){
+      await wait(850)
+      const rows=db.sessions.filter(s=>s.worker)
+      assert.deepEqual(rows.map(s=>s.worker.processStatus).sort(),['completed','unknown'])
+      assert.ok(active().messages.at(-1).text.endsWith('FINAL_MIXED_MARKER'))
+      assert.equal(active().messages.length,800)
+      assert.equal(jobs.size,0)
+      assert.equal(network,0)
+      assert.equal(state().workers.filter(r=>r.pending).length,0)
+      console.log('MIXED REOPEN 800 MESSAGES, UNKNOWN AND COMPLETED, NO REPLAY')
+      app.quit();return
+    }
     await wait(500)
     assert.ok(state().projects.some(p=>p.root===root&&p.collaboration))
     if(db.discussions?.length)assert.ok(db.sessions.some(s=>s.worker?.mode==='qa'&&s.worker.discussionId===db.discussions[0].id))
@@ -63,6 +76,22 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   assert.equal(state().gitSetup,null)
   assert.equal(state().projects.find(p=>p.id===projectConsent.projectId).collaboration,false)
   await assert.rejects(act('memberCreate',projectConsent),/开启协同/)
+  if(mixed){
+    for(const via of ['sidebar','composer']){
+      declined=false
+      if(via==='composer'){
+        await js('document.querySelector("#team-mode").click()')
+        await until(()=>js('!!document.querySelector("#team-enable-project")'),'composer entry')
+        assert.deepEqual(await js('Array.from(document.querySelectorAll(".team-menu [role=menuitemradio]"),x=>x.textContent.trim())'),['单 Agent','自动子代理','手动子代理'])
+      }
+      await js(via==='sidebar'?'document.querySelector("[aria-label=开启项目协同]").click()':'document.querySelector("#team-enable-project").click()')
+      await until(()=>declined,'same consent: '+via)
+      await wait(200)
+      assert.ok(!state().projects.find(p=>p.id===projectConsent.projectId).collaboration)
+      assert.equal(state().gitSetup,null)
+      assert.ok(await js('!document.querySelector("#workers,#discussion")&&document.querySelector("#team-mode").textContent.trim()==="单 Agent"'))
+    }
+  }
   dialog.showMessageBox=async()=>({response:1})
   await act('collaborationEnable',projectConsent)
   if(plain){
@@ -81,10 +110,20 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   if(plain)dialog.showOpenDialog=async()=>({filePaths:['client.json','server.json'].map(f=>path.join(root,f))})
   await act('autoSessionTitles',false)
   const base={scope:scope(),projectId:active().projectId,model,permission:'default',effort:'default',skills:[],facts:[],capability:'QA'}
+  const projectChat=active().id
   for(const name of ['Alpha','Beta'])await act('memberCreate',{...base,name,model:name==='Alpha'?model:model+'-alt',soul:'SECRET_SOUL',note:''})
   const [a,b]=state().agentHomes
+  if(mixed)await act('select',projectChat)
   const origin=active().id
   await until(()=>js('!!document.querySelector("#workers")'),'worker button')
+  if(mixed){
+    await until(()=>js('!!document.querySelector("#team-mode")'),'ordinary project chat')
+    await js('document.querySelector("#team-mode").click()')
+    await until(()=>js('!!document.querySelector("#team-quick-off")'),'subagents retained')
+    assert.ok(await js('!document.querySelector("#enable-collaboration,#team-enable-project,[aria-label=开启项目协同]")'))
+    await js('document.querySelector("#team-mode").click()')
+    console.log('HEADER, SIDEBAR, COMPOSER CONSENT AND SINGLE AGENT FALLBACK OK')
+  }
   await js('document.querySelector("#workers").click()')
   await until(()=>js('!!document.querySelector("#work-title")'),'panel')
   await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
@@ -111,7 +150,7 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
   const approve=(id,allow=true)=>act('approve',{id,allow})
   const done=s=>until(()=>!jobs.has(s.id),'completion')
   let one,discussionId
-  if(plain)one=await dispatch(a,'TASK_A')
+  if(plain||mixed)one=await dispatch(a,'TASK_A')
   else{
     for(const name of ['Planner','Reviewer'])await act('memberCreate',{...base,name,model:'fixture-discussion-p762',soul:'SECRET_SOUL',note:''})
     const home=name=>state().agentHomes.find(m=>m.name===name).homeId
@@ -147,6 +186,12 @@ module.exports=async({win,db,store,action,update,state,app,jobs,save})=>{
     console.log(label+' Worker count '+processes.length+' RSS MiB '+Math.round(processes.reduce((n,x)=>n+x.WorkingSet64,0)/1048576))
   }
   memory('review')
+  if(mixed){
+    await require('./verify-mixed.cjs')({app,win,db,store,jobs,one,two,origin,select,approve,id1,id2,done,update,js,until,wait,hosts,memory,state})
+    assert.equal(network,0)
+    assert.ok(await save(true))
+    app.quit();return
+  }
   assert.equal(one.worker.base,two.worker.base)
   if(plain){
     assert.equal(one.worker.mode,'snapshot')

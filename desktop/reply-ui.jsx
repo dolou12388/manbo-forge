@@ -28,7 +28,7 @@ export function useReplyDraft(state,session){
 export function replySendIssue(target,command,team){
   if(!target)return ''
   if(command)return '搜索命令不能携带消息回复。'
-  return team?'回复仅用于当前主对话，请关闭协同。':''
+  return team?'回复仅用于当前主对话，请关闭子代理。':''
 }
 function ReplyPreview({value}){
   return <><span className="reply-role">{roleLabel(value.role)}{value.truncated&&<small> · 已截断至 1200 字</small>}</span>

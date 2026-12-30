@@ -54,7 +54,7 @@ module.exports=async({phase,win,db,state,action,update,js,click,until,wait,input
   await input('#agent-name',back);assert.equal(await js('document.querySelector("#agent-save").disabled'),true)
   await input('#agent-name',front);await click('#agent-save');await until(async()=>!await has('#agent-editor'),'saved duplicate correction')
   assert.equal(await val('#auto-route'),'roster','capability-based dispatch remains selected')
-  await click('#settings-back');assert.equal(await text('#team-mode'),'自动协同');assert.match(await text('.team-chip'),/最多 2 名助手.*额外计费/)
+  await click('#settings-back');assert.equal(await text('#team-mode'),'自动子代理');assert.match(await text('.team-chip'),/最多 2 名助手.*额外计费/)
   assert.equal(noteCount(),original);assert.equal(state().tasks.length,0,'editing does not create a model turn')
   await send('P58_ROUTE_FRONT_BACK');await settled('P58_ROUTE_MERGED')
   assert.deepEqual(answer().team.map(p=>[p.agentId,p.name,p.model,p.capability,p.task,p.result]),[

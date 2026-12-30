@@ -16,7 +16,7 @@ const overlaps=(a,b)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/')
 export function admitGraph(value,models,profiles){
   if(!exactFields(value,['text','mode','limit','budget'])||value.mode!=='graph'||!GRAPH_BUDGETS.includes(value.budget)||![1,2,3].includes(value.limit))fail('请选择有效的协同预算和并行数')
   const pool=eligibleProfiles(profiles,models)
-  if(!pool.length)fail('没有已启用且模型可用的协同成员')
+  if(!pool.length)fail('没有已启用且模型可用的子代理')
   return Object.freeze({mode:'graph',limit:value.limit,budget:value.budget,profiles:pool})
 }
 export const splitBudget=total=>{

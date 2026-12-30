@@ -26,7 +26,7 @@ test('placeholder text and fallback primary model are not configured, eligible s
   const state={models:['m'],agentProfiles:[]}
   const auto=selectTeamMode(fresh(),'auto',state),manual=selectTeamMode(fresh(),'manual',state)
   expect(teamConfigured(auto,state)).toBe(false);expect(teamConfigured(manual,state)).toBe(false)
-  expect(teamIssue(auto,state)).toBe('请完成协同配置。')
+  expect(teamIssue(auto,state)).toBe('请完成子代理配置。')
   const confirmed=confirmTeamConfiguration(auto,state)
   expect(teamConfigured(confirmed,state)).toBe(true)
   expect(teamConfigured(selectTeamMode(selectTeamMode(confirmed,'off',state),'auto',state),state)).toBe(true)

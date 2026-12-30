@@ -28,7 +28,7 @@ test('only valid broker tokens form chips, bounded 8 unique; direct and team not
  expect(addReference(entries,token(9))).toHaveProperty('error')
  expect(addReference([], {kind:'file',label:'forged'})).toHaveProperty('error')
  expect(referenceSendIssue(entries,['/search','search','q'],false)).toMatch(/搜索引擎/)
- expect(referenceSendIssue(entries,null,true)).toMatch(/协同/)
+ expect(referenceSendIssue(entries,null,true)).toMatch(/关闭子代理/)
  expect(referenceSendIssue(entries,null,false)).toBe('')
 })
 test('renderer scope invalidates when active owner/session/root/model changes or archived',()=>{

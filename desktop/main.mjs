@@ -2660,11 +2660,11 @@ async function start(s,text,tasks,auto,imageTurn=null,documentTurn=null,schedule
   if(worker)requireEnabled(db,worker.project)
   if(member&&(!memoryScopeValid(s,true)||!db.models.includes(s.model)))throw Error('请检查成员的项目目录和可用模型')
   if(member&&[...jobs.values()].filter(j=>j.session?.agentId).length>=2)throw Error('已有两条成员会话正在运行，请等待其中一条完成')
-  if(member&&(scheduledRun||auto||tasks))throw Error('成员会话仅用于独立对话，请在普通会话内启动协同或定时任务')
+  if(member&&(scheduledRun||auto||tasks))throw Error('成员会话仅用于独立对话，请在普通会话内启动子代理或定时任务')
   const reasoningEffort=scheduledRun||auto?.resume?undefined:admitSessionReasoning(s,reasoningRoute(db,s.model))
   if(resumeAction&&(!recoveryPromptIds(s).length||text!==resumeInstruction||tasks||auto||imageTurn||documentTurn||scheduledRun||referenceTurn||replyTurn||editAdmission))throw Error('中断恢复范围已变化')
   if(s.retractJournal)throw Error('上次撤回尚未结算，请先核对并处理撤回记录')
-  if(referenceTurn&&(scheduledRun||tasks||auto))throw Error('请移除引用或关闭协同后发送')
+  if(referenceTurn&&(scheduledRun||tasks||auto))throw Error('请移除引用或关闭子代理后发送')
   if(replyTurn&&(scheduledRun||tasks||auto||s.recovery?.length))throw Error('请移除回复引用或结束会话恢复后发送')
   if(scheduledRun&&(imageTurn||documentTurn||tasks||auto||s.recovery?.length||db.profile!==scheduledRun.profile||!scheduleScopeValid(db,s,store)))throw Error('定时任务会话、权限或恢复范围无效')
   // Only validated handles from the local brokers introduce selected data.
@@ -3155,7 +3155,7 @@ async function browserPolicy(allow){
   }finally{browserPolicyChanging=false;update()}
 }
 async function action(type,value){
-  if(['teamSend','autoSend','backgroundTeam','graphResume'].includes(type)&&active()?.agentId)throw Error('请在普通会话中启动协同')
+  if(['teamSend','autoSend','backgroundTeam','graphResume'].includes(type)&&active()?.agentId)throw Error('请在普通会话中启动子代理')
   const detachedTeam=type==='backgroundTeam'
   if(detachedTeam){
     if(!value||typeof value.text!=='string'||!Array.isArray(value.tasks)||Object.keys(value).some(k=>!['tasks','text'].includes(k)))throw Error('后台分工仅支持手动文字任务')

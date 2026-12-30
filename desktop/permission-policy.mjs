@@ -59,7 +59,7 @@ export function manualTurnReason(j,grant){
   if(!localFull&&j.replyTurn)return '本轮引用了历史消息，需要确认本次操作'
   if(j.externalInput)return '本轮已读取外部内容，需要确认本次操作'
   if(j.answer?.team||j.graphMode)return '本轮涉及协同任务，需要确认本次操作'
-  if(j.answer?.autoLimit)return '本轮启用了自动协同，需要确认本次操作'
+  if(j.answer?.autoLimit)return '本轮启用了自动子代理，需要确认本次操作'
   return ''
 }
 
