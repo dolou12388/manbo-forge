@@ -52,7 +52,7 @@ import {openProjectDirectory} from './project-explorer.mjs'
 import {normalizeProjects,ensureProject,attachProject,projectFor,projectViews,renameProject,renameSession,setProjectCollapsed,setProjectArchived,setSessionArchived,selectSession,touchSession} from './project-state.mjs'
 import {captureVerificationIntent} from './verification-intent.mjs'
 import {manualTurnReason,attachmentInspection,permissionScope,samePermissionScope,permissionDecision} from './permission-policy.mjs'
-import {explicitlyRequestedCommand} from './full-local-policy.mjs'
+import {explicitlyRequestedCommand,canContinueAfterForbidden,prepareFullLocalPolicy} from './full-local-policy.mjs'
 import {fullPolicyVersion,permissionPreferences,setGlobalPermissionPreference,setSessionPermissionPreference,configuredPermissionScope,bindPendingPermissionPreference} from './permission-preferences.mjs'
 import {changeSkillFiles} from './skill-files.mjs'
 import {GuidanceTurn,guidanceTools,discoverGuidance,guidanceView,skillPrefs,setSkillEnabled,setSkillSelected,staleSelection,consumeSkillSelection} from './guidance-runtime.mjs'
@@ -1123,6 +1123,7 @@ function fullLocalForbiddenError(j,item,info,reason){
   // No approval card and no execution lease. This is a host denial, not a
   // user's rejection. Preserve the durable receipt in ordinary tool history.
   j.fullLocalForbidden??={callId:item.callId,reason}
+  item.fullLocalForbiddenReason=reason
   appendApproval(item,info,'policy','forbidden',reason,j.secrets)
   item.hostIssue='fullLocalForbidden';item.decision='not_granted';item.phase='not_executed';item.status='未执行 · 完整访问策略禁止'
   return Object.assign(Error(reason),{code:'FORGE_FULL_LOCAL_FORBIDDEN'})
@@ -1364,10 +1365,11 @@ async function processTool(j,msg){
   j.currentTool={item,controller}
   let result,terminalExit,guidanceText='',approvedImage=null,documentTransfer
   try{
+    if(msg.name==='run_terminal'&&activeFullAccessGrant(j)){ await prepareFullLocalPolicy(msg.name,msg.args,!!j.fullLocalForbidden); if(toolSignal.aborted)throw Error('任务已停止') }
     // Do not let a model repackage a forbidden command as another shell
     // invocation or a file mutation in this turn. Review tools remain
     // available to inspect a safe alternative; a new user request may act.
-    if(j.fullLocalForbidden&&mutatingTools.includes(msg.name))throw fullLocalForbiddenError(j,item,{kind:msg.name==='run_terminal'?'shell':'file',title:msg.name,cwd:j.session.root},'本轮已有完整访问策略禁止的命令，后续变更已停止')
+    if(j.fullLocalForbidden&&mutatingTools.includes(msg.name)&&!canContinueAfterForbidden(msg.name,msg.args))throw fullLocalForbiddenError(j,item,{kind:msg.name==='run_terminal'?'shell':'file',title:msg.name,cwd:j.session.root},'本轮已有完整访问策略禁止的命令，后续变更已停止')
     const targets=fileTargets(msg.name,msg.args),guard=targets.some(absoluteFileName)?externalJobGuard(j,toolSignal):null
     const fileAccess=guard?openFileAccess(j.session.root,targets,guard.alive,undefined,guard.grant):null
     const outside=externalGuide(j.guidance,msg.name,msg.args,fileAccess)
@@ -1580,7 +1582,7 @@ async function processTool(j,msg){
   if(item.hostIssue==='fullLocalForbidden'){
     // A file receipt records rejection by the broker, not a human click.
     item.phase='not_executed';item.status='未执行 · 完整访问策略禁止';item.decision='not_granted'
-    result=(guidanceText?guidanceText+'\n\n本次工具结果：\n':'')+fullLocalForbiddenResult(j.fullLocalForbidden.reason)
+    result=(guidanceText?guidanceText+'\n\n本次工具结果：\n':'')+fullLocalForbiddenResult(item.fullLocalForbiddenReason||j.fullLocalForbidden.reason)
   }
   // Guidance changed after approval but before an effect. Retain the real
   // approval decision; do not turn this into a user denial or a success.

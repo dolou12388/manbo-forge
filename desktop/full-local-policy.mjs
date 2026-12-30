@@ -1,3 +1,4 @@
+import {inspectMetadataPowerShell,maskProvenExclusions,prepareMetadataPowerShell} from './powershell-policy.mjs'
 // Consent-based local command execution (v3). This is NOT a command sandbox.
 // A user deliberately trusts project code and its native toolchain. Do not
 // treat an interpreter, a command name, flags, quoting, a pipe, or a custom
@@ -6,6 +7,7 @@
 // requests in v3 (Never), instead of repeatedly prompting. They are not
 // a semantic guarantee about arbitrary scripts or their child processes.
 export const fullLocalPolicyVersion=3
+const credentialPath=/(?:^|[\s"'\\/])(?:\.ssh|\.gnupg|\.aws|\.kube|\.git-credentials|\.netrc|\.npmrc|id_rsa|id_ed25519|\.env(?:\.(?:local|production|development|test))?)(?=$|[\s"'\\/;,|])/i
 function visibleCode(command){
  let quote='',out=''
  for(let i=0;i<command.length;i++){
@@ -65,7 +67,8 @@ export function fullLocalCommandRisk(command,{explicitExternal=false}={}){
   const batchRemote=/(?:^|[;|&({=\r\n])\s*(?:sftp|ftp)(?:\.exe)?\s+[^;|\r\n]*\s(?:-b|-s:)\S*/i.test(code)
   const publish=/(?:^|[;|&({=\r\n])\s*(?:git(?:\.exe)?\s+push|(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?\s+publish|(?:twine|docker)\s+(?:upload|push)|gh\s+release\s+create|(?:kubectl|helm)\s+(?:apply|delete|install|upgrade|uninstall))\b/i.test(code)
   if(!explicitExternal&&(visibleRemoteChange||scpUpload||batchRemote||publish))return '明确的外部变更缺少本轮用户指定命令的授权'
-  if(/(?:^|[\s"'\\/])(?:\.ssh|\.gnupg|\.aws|\.kube|\.git-credentials|\.netrc|\.npmrc|id_rsa|id_ed25519|\.env(?:\.(?:local|production|development|test))?)(?=$|[\s"'\\/;,|])/i.test(command))return '明确的私密凭证或配置路径需要用户处理'
+
+  if(credentialPath.test(command)&&credentialPath.test(maskProvenExclusions(command)))return '明确的私密凭证或配置路径需要用户处理'
   // Read-only HTTP and local service development are normal. Plainly
   // visible external mutation/upload or credential forwarding is not.
   if(/(?:^|[;|&({=\r\n])\s*(?:invoke-webrequest|invoke-restmethod|iwr|irm|curl(?:\.exe)?|wget)\b/i.test(code)){
@@ -79,4 +82,15 @@ export function fullLocalCommandRisk(command,{explicitExternal=false}={}){
     }
   }
   return ''
+}
+
+// Only independently proven metadata commands may continue in a turn that
+// already contains a forbidden operation. Other tools keep the existing fence.
+export function canContinueAfterForbidden(name,args){
+  if(name!=='run_terminal'||typeof args?.command!=='string')return false
+  return fullLocalCommandRisk(args.command)===''&&inspectMetadataPowerShell(args.command).readOnly
+}
+export function prepareFullLocalPolicy(name,args,afterForbidden=false){
+  if(name!=='run_terminal'||typeof args?.command!=='string')return Promise.resolve()
+  return afterForbidden||credentialPath.test(args.command)?prepareMetadataPowerShell(args.command):Promise.resolve()
 }

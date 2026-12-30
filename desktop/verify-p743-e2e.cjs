@@ -25,7 +25,22 @@ module.exports=async({win,db,store,action,update,state,app})=>{
  dialog.showOpenDialog=async()=>({filePaths:[chosen],canceled:false});dialog.showMessageBox=async()=>({response:0})
  global.fetch=async(input,opts={})=>{const u=new URL(input?.url||input);assert.equal(u.origin,'https://api.manbo.cloud');if(u.pathname==='/api/pricing')return Response.json({success:true,data:[],supported_endpoint:{}});assert.equal(u.pathname,'/v1/models');assert.equal(new Headers(opts.headers).get('authorization'),'Bearer '+key);return Response.json({data:[{id:model}]})}
  try{
- if(phase==='document-cancel'){
+ if(phase==='permission-scan'){
+  await apply('login',key);await until(()=>js("!!document.querySelector('main textarea')"),'signed-in real composer')
+  await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)
+  const owner=sess();assert.equal(owner.root,dir)
+  await apply('permission','full');assert.equal(state().permission.mode,'full')
+  fs.mkdirSync(local('.ssh'));fs.mkdirSync(local('manual-only-tree'));fs.writeFileSync(local('manual-only-tree/keep.txt'),'KEEP')
+  fs.writeFileSync(local('PERMISSION_SCAN_MARKER.txt'),'fixture')
+  await send('P743_PERMISSION_SCAN');await finished(owner,'P743_PERMISSION_SCAN_OK')
+  const scan=owner.messages.at(-1).tools.find(t=>t.name==='run_terminal')
+  assert.equal(scan.phase,'completed');assert.ok(scan.approvals.some(a=>a.method==='full'&&a.decision==='allowed'));assert.ok(scan.output.includes('PERMISSION_SCAN_MARKER.txt'));assert.ok(!scan.output.includes('.ssh'));assert.ok(!state().approval)
+  mark('Actual PowerShell skipped synthetic credential directory and delivered inventory with full grant')
+  await send('P743_PERMISSION_DENY_THEN_LIST');await finished(owner,'P743_PERMISSION_DENY_THEN_LIST_OK')
+  const tools=owner.messages.at(-1).tools.filter(t=>['run_terminal','write_file'].includes(t.name))
+  assert.equal(tools.length,3);assert.equal(tools[0].hostIssue,'fullLocalForbidden');assert.equal(tools[1].phase,'completed');assert.ok(tools[1].output.includes('PERMISSION_SCAN_MARKER.txt'));assert.equal(tools[2].hostIssue,'fullLocalForbidden');assert.ok(!exists('manual-bypass.txt'));assert.equal(read('manual-only-tree/keep.txt'),'KEEP');assert.ok(!state().approval)
+  mark('Independent actual metadata query continued after denied destructive command; subsequent mutation still denied')
+ }else if(phase==='document-cancel'){
   const fixture=require('./verify-workspace-document-fixture.json')
   await apply('login',key);await until(()=>js("!!document.querySelector('main textarea')"),'signed-in real composer')
   await apply('folder');await apply('model',model);await apply('autoSessionTitles',false)

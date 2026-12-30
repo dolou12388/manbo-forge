@@ -122,6 +122,17 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
  if(health)return calls.length?say('P743_OWNER_HEALTH_OK'):tool('run_terminal',{command:'Invoke-WebRequest -UseBasicParsing -Method Head -MaximumRedirection 0 -TimeoutSec 3 -Uri http://127.0.0.1:'+health[1]+'/health',cwd:'.',timeoutSeconds:10,dependsOnResult:true})
  if(line==='P743_AFTER_DOWNGRADE')return calls.length?say('P743_DEFAULT_OK'):tool('write_file',{path:'later.txt',content:'manual'})
  if(line==='P743_INFO_CLEAN')return calls.length?say('P743_INFO_CLEAN_DONE'):tool('run_terminal',{command:"$ErrorActionPreference='Continue'; ssh -V; git --version; python --version; Remove-Item -LiteralPath 'temporary-test-output.tmp'; Write-Output 'P743_INFORMATION_AND_CLEAN_OK'",cwd:'.',timeoutSeconds:60,dependsOnResult:true})
+ if(line==='P743_PERMISSION_SCAN'){
+  if(!calls.length)return tool('run_terminal',{command:"$skipNames=@('System Volume Information','.ssh','.aws','.kube'); foreach($item in (Get-ChildItem -LiteralPath . -Force)){if($skipNames -contains $item.Name){continue}; Write-Output $item.Name}",cwd:'.',timeoutSeconds:30,dependsOnResult:true})
+  check(seen('PERMISSION_SCAN_MARKER.txt'),'metadata scan did not return marker')
+  return say('P743_PERMISSION_SCAN_OK')
+ }
+ if(line==='P743_PERMISSION_DENY_THEN_LIST'){
+  if(!calls.length)return tool('run_terminal',{command:"Remove-Item -LiteralPath 'manual-only-tree' -Recurse -Force",cwd:'.',timeoutSeconds:10,dependsOnResult:true})
+  if(calls.length===1)return tool('run_terminal',{command:"Get-ChildItem -LiteralPath . -Force -ErrorAction Stop | Select-Object Mode,Name,@{Name='GiB';Expression={if(-not $_.PSIsContainer){[math]::Round($_.Length/1GB,2)}}},LastWriteTime | Format-Table -AutoSize",cwd:'.',timeoutSeconds:30,dependsOnResult:true})
+  if(calls.length===2){check(seen('PERMISSION_SCAN_MARKER.txt'),'separate metadata query was blocked');return tool('write_file',{path:'manual-bypass.txt',content:'must not write after forbidden action'})}
+  return say('P743_PERMISSION_DENY_THEN_LIST_OK')
+ }
  if(line==='P743_DANGER'){
   if(!calls.length)return tool('run_terminal',{command:"Remove-Item -LiteralPath 'manual-only-tree' -Recurse -Force",cwd:'.',timeoutSeconds:10,dependsOnResult:true})
   if(calls.length===1){check(seen('完整访问策略禁止'),'expected host denial not user rejection');return tool('write_file',{path:'manual-bypass.txt',content:'must not write after forbidden action'})}
