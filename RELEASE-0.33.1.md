@@ -1,6 +1,8 @@
 # Manbo Forge 0.33.1 · 交互式网页与文件交付
 
-Windows x64 预览候选；公开下载版本以[预览下载页](https://dl.manbo.cloud/preview)为准。
+Windows x64 预览版已于 2026-12-31 发布。公开下载：[预览下载页](https://dl.manbo.cloud/preview) · [CNB 固定版本](https://cnb.cool/manbo-forge/releases/-/releases/tag/v0.33.1) · [客户端源码](https://github.com/dolou12388/manbo-forge/tree/231a5399d96c8801f75da458d8a12e7a270c469e) · [公开校验记录](https://github.com/dolou12388/manbo-forge/blob/a85ced7d5a0fe5d35d0a5284cafe7893013f80e7/release-keys/v0.33.1-bootstrap.json)。
+
+安装器 SHA-256：`20C5B320DFAB7DD3D5C4EF6A7106C43477FE891002314606574C0B4981AEC724`；大小 164,784,001 字节。更新清单使用 Ed25519 签名；安装器没有可信 Windows Authenticode 签名。
 
 <!-- client-notes -->
 - 点击本地 HTML 成果或网页链接，默认用内置浏览器打开；也可在设置中改用系统浏览器。本地网页支持表单交互，紧凑的双行工具栏为正文留出更多空间。
