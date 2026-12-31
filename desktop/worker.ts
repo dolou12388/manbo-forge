@@ -741,6 +741,7 @@ lines.on('line',line=>{
     const image=msg.image
     if(image&&entry.name==='browser_screenshot'&&a.input.browserVision&&!a.input.assistant&&image.mimeType==='image/png'&&typeof image.base64==='string'&&image.base64.length<=1572864&&/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64))entry.resolve({text:msg.result,image})
     else entry.resolve(msg.result)
+    if(msg.ack===true)emit({type:'toolResultReceived',runId:a.input.runId,id:msg.id})
   }
 })
 lines.on('close',()=>{void dispose()})

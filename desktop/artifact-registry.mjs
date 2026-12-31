@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {matchingChange} from './change-state.mjs'
-import {documentTextExtensions,documentStructuredExtensions} from './attachments/document-limits.mjs'
+import {previewKind} from './artifact-formats.mjs'
 import {maxFileBytes} from './file-changes.mjs'
 import {permissionScope} from './permission-policy.mjs'
 import {privateResearchText} from './research-sources.mjs'
@@ -44,18 +44,18 @@ function knownSecrets(db,add=[]){
   }
   return [...set]
 }
-function classified(relative,secrets){
+const webTypes=Object.freeze(Object.assign(Object.create(null),{
+  html:['text/html','html'],htm:['text/html','html'],js:['text/javascript','code'],mjs:['text/javascript','code'],css:['text/css','code'],
+  png:['image/png','image'],jpg:['image/jpeg','image'],jpeg:['image/jpeg','image'],webp:['image/webp','image'],gif:['image/gif','image'],ico:['image/x-icon','image'],avif:['image/avif','image'],bmp:['image/bmp','image'],svg:['image/svg+xml','code'],
+  woff:['font/woff','image'],woff2:['font/woff2','image'],ttf:['font/ttf','image'],otf:['font/otf','image']
+}))
+function classified(relative,secrets,web=false){
   if(typeof relative!=='string'||!relative||relative.length>360||clipName.test(relative)||!safeText(relative,secrets))return null
   const parts=relative.split('/'),name=parts.at(-1)
   if(parts.length>12||parts.some(p=>!p||p.length>255||p.startsWith('.')||/[ .]$/.test(p)||device.test(p)||isProtectedSegment(p)||credentialName.test(p)||p.toLowerCase()==='node_modules'))return null
   const format=path.posix.extname(name).slice(1).toLowerCase()
-  let kind
-  if(['jpg','jpeg','png','webp'].includes(format))kind='image'
-  else if(format==='pdf')kind='pdf'
-  else if(documentStructuredExtensions.includes(format))kind='document'
-  else if(['html','htm'].includes(format))kind='html'
-  else if(documentTextExtensions.includes(format))kind=['txt','md','markdown','log','csv','tsv'].includes(format)?'text':'code'
-  else return null
+  const kind=web?(webTypes[format]?.[1]||null):previewKind(format)
+  if(!kind)return null
   return {path:relative,name,format,kind}
 }
 function checkedOwnerScope(db,s,checkpointOnly=false,completedStudioRead=false){
@@ -106,6 +106,74 @@ function checkedBytes(sc,f,prior,secrets,max){
     const result=bytes.subarray(0,n)
     checkContent(result,f,secrets)
     return result
+  }finally{fs.closeSync(fd)}
+}
+// Only called after explicit selection of the exact HTML resource list.
+export function readHtmlResource(db,s,relative,secrets,maxBytes){
+  const sc=scope(db,s),known=knownSecrets(db,secrets),f=classified(relative,known)
+  must(f&&(f.format==='css'||f.kind==='image'))
+  const c=checked(sc,f)
+  return checkedBytes(sc,f,c,known,maxBytes)
+}
+// Only the private scheme handler calls this. Inputs are relative to a broker-
+ // authorized entry, never an absolute path supplied by a guest or renderer.
+export function readSiteFile(db,s,entry,relative,secrets,{probe=false,single=false}={}){
+  const known=knownSecrets(db,secrets),sc=scope(db,s),ext=path.extname(entry).toLowerCase(),dir=path.dirname(entry)
+  must((ext==='.html'||ext==='.htm')&&path.isAbsolute(entry)&&path.normalize(entry)===entry)
+  const f=classified(relative,known,true)
+  if(!f||single&&relative!==path.basename(entry))throw Error('资源不在授权范围')
+  const resolved=path.resolve(dir,...relative.split('/')),rel=path.relative(sc.root,resolved).split(path.sep).join('/')
+  if(!rel||rel==='..'||rel.startsWith('../')||path.isAbsolute(rel))throw Error('资源不在授权范围')
+  const local=classified(rel,known,true);if(!local)throw Error('资源不在授权范围')
+  let c
+  try{c=checked(sc,local)}catch(e){
+    // safePath gives this message only after validating every existing
+    // ancestor. Never probe the filesystem after a symlink/permission denial.
+    if(e?.message==='工作区路径不存在')throw Error('找不到文件')
+    let checkedSize
+    try{checkedSize=referencePath(sc.root,local.path,'file').item.stat.size}catch{}
+    if(checkedSize>limitFor(local))throw Error('资源超过读取限制')
+    throw Error('资源不在授权范围')
+  }
+  if(probe)return {revision:c.revision,anchor:c.anchor}
+  const bytes=checkedBytes(sc,local,c,known,limitFor(local))
+  return {bytes,mime:webTypes[f.format][0],revision:c.revision,anchor:c.anchor}
+}
+// Explicit grants outside a project cover precisely that one document. The
+// caller validates its original owner/parent/receipt before and after reading.
+export function resolveHtmlPath(db,s,id,{secrets=[],picked=[]}={}){
+  const sc=scope(db,s),known=knownSecrets(db,secrets)
+  let f,anchors
+  for(const h of pickedList(picked)){
+    if(h?.id!==id)continue
+    const p=privatePicks.get(h);must(p&&p.scope===sc.key)
+    f=p.f;anchors=[p.anchor];break
+  }
+  if(!f){
+    const group=derive(db,s,sc,known).groups.find(x=>x.id===id)
+    must(group&&group.kind==='html')
+    f=group;anchors=group.versions.map(v=>v.file.artifactCapture?.anchor).filter(Boolean)
+  }
+  must(f.kind==='html')
+  const file=path.resolve(sc.root,...f.path.split('/'))
+  const probe=readSiteFile(db,s,file,path.basename(file),secrets,{probe:true})
+  if(anchors.length&&!anchors.includes(probe.anchor))throw Error('文件访问权限已失效')
+  return file
+}
+export function readSingleWebEntry(db,s,file,secrets,check,probe=false){
+  const known=knownSecrets(db,secrets),name=path.basename(file),f=classified(name,known,true)
+  must(f?.kind==='html'&&check()===file)
+  const a=fs.lstatSync(file,{bigint:true}),rev=x=>[x.dev,x.ino,x.ctimeNs,x.mtimeNs,x.size].join(':')
+  must(a.isFile()&&!a.isSymbolicLink()&&a.nlink===1n&&a.size<=BigInt(L.text))
+  if(probe)return {revision:rev(a)}
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0))
+  try{
+    must(rev(fs.fstatSync(fd,{bigint:true}))===rev(a))
+    const bytes=Buffer.alloc(Number(a.size)+1);let n=0
+    while(n<bytes.length){const next=fs.readSync(fd,bytes,n,bytes.length-n,null);if(!next)break;n+=next}
+    must(n===Number(a.size)&&rev(fs.fstatSync(fd,{bigint:true}))===rev(a)&&check()===file&&rev(fs.lstatSync(file,{bigint:true}))===rev(a))
+    const result=bytes.subarray(0,n);checkContent(result,f,known)
+    return {bytes:result,revision:rev(a),mime:'text/html'}
   }finally{fs.closeSync(fd)}
 }
 function checkContent(bytes,f,secrets){
@@ -167,6 +235,15 @@ function matchDisk(e,c){
   return info(e)&&e.length===c.item.stat.size&&Object.keys(e.identity).length===5&&
     ['dev','ino','mtimeMs','ctimeMs','mode'].every(k=>e.identity[k]===c.item.stat[k])
 }
+// A hint for the card, not a capability. The catalog and readArtifactVersion
+// independently check current scope and the exact version before reading.
+const generatedId=(scopeKey,key)=>token('generated',scopeKey,key)
+const versionFor=(id,changeId,turnId,digest)=>token(id,changeId,turnId,digest)
+export function capturedVersionId(file,changeId,turnId){
+  const cap=file?.artifactCapture
+  if(!cap||!isId(cap.scope)||!safeCapture(file,{key:cap.scope})||typeof cap.data!=='string'||!isId(file.after?.sha256))return
+  return versionFor(generatedId(cap.scope,file.path.toLowerCase()),changeId,turnId,file.after.sha256)
+}
 function safeCapture(f,sc){return f.artifactCapture?.v===1&&!f.artifactCapture.blocked&&f.artifactCapture.scope===sc.key&&isId(f.artifactCapture.anchor)}
 
 // Derive the graph solely from authenticated session state; do not inspect
@@ -202,10 +279,10 @@ function derive(db,s,sc,known){
       last.delete(key)
       if(prior&&sameInfo(prior.file.after,file.before)&&typeof file.before?.data==='string')prior.nextBefore=file.before
       if(!file.after||r.state!=='applied'||r.undoPending||(own(file,'artifactCapture')&&!safeCapture(file,sc)))continue
-      const group=groups.get(key)||{...f,id:token('generated',sc.key,key),source:'generated',count:0,versions:[]}
+      const group=groups.get(key)||{...f,id:generatedId(sc.key,key),source:'generated',count:0,versions:[]}
       groups.delete(key);groups.set(key,group)
       const number=++group.count
-      const v={id:token(group.id,r.id,link.turnId,file.after.sha256),number,turnId:link.turnId,createdAt:r.createdAt,size:file.after.length,file}
+      const v={id:versionFor(group.id,r.id,link.turnId,file.after.sha256),number,turnId:link.turnId,createdAt:r.createdAt,size:file.after.length,file}
       group.versions.unshift(v);last.set(key,v)
       if(group.versions.length>L.versions){truncated=true;group.versions.pop()}
       if(groups.size>L.items){truncated=true;const oldest=groups.keys().next().value;groups.delete(oldest);last.delete(oldest)}
@@ -302,7 +379,7 @@ function checkedPick(sc,h,known,deadline){
   const p=privatePicks.get(h)
   if(!p||p.scope!==sc.key||!classified(p.f.path,known))return null
   const c=checked(sc,p.f,deadline)
-  if(p.fileKey!==c.fileKey||p.anchor!==c.anchor)return null
+  if((p.f.kind!=='html'&&p.fileKey!==c.fileKey)||p.anchor!==c.anchor)return null
   return {p,c,v:pickedVersion(p,c)}
 }
 function pickedList(x){return Array.isArray(x)?[...new Set(x.slice(0,L.picks))]:[]}
@@ -343,6 +420,21 @@ export function artifactCatalog(db,s,{secrets=[],picked=[]}={}){
     }
   }catch{return {items:[],truncated:false}}
   return {items,truncated}
+}
+// Pin both sides to readable generated snapshots. An external edit must
+// not be displaced merely because the user can still preview old versions.
+export function restoreVersions(db,s,id,versionId,currentHash,options={}){
+  const sc=studioScope(db,s,true),known=knownSecrets(db,options.secrets||[])
+  const group=derive(db,s,sc,known).groups.find(g=>g.id===id)
+  const selected=group?.versions.find(v=>v.id===versionId)
+  const current=group?.versions.find(v=>v.file.after.sha256===currentHash&&state(v)==='snapshot')
+  if(!selected||state(selected)!=='snapshot')throw Error('该版本没有可用快照，未恢复。')
+  if(!current)throw Error('当前文件有未保存在历史中的更改，请先另存副本。')
+  if(selected.file.after.sha256===currentHash)throw Error('当前文件已是所选版本的内容。')
+  const prior=readArtifactVersion(db,s,{id,versionId:current.id},options)
+  const target=readArtifactVersion(db,s,{id,versionId},options)
+  must(prior.source==='generated'&&target.source==='generated'&&prior.path===target.path&&prior.sha256===currentHash)
+  return {from:current.number,to:selected.number,target}
 }
 export function readArtifactVersion(db,s,request,{secrets=[],picked=[]}={}){
   try{

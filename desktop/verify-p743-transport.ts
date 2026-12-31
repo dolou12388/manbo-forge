@@ -84,6 +84,11 @@ export function p743Transport({say,tool,body}:F):Response|undefined{
     check(!receipt.includes('unchanged-output.txt')&&!receipt.includes('not-created.docx'),'unchanged or missing output delivered')
    }else if(line==='P743_DELIVERY_FRESH')check(output.includes('本次已核验的输出地址')&&output.includes(name),'fresh updated receipt missing')
    else check(!output.includes('本次已核验的输出地址'),'non-delivered output falsely claimed')
+   if(line==='P743_DELIVERY_FRESH'){
+    const paths=JSON.parse(output.split('本次已核验的输出地址（交付时请列出）：').at(-1)?.split('\n')[0]||'[]')
+    check(paths.length===1&&paths[0].endsWith(name),'exact link destination')
+    return say(line+'_DONE [查看报告](<'+paths[0]+'>)')
+   }
    return say(line==='P743_DELIVERY_BAD_LINK'?deliveryDocx.badReply:line+'_DONE')
   }
   if(line==='P743_DELIVERY_BAD_LINK')return tool('list_files',{path:'.'})

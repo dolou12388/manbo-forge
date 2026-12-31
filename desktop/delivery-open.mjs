@@ -1,6 +1,6 @@
 import path from 'node:path'
 import {spawn} from 'node:child_process'
-import {deliveryTarget} from './delivery-files.mjs'
+import {currentDelivery,deliveryCard} from './delivery-files.mjs'
 
 // Invoke the documented shell dialog, not a file's handler or command line.
 // The untrusted filename is one data-only UTF-16 string. No change to default
@@ -31,12 +31,21 @@ export function windowsOpenWith(file,owner='0',spawnImpl=spawn){
   })
 }
 export async function performDelivery(op,request,live,services){
-  if(!['open','openWith','reveal','copy'].includes(op))throw Error('交付操作无效')
+  if(!['open','openWith','reveal','copy','recheck','systemBrowser','current'].includes(op))throw Error('交付操作无效')
   const now=live();if(!now)throw Error('会话已失效')
-  const row=deliveryTarget(now.db,now.s,request,now.alive)
-  if(op==='copy'){services.copy(row.path);return {ok:true}}
+  if(op==='copy'||op==='recheck'){
+    const row=deliveryCard(now.db,now.s,request,now.alive,op)
+    if(op==='recheck')return row
+    services.copy(row.path);return {ok:true}
+  }
+  const row=currentDelivery(now.db,now.s,request,now.alive)
+  if(op==='current')return {ok:true,item:row}
+  if(op==='systemBrowser'){
+    if(!/\.html?$/i.test(row.name))throw Error('仅支持 HTML 文件')
+    await services.systemBrowser(row.path,()=>{const next=live();return !!next&&currentDelivery(next.db,next.s,request,next.alive).path===row.path});return {ok:true}
+  }
   if(op==='reveal'){services.reveal(row.path);return {ok:true}}
-  if(!row.canOpen)throw Error('此类型不能直接启动，可在文件夹中查看或复制路径')
+  if(!row.canOpen&&!(op==='openWith'&&/\.html?$/i.test(row.name)))throw Error('此类型不能直接启动，可在文件夹中查看或复制路径')
   if(op==='openWith')return await services.openWith(row.path)
   const error=await services.open(row.path);if(error)throw Error('默认应用无法打开此文件，可右键选择打开方式')
   return {ok:true}

@@ -31,6 +31,7 @@ export function InteractionPanel({state,run,dock=false,onOpenBrowser,onHideBrows
   useEffect(()=>{if(choice&&!wins.some(w=>keyOf(w)===choice))choose('')},[choice,wins])
   useEffect(()=>{if(!browser?.takeover)setReleaseConfirm(false)},[browser?.takeover])
   useEffect(()=>{if(!browser?.open)setNewTab(false)},[browser?.open])
+  useEffect(()=>{setURL('')},[tabsActive,state.active])
   async function act(type,value,onSuccess){
     if(busy.current)return false
     const id=active.current
@@ -71,7 +72,7 @@ export function InteractionPanel({state,run,dock=false,onOpenBrowser,onHideBrows
           </li>)}</ul>
           <button type="button" id="ix-new-tab" aria-label="新建标签页" title="新建标签页" disabled={pending||!canManual} onClick={startTab}><Plus/></button>
         </div>}
-        <form onSubmit={open} className="ix-address"><label htmlFor="ix-url">{newTab?'新标签网址':'网址'}</label><div><input type="text" ref={address} inputMode="url" id="ix-url" autoComplete="off" spellCheck={false} maxLength={2048} aria-label={newTab?'新标签网址':'网址'} placeholder={newTab?'输入新标签网址':browser.origin||'输入网址'} value={url} onChange={e=>setURL(e.target.value)} disabled={!canManual||pending}/><button type="submit" className="ix-open" aria-label={newTab?'新建标签':'打开'} disabled={!url.trim()||!canManual||pending}><ArrowRight/><span>{newTab?'新建标签':'打开'}</span></button>{newTab&&<button type="button" title="取消新建标签" aria-label="取消新建标签" disabled={pending} onClick={()=>setNewTab(false)}><X/></button>}</div></form>
+        <form onSubmit={open} className="ix-address"><label htmlFor="ix-url">{newTab?'新标签网址':'网址'}</label><div><input type="text" ref={address} inputMode="url" id="ix-url" autoComplete="off" spellCheck={false} maxLength={2048} aria-label={newTab?'新标签网址':'网址'} placeholder={newTab?'输入新标签网址':browser.address||browser.origin||'输入网址'} value={url} onFocus={e=>{if(!newTab&&!url&&browser.address){setURL(browser.address);requestAnimationFrame(()=>address.current?.select())}}} onChange={e=>setURL(e.target.value)} disabled={!canManual||pending}/><button type="submit" className="ix-open" aria-label={newTab?'新建标签':'打开'} disabled={!url.trim()||!canManual||pending}><ArrowRight/><span>{newTab?'新建标签':'打开'}</span></button>{newTab&&<button type="button" title="取消新建标签" aria-label="取消新建标签" disabled={pending} onClick={()=>setNewTab(false)}><X/></button>}</div></form>
         {browser.open&&<div className="ix-bar"><span id="ix-origin"><Globe2/>{browser.origin||'浏览器窗口'}</span>
           <div className="ix-navigation">{dock&&tabs.length===1&&<button type="button" id="ix-new-tab" aria-label="新建标签页" title="新建标签页" disabled={pending||!canManual} onClick={startTab}><Plus/></button>}{[[ArrowLeft,'back','后退',!browser.canBack],[ArrowRight,'forward','前进',!browser.canForward],[RefreshCw,'reload','刷新页面',false],[AppWindow,'focus','显示窗口',false],[dock?Power:X,'close','关闭浏览器窗口',false]].filter(([,action])=>!dock||action!=='focus').map(([Icon,action,label,disabled])=><button key={action} type="button" aria-label={label} title={label} disabled={pending||disabled||(!canManual&&!['focus','close'].includes(action))} onClick={()=>browserAction(action)}><Icon/></button>)}</div></div>}
         {!dock&&<VisionSwitch {...{browser,pending,unlocked,act}}/>}

@@ -79,15 +79,36 @@ function collector(limit=L.sectionChars){
   return {append(s){if(!s)return;if(text.length>=limit){truncated=true;return}text+=s.slice(0,limit-text.length);if(text.length>=limit&&s.length>0)truncated=true},get text(){return text},get truncated(){return truncated}}
 }
 function Word(files,entry,res){
-  const b=collector(),elements=[]
-  walkXml(get(files,entry),{open(x){if(!elements.length&&!has('docx',x,'document'))invalid();elements.push(x);if(has('docx',x,'tab'))b.append('\t');else if(has('docx',x,'br')||has('docx',x,'cr'))b.append('\n')},text(s){
+  const elements=[]
+  let b=collector(),label='正文',heading=false,hasText=false
+  function flush(){
+    const text=b.text.trim()
+    if(text||b.truncated){
+      hasText||=!!text
+      res.add(label,text,b.truncated)
+    }
+    b=collector()
+  }
+  walkXml(get(files,entry),{open(x){
+    if(!elements.length&&!has('docx',x,'document'))invalid()
+    elements.push(x)
+    if(!heading&&elements.length===5&&has('docx',elements[1],'body')&&has('docx',elements[2],'p')&&has('docx',elements[3],'pPr')){
+      const val=attr(x,'val',x.uri)||''
+      if(has('docx',x,'pStyle')&&/^(?:Heading|标题)\s*[1-9]$/i.test(val)||has('docx',x,'outlineLvl')&&/^[0-8]$/.test(val)){
+        flush();heading=true
+      }
+    }
+    if(has('docx',x,'tab'))b.append('\t');else if(has('docx',x,'br')||has('docx',x,'cr'))b.append('\n')},text(s){
     if(has('docx',elements.at(-1)||{},'t')&&!elements.some(x=>has('docx',x,'del')))b.append(s)
   },close(){
     const x=elements.pop()
+    if(heading&&elements.length===2&&has('docx',x,'p')){
+      label=b.text.trim().slice(0,120)||'正文';heading=false
+    }
     if(has('docx',x,'p')||has('docx',x,'tr'))b.append('\n');else if(has('docx',x,'tc'))b.append('\t')
   }})
-  const text=b.text.trim();res.add('正文',text,b.truncated)
-  if(!text)res.warn('未提取到 DOCX 正文文字；未执行 OCR。')
+  flush()
+  if(!hasText)res.warn('未提取到 DOCX 正文文字；未执行 OCR。')
   // Include bounded local header/footer/footnotes/endnotes parts as extra sections.
   for(const [name,bytes] of files){
     if(!/^word\/(?:header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(name))continue
@@ -129,7 +150,7 @@ function sheet(files,name,strings,res){
       if(cell.f.text)value='[公式（未执行）: '+cell.f.text+']'+(value?' [缓存值: '+value+']':'')
       if(cell.v.truncated||cell.t.truncated||cell.f.truncated)out.append('（单元格截断）')
       if(cell.ref&&!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(cell.ref))invalid()
-      if(value)row.cells.push((cell.ref?cell.ref+': ':'')+value.replace(/[\r\n]+/g,' '))
+      if(value)row.cells.push((cell.ref?cell.ref+': ':'?: ')+value.replace(/[\r\n\t]+/g,' '))
       cell=null
     }else if(has('xlsx',x,'row')){
       if(row?.cells.length)out.append(row.cells.join('\t')+'\n')

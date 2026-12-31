@@ -1,3 +1,6 @@
+import {startRunEvents,runEventsSince} from './run-events.mjs'
+import {keyProfile,normalizeStore} from './runtime-state.mjs'
+import {randomUUID} from 'node:crypto'
 import {test,expect} from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -150,4 +153,37 @@ test('member upgrade backs up complete encrypted pages, rejects downgrade, survi
      expect(await backup.read()).toEqual(initial)
    }
  }finally{f.close()}
+})
+
+test('schema 5 round-trip retains committed events only, legacy turns stay untouched',async()=>{
+  const f=fixture()
+  try{
+    const db=store(),s=db.sessions[0],turnId=randomUUID()
+    db.profile=keyProfile(db.key)
+    s.messages[0].text='legacy'
+    s.messages[1].tools=[]
+    const answer={role:'assistant',turnId,runState:'running',text:'',tools:[]}
+    s.messages.push({role:'user',turnId,text:'fixture'},answer)
+    const add=startRunEvents(answer)
+    add('tool',1)
+    const approval=randomUUID()
+    add('approval',1,approval)
+    const writer=f.open()
+    await writer.read()
+    await f.write(writer,db)
+    add('allow',1,approval)
+    f.gate.fail=()=>true
+    await expect(f.write(writer,db)).rejects.toThrow()
+    f.gate.fail=null
+    const next=f.open(),reopened=await next.read()
+    normalizeStore(reopened)
+    const messages=reopened.sessions[0].messages
+    expect(messages[1].runEvents).toBeUndefined()
+    expect(runEventsSince(messages.at(-1)).map(e=>e.kind)).toEqual(['start','tool','approval','finish'])
+    expect(messages.at(-1).runState).toBe('interrupted')
+    await f.write(next,reopened)
+    const saved=await f.open().read()
+    expect(saved.schemaVersion).toBe(5)
+    expect(saved.sessions[0].messages.at(-1).runEvents).toEqual(messages.at(-1).runEvents)
+  }finally{f.close()}
 })

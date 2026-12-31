@@ -24,6 +24,8 @@ import {useReplyDraft,replySendIssue,ReplyDraft,HistoryReply,MessageActions,Retr
 import {DeliveryFiles} from './delivery-ui.jsx'
 import {AnswerMarkdown} from './answer-markdown.jsx'
 import {SourceList,turnSources} from './research-sources.jsx'
+import {browserOpenMode as resolveBrowserMode,webLink} from './web-link-policy.mjs'
+import {ChatTextLinks} from './chat-text-links.jsx'
 import {BrowserDock} from './interaction-panel.jsx'
 import {ArtifactDock,StudioImageCard} from './artifact-ui.jsx'
 import {teamIssue,eligibleAgents} from './agent-roster.jsx'
@@ -248,7 +250,7 @@ function useThreadActions(sessionId,handlers){
     if(current?.sessionId===sessionId)return current?.handlers[key]?.(...args)
   }])),[sessionId])
 }
-function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,studioEditBlocked,deliveryState,backgroundItems=[],suggestions=[]}){
+function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView,onBrowserLink,browserLinkAllowed,browserOpenMode,onCandidate,draftLength,reuseImage,previewImage,reuseDocument,previewDocument,attachmentBlocked,failedImageTurn,restoreImageText,messageIndex,replyTarget,onReply,jumpReply,canReselect,retraction,onRetract,latestGraph,editor,onEdit,editBlocked,studioImages,onEditStudio,onHtmlVersion,studioEditBlocked,deliveryState,backgroundItems=[],suggestions=[]}){
   const sourceDetails=useRef(null)
   const sources=turnSources(m,sessionId)
   function showCitation(id){
@@ -262,7 +264,7 @@ function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView
   if(m.role==='user'&&m.localResume===1)return <div className="resume-marker" data-message-index={messageIndex} tabIndex={-1}>
     <span>继续上次任务</span><MessageActions message={m} index={messageIndex} retraction={retraction} onRetract={onRetract} locked={locked}/>
   </div>
-  if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}>{editor?<MessageEditor {...editor}/>:<div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/>{m.text}{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
+  if(m.role==='user')return <div className="user-wrap" data-message-index={messageIndex} tabIndex={-1}>{editor?<MessageEditor {...editor}/>:<div className="user"><HistoryReply value={m.reply} jump={jumpReply} reselect={onReply} canReselect={canReselect}/><ChatTextLinks text={m.text} open={onBrowserLink} allowed={browserLinkAllowed} mode={browserOpenMode}/>{!!m.attachments?.length&&<HistoryImages refs={m.attachments} sessionId={sessionId} turnId={m.turnId} reuse={reuseImage} preview={previewImage} blocked={attachmentBlocked}/>}
     {!!m.documents?.length&&<HistoryDocuments refs={m.documents} sessionId={sessionId} turnId={m.turnId} reuse={reuseDocument} preview={previewDocument} blocked={attachmentBlocked}/>}
     <HistoryReferences refs={m.references}/>
 
@@ -275,11 +277,12 @@ function MessageRow({m,working,changes,locked,run,turnKey,sessionId,view,setView
     {suggestions.map(t=><BackgroundSuggestion key={t.id} item={t} run={run}/>)}
     {!backgroundItems.length&&!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
     {m.plain&&<div className="search-output">{m.text}</div>}
-    {!m.plain&&m.text&&<div className="message-text"><AnswerMarkdown text={m.text} sources={sources} showCitation={showCitation} onBrowserLink={onBrowserLink} browserLinkAllowed={browserLinkAllowed}/></div>}
+    <DeliveryFiles browserOpenMode={browserOpenMode} onHtmlVersion={onHtmlVersion} sessionId={sessionId} turnId={m.turnId} revision={deliveryState?.rev} permission={deliveryState?.perm} enabled={!working&&m.runState==='succeeded'&&(items.some(t=>t.changeId||t.hasDeliveryOutputs)||deliveryState?.exported||studioImages?.length>0)}>
+    {!m.plain&&m.text&&<div className="message-text"><AnswerMarkdown text={m.text} sources={sources} showCitation={showCitation} onBrowserLink={onBrowserLink} browserLinkAllowed={browserLinkAllowed} browserOpenMode={browserOpenMode}/></div>}
     {backgroundItems.map(t=><BackgroundCard key={t.id} task={t} run={run}/>)}
     {!!backgroundItems.length&&!!studioImages?.length&&<div className="studio-chat-images">{studioImages.map(item=><StudioImageCard key={item.versionId} sessionId={sessionId} item={item} onEdit={onEditStudio} locked={locked||studioEditBlocked}/>)}</div>}
-    {!working&&m.runState==='succeeded'&&(items.some(t=>t.changeId||t.hasDeliveryOutputs)||deliveryState?.exported||studioImages?.length>0)&&<DeliveryFiles sessionId={sessionId} turnId={m.turnId} revision={deliveryState?.rev} permission={deliveryState?.perm}/>}
-    <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} onCandidate={onCandidate} draftLength={draftLength}/>
+    </DeliveryFiles>
+    <SourceList detailsRef={sourceDetails} sources={sources} overflow={m.sourceOverflow} onBrowserLink={onBrowserLink} linkAllowed={browserLinkAllowed} browserOpenMode={browserOpenMode} onCandidate={onCandidate} draftLength={draftLength}/>
     <MemoryRefs refs={m.memoryRefs}/>
     {!locked&&<ChangeSummary mode={mode} items={items} changes={changes} run={run} turnKey={turnKey} setView={setView}/>}
     {working&&!hasLog&&<div className="working"><LoaderCircle className="spin"/><span>{phaseLabel(m,true,null)}</span></div>}
@@ -664,6 +667,7 @@ function Desktop({state,run}){
   const [snapshotOwner,setSnapshotOwner]=useState(null)
   const snapshotOpen=!!mediaScope&&snapshotOwner===mediaScope&&!state.busy&&!state.approval&&!page&&!view&&!taskTab&&!workspacePanel
   useEffect(()=>{setSnapshotOwner(null)},[mediaScope])
+  const [htmlTarget,setHtmlTarget]=useState(null)
   const [artifactOwner,setArtifactOwner]=useState(null),artifactButton=useRef(null)
   const refs=state.imageDraft||[],docRefs=state.documentDraft||[]
   const documents=useDocumentComposer(s?.id,docRefs,validSessions),images=useImageComposer(s?.id,refs,ingestMixed,validSessions)
@@ -743,8 +747,18 @@ function Desktop({state,run}){
     if(browser?.open){if(!await run('interactionBrowser',{action:'hide'}))return}
     setManualBrowser(false)
   }
-  const canNavigateBrowser=!!browserAllowed&&(!state.busy||!!browser?.takeover)&&!state.approval
-  async function browserLink(url){
+  const browserOpenMode=resolveBrowserMode(state.browserOpenMode)
+  const canNavigateBrowser=!!browser?.embedded&&!!browserAllowed&&(!state.busy||!!browser?.takeover)&&!state.approval
+  async function browserLink(raw,requested){
+    const url=webLink(raw),sid=s?.id
+    if(!url||!sid||state.approval)return
+    let mode=browserOpenMode
+    if(requested==='menu'){
+      const selected=await api.invoke('webLinkMenu',url,sid).catch(()=>null)
+      if(sid!==currentSession.current||!['embedded','system'].includes(selected?.target))return
+      mode=selected.target
+    }
+    if(mode==='system'){await run('openSystemWebLink',url);return}
     if(!canNavigateBrowser)return
     if(await run('interactionBrowser',{action:browser?.open?'newTab':'open',url})){setArtifactOwner(null);setDestination(null)}
   }
@@ -793,7 +807,7 @@ function Desktop({state,run}){
   const showDock=!snapshotOpen&&!!browserAllowed&&!!browser?.embedded&&(browser.open?browser.visible!==false:manualBrowser)&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&(!reviewing||inlineReview)
   const artifactScope=s?JSON.stringify([s.id,s.projectId||'',s.root||'']):null
   const showArtifacts=!snapshotOpen&&!!api.artifacts&&!!artifactScope&&artifactOwner===artifactScope&&!showDock&&!view&&!taskTab&&!page&&!workspacePanel&&!rename&&!visibleImage&&!visibleDocument&&!visibleTeamConfig&&!visibleDelete&&!visibleRetract&&!state.approval
-  useEffect(()=>{setArtifactOwner(null)},[artifactScope])
+  useEffect(()=>{setArtifactOwner(null);setHtmlTarget(null)},[artifactScope])
   function closeArtifacts(){setArtifactOwner(null);requestAnimationFrame(()=>artifactButton.current?.focus({preventScroll:true}))}
   const [mediaTarget,setMediaTarget]=useState(null)
   async function visitMedia(row,edit){
@@ -815,10 +829,13 @@ function Desktop({state,run}){
   }
   async function toggleArtifacts(){
     if(showArtifacts){closeArtifacts();return}
+    await openArtifacts(null)
+  }
+  async function openArtifacts(target){
     const id=s?.id
     if(browser?.embedded&&browser.open&&browser.visible!==false&&!await run('interactionBrowser',{action:'hide'}))return
     if(!id||currentSession.current!==id)return
-    setManualBrowser(false);setArtifactOwner(artifactScope)
+    setManualBrowser(false);setHtmlTarget(target);setArtifactOwner(artifactScope)
     requestAnimationFrame(()=>document.getElementById('artifact-close')?.focus({preventScroll:true}))
   }
   useEffect(()=>{if((showDock||showArtifacts)&&viewportWidth<1240)collapse(true)},[showDock,showArtifacts,viewportWidth])
@@ -974,7 +991,7 @@ function Desktop({state,run}){
     }
     }finally{sendLocks.current.delete(id)}
   }
-  const threadActions=useThreadActions(s?.id,{onEditStudio:editStudioImage,run,setView,onCandidate:candidateDraft,reuseImage:images.reuse,previewImage,reuseDocument:documents.reuse,previewDocument,restoreImageText,onReply:selectReply,jumpReply,onRetract:requestRetraction,onEdit:selectEdit,onBrowserLink:browserLink})
+  const threadActions=useThreadActions(s?.id,{onHtmlVersion:openArtifacts,onEditStudio:editStudioImage,run,setView,onCandidate:candidateDraft,reuseImage:images.reuse,previewImage,reuseDocument:documents.reuse,previewDocument,restoreImageText,onReply:selectReply,jumpReply,onRetract:requestRetraction,onEdit:selectEdit,onBrowserLink:browserLink})
   const fallbackDelivery=useMemo(()=>({perm:state.permission?.mode,rev:state.deliveryRevision}),[state.permission?.mode,state.deliveryRevision]);const deliveryMaps=useMemo(()=>new Map((state.deliveryExports||[]).map(id=>[id,{...fallbackDelivery,exported:true}])),[fallbackDelivery,state.deliveryExports?.join(',')])
   if(!s)return <div className="loading-view"><LoaderCircle className="spin"/>正在加载会话…</div>
   const project=(state.projects||[]).find(p=>p.id===s.projectId)
@@ -1022,7 +1039,7 @@ function Desktop({state,run}){
           const failed=m.role==='user'&&!!(m.attachments?.length||m.documents?.length||m.references?.length||m.reply)&&messages[i+1]?.role==='assistant'&&messages[i+1].turnId===m.turnId&&['failed','interrupted'].includes(messages[i+1].runState)
           const candidate=Array.isArray(m.sources)&&m.sources.some(source=>source?.kind==='candidate')
           const draftLength=candidate?text.length:(failed||i===messages.length-1&&m.team)?Number(!!text):0
-          return <Message key={s.id+':'+(m.id||i)} {...threadActions} deliveryState={deliveryMaps.get(m.turnId)||fallbackDelivery} backgroundItems={m.role==='assistant'?receiptsByTurn.get(m.turnId)||emptyRows:emptyRows} suggestions={m.role==='assistant'?suggestionsByTurn.get(m.turnId)||emptyRows:emptyRows} m={m} studioImages={m.role==='assistant'?imagesByTurn.get(m.turnId)||emptyRows:emptyRows} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||emptyRows} locked={locked} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} onBrowserLink={browser?.embedded?threadActions.onBrowserLink:undefined} browserLinkAllowed={canNavigateBrowser} sessionId={s.id} draftLength={draftLength} attachmentBlocked={attachmentWorking} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
+          return <Message key={s.id+':'+(m.id||i)} {...threadActions} deliveryState={deliveryMaps.get(m.turnId)||fallbackDelivery} backgroundItems={m.role==='assistant'?receiptsByTurn.get(m.turnId)||emptyRows:emptyRows} suggestions={m.role==='assistant'?suggestionsByTurn.get(m.turnId)||emptyRows:emptyRows} m={m} studioImages={m.role==='assistant'?imagesByTurn.get(m.turnId)||emptyRows:emptyRows} studioEditBlocked={s.recoveryAvailable||!state.imageStudio?.enabled} working={running&&!state.localBusy&&i===messages.length-1} changes={s.changes||emptyRows} locked={locked} turnKey={s.id+':'+(m.turnId||m.id||i)} view={operationView} onBrowserLink={threadActions.onBrowserLink} browserOpenMode={browserOpenMode} browserLinkAllowed={browserOpenMode==='system'?!state.approval:canNavigateBrowser} sessionId={s.id} draftLength={draftLength} attachmentBlocked={attachmentWorking} failedImageTurn={failed} messageIndex={i} replyTarget={state.replyTargets?.[i]} canReselect={failed&&!!state.replyTargets?.[m.reply?.index]} retraction={m.role==='user'&&m.turnId&&state.messageRetraction?.turnId===m.turnId?state.messageRetraction:null} editBlocked={!canEdit||!!editDraft} editor={editDraft?.index===i&&m.role==='user'?{edit:editDraft,onChange:text=>patchEdit(s.id,{text,error:''}),onCancel:()=>clearEdit(s.id),onSubmit:()=>submitEdit(),onAppend:()=>submitEdit(true),disabled:!canEdit,stale:staleEdit}:null} latestGraph={i===messages.length-1&&!refs.length&&!docRefs.length&&!referenceDraft.entries.length&&!replyDraft.target}/>
         })}</div>}
       </section>
       <div className="bottom">
@@ -1101,7 +1118,7 @@ function Desktop({state,run}){
       }finally{bytes.fill(0)}
     }}/>}
     {showDock&&<BrowserDock review={inlineReview?review:null} key={state.active} state={state} run={run} onHide={hideBrowser} onSettings={()=>navigate('interaction')}/>}
-    {showArtifacts&&<ArtifactDock key={artifactScope} sessionId={s.id} canPick={!!s.root&&!s.recoveryAvailable} canEditStudio={!locked&&!s.recoveryAvailable&&!!state.imageStudio?.enabled} overlay={viewportWidth<1000} close={closeArtifacts} onEditImage={editStudioImage}/>}
+    {showArtifacts&&<ArtifactDock browserOpenMode={browserOpenMode} key={artifactScope} htmlTarget={htmlTarget} consumeTarget={setHtmlTarget} sessionId={s.id} canPick={!!s.root&&!s.recoveryAvailable} canEditStudio={!locked&&!s.recoveryAvailable&&!!state.imageStudio?.enabled} overlay={viewportWidth<1000} close={closeArtifacts} onEditImage={editStudioImage}/>}
     {taskTab&&<TaskCenter renderBackground={task=><BackgroundManagerRow key={task.id} task={task} state={state} visit={visit} run={run}/>} state={state} tab={taskTab} choose={openTasks} close={()=>openTasks(null)} visit={visit} run={run}/>}
     {!inlineReview&&review}
     

@@ -1,25 +1,35 @@
+import {delimitedGrid} from './artifact-grid.mjs'
+import {textSegment} from './artifact-text.mjs'
 import {documentStructuredExtensions} from './attachments/document-limits.mjs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {artifactCatalog,readArtifactVersion,createPickedArtifact,isArtifactVersionCurrent,artifactLimits} from './artifact-registry.mjs'
-import {buildArtifactPreview} from './artifact-preview.mjs'
+import {resolveHtmlPath,readSiteFile,readSingleWebEntry,restoreVersions,artifactCatalog,readArtifactVersion,createPickedArtifact,isArtifactVersionCurrent,artifactLimits} from './artifact-registry.mjs'
+import {localHtmlGuest} from './artifact-local-guest.mjs'
+import {decodeArtifactText,buildArtifactPreview} from './artifact-preview.mjs'
 import {inspectImage} from './attachments/image-format.mjs'
 import {validatePngStream} from './attachments/png-stream.mjs'
-import {inspectExportDestination,inspectStudioExport,writeArtifactExport} from './artifact-export.mjs'
+import {inspectRestore,inspectExportDestination,inspectStudioExport,writeArtifactExport} from './artifact-export.mjs'
 import {artifactDocument,checkedPreview,compareArtifactText,visibleArtifactText} from './artifact-presentation.mjs'
 
 const fail=m=>{throw Error(m)}
 const changed=()=>fail('成果或会话已变化，请重新选择')
 const safeId=id=>typeof id==='string'&&id.length>0&&id.length<=160
-const explicit=new Set(['open','pick','export'])
-const previewOps=new Set(['preview','compare','open','export'])
-export function createArtifactBroker({current,host,dialog,app,BrowserWindow,electronSession,Menu,workerPath,protectedRoots,onExport}){
+const explicit=new Set(['open','pick','export','restore'])
+const previewOps=new Set(['preview','compare','open','export','restore'])
+export function createArtifactBroker({current,host,dialog,app,BrowserWindow,WebContentsView,electronSession,Menu,resolveDelivery,systemBrowser,workerPath,protectedRoots,onExport,canRestore=()=>false,restoreEpoch=()=>0,pageObscured=()=>false,onRestore}){
   let binding=null,epoch=0,picked=[],controller=new AbortController(),inFlight=0,busy=false,view=null
   function dismiss(){if(view){const v=view;view=null;clearInterval(v.timer);if(!v.win.isDestroyed())v.win.destroy()}}
-  function reset(next){epoch++;controller.abort();controller=new AbortController();binding=next;picked=[];dismiss()}
+  let page=null
+  function closePage(){
+    const old=page;page=null
+    if(old){clearInterval(old.timer);old.guest?.close()}
+  }
+  function reset(next){closePage();epoch++;controller.abort();controller=new AbortController();binding=next;picked=[];dismiss()}
   function audit(){
     const scope=current(false),key=scope?.key||null
     if(key!==binding)reset(key)
+    if(page&&(scope?.db.browserAllowed===false||restoreEpoch()!==page.epoch))closePage()
+    if(page?.guest&&pageObscured())page.guest.place(null)
     return scope
   }
   function start(id){const scope=audit();if(!scope||scope.s.id!==id)changed();return {scope,n:epoch,signal:controller.signal}}
@@ -84,7 +94,7 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
       const turn=++seq
       const url='data:text/html;charset=utf-8,'+encodeURIComponent(artifactDocument(p))
       await w.loadURL(url)
-      if(turn!==seq||view!==v||w.isDestroyed())return
+      if(turn!==seq||view!==v||w.isDestroyed())changed()
       valid();page=p.page||1
       const move=async n=>{
         if(paging||n<1||n>max||view!==v)return
@@ -100,14 +110,97 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
     try{await show(preview);if(view===v){v.timer=setInterval(()=>{try{const sc=live(ctx);if(!isArtifactVersionCurrent(sc.db,sc.s,{id,versionId},options(sc)))changed()}catch{if(view===v)dismiss()}},3000);v.timer.unref?.()}}
     catch(e){if(view===v)dismiss();throw e}
   }
+  // Host-authenticated receipt or catalog handle only; no renderer path is ever opened.
+  function entryFor(ctx,p){
+    const sc=live(ctx),fromDelivery=!!p.deliveryId
+    const resolve=()=>{const sc=live(ctx)
+      if(fromDelivery){
+        if(!safeId(p.deliveryId)||!safeId(p.turnId)||!resolveDelivery)changed()
+        const row=resolveDelivery(sc,p)
+        if(!row?.path||!(/\.html?$/i.test(row.name)))changed()
+        return row.path
+      }
+      if(!safeId(p.id))changed()
+      return resolveHtmlPath(sc.db,sc.s,p.id,options(sc))
+    }
+    const file=resolve(),entry=path.basename(file)
+    const rel=sc.s.root?path.relative(sc.s.root,file):'..'
+    const external=rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel)
+    const blocked=file=>(protectedRoots?.()||[]).some(root=>{
+      const r=path.relative(root,file);return !r||r!=='..'&&!r.startsWith('..'+path.sep)&&!path.isAbsolute(r)
+    })
+    if(blocked(file))fail('文件访问权限已失效')
+    const historical=p.historical===true,snap=historical?read(ctx,p.id,p.versionId):null
+    if(snap&&(snap.kind!=='html'||path.resolve(sc.s.root,snap.path).toLowerCase()!==file.toLowerCase()))changed()
+    function get(name,probe){
+      const now=live(ctx)
+      if(resolve()!==file)fail('文件访问权限已失效')
+      if(snap&&name===entry)return {bytes:probe?null:snap.bytes,mime:'text/html',revision:snap.sha256}
+      if(blocked(path.resolve(path.dirname(file),name)))fail('资源不在授权范围')
+      if(external){
+        if(name!==entry)fail('资源不在授权范围')
+        return readSingleWebEntry(now.db,now.s,file,now.secrets,resolve,probe)
+      }
+      return readSiteFile(now.db,now.s,file,name,now.secrets,{probe})
+    }
+    return {file,entry,get,historical}
+  }
+  async function startPage(ctx,p){
+    const {token}=p
+    if(!WebContentsView||!safeId(token)||ctx.scope.db.browserAllowed===false)fail('内置浏览器已停用')
+    const source=entryFor(ctx,p)
+    source.get(source.entry,true)
+    closePage()
+    const active=page={token,epoch:restoreEpoch(),last:Date.now()}
+    function valid(){const sc=live(ctx);if(active!==page||sc.db.browserAllowed===false)changed();return sc}
+    try{
+      active.guest=localHtmlGuest({WebContentsView,electronSession,owner:host(),entry:source.entry,historical:source.historical,
+        fetchFile:(name,probe)=>{valid();return source.get(name,probe)}})
+      await active.guest.load();valid();active.last=Date.now()
+      active.timer=setInterval(()=>{try{valid()
+        if(!active.guest.alive()||Date.now()-active.last>15000)changed()
+        try{source.get(source.entry,true)}catch(e){if(e.message!=='找不到文件')throw e}
+      }catch{if(page===active)closePage()}},2000)
+      active.timer.unref?.()
+      return {report:active.guest.report()}
+    }catch(e){if(page===active)closePage();throw e}
+  }
   async function perform(op,sessionId,p={}){
     const ctx=start(sessionId),scope=ctx.scope
-    if(!['list','pick','preview','compare','open','export'].includes(op)||!p||typeof p!=='object'||Array.isArray(p))fail('成果请求无效')
+    if(!['list','pick','preview','compare','open','export','restore','page','pageBounds','pageClose','pageControl','systemBrowser','source','text'].includes(op)||!p||typeof p!=='object'||Array.isArray(p))fail('成果请求无效')
     if(op==='list')return catalog(ctx)
-    const isExplicit=explicit.has(op),usesPreview=previewOps.has(op)
+    if(op==='systemBrowser'){const {file}=entryFor(ctx,p);if(!systemBrowser)fail('系统浏览器不可用');await systemBrowser(file,()=>entryFor(ctx,p).file===file);return {ok:true}}
+    if(op==='pageClose'||op==='pageBounds'||op==='pageControl'){
+      if(!page||page.token!==p.token)return {expired:true}
+      if(op==='pageClose'){closePage();return {ok:true}}
+      page.last=Date.now()
+      if(op==='pageControl'){
+        const activePage=page;if(!activePage.guest)changed()
+        const report=await activePage.guest.control(p.action,p.value);live(ctx);if(page!==activePage)changed()
+        if(!report.tabs.length){closePage();return {report,closed:true}}return {report}
+      }
+      return {visible:page.guest?.place(pageObscured()?null:p.bounds)===true,report:page.guest?.report()}
+    }
+    if(op==='text'){
+      const a=read(ctx,p.id,p.versionId)
+      if(!['text','code'].includes(a.kind))changed()
+      const text=decodeArtifactText(a.bytes),segment=textSegment(text,p)
+      if(segment.page===1&&!p.query&&['csv','tsv'].includes(a.format)){
+        segment.grid=delimitedGrid(text,a.format==='csv'?',':'\t')
+      }
+      return {preview:checkedPreview({kind:a.kind,format:a.format,...segment},live(ctx).secrets)}
+    }
+    if(op==='source'){
+      if(p.historical===false){const e=entryFor(ctx,p);return {text:decodeArtifactText(e.get(e.entry,false).bytes)}}
+      const a=read(ctx,p.id,p.versionId)
+      if(a.kind!=='html')changed()
+      return {text:decodeArtifactText(a.bytes)}
+    }
+    const isExplicit=op==='page'||explicit.has(op),usesPreview=op==='page'||previewOps.has(op)
     if(isExplicit&&busy||usesPreview&&inFlight>=3)fail('成果正在处理，请稍候')
     if(isExplicit)busy=true;if(usesPreview)inFlight++
     try{
+      if(op==='page')return await startPage(ctx,p)
       if(op==='pick'){
         if(!scope.s.root||!scope.s.projectId||scope.s.recovery?.length)fail('请先选择项目并处理未完成的恢复事项')
         const out=await dialog('showOpenDialog',host(),{title:'选择项目中的成果',defaultPath:scope.s.root,properties:['openFile','dontAddToRecent']})
@@ -129,7 +222,35 @@ export function createArtifactBroker({current,host,dialog,app,BrowserWindow,elec
         return compareArtifactText(a.bytes,b.bytes)
       }
       const a=read(ctx,p.id,p.versionId),page=p.page??1
-      const preview=await render(ctx,a,page)
+      if(op==='restore'){
+        if(a.source!=='generated'||Object.keys(p).length!==2)changed()
+        const permission=restoreEpoch()
+        const check=()=>{
+          const sc=live(ctx)
+          if(permission!==restoreEpoch()||!canRestore(sc))fail('项目正在使用或权限已变化，请稍后重试。')
+          return sc
+        }
+        check()
+        const file=path.resolve(scope.s.root,a.path)
+        const ticket=inspectRestore({destination:file,digest:a.sha256,protectedRoots:protectedRoots()})
+        const versions=()=>restoreVersions(scope.db,scope.s,p.id,p.versionId,ticket.currentHash,options(scope))
+        const before=versions()
+        const confirm=await dialog('showMessageBox',host(),{type:'warning',buttons:['取消','恢复此版本'],defaultId:0,cancelId:0,
+          title:'恢复项目文件？',message:'将磁盘上的版本 '+before.from+' 替换为版本 '+before.to,
+          detail:file+'\n两个版本均保留在成果历史中。恢复后，原写入记录可能无法直接撤销。'})
+        if(confirm.response!==1)return {cancelled:true}
+        check()
+        const after=versions()
+        if(after.from!==before.from||after.to!==before.to||after.target.sha256!==a.sha256||after.target.path!==a.path)changed()
+        try{writeArtifactExport(ticket,after.target.bytes)}catch(error){
+          if(error?.code==='ARTIFACT_EXPORT_RECOVERY')await dialog('showMessageBox',host(),{type:'warning',buttons:['知道了'],title:'文件发生冲突',message:'原文件已保留在以下位置',detail:error.recoveryPath})
+          fail('目标文件或目录已变化，恢复未完成，请核对。')
+        }
+        onRestore?.()
+        return {ok:true}
+      }
+      if(a.kind==='html'&&op!=='export')fail('请在浏览器中打开网页')
+      const preview=op==='export'&&a.kind==='html'?null:await render(ctx,a,page)
       same(ctx,p.id,p.versionId,a)
       if(op==='preview')return {preview,sha256:a.sha256}
       if(op==='open'){await windowFor(ctx,p.id,p.versionId,a,preview);return {ok:true}}

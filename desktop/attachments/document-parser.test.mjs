@@ -43,3 +43,13 @@ test('real PDF parsing, page boundaries and raster-only page explicit not OCR',a
  expect(x.sections[0].text).toContain('PDF page one 8174');expect(x.sections[1].text).toBe('')
  expect(x.warnings.some(w=>w.includes('第 2 页')&&w.includes('未执行 OCR'))).toBe(true)
 },30000)
+
+test('DOCX splits body only at recognized heading or outline paragraphs',async()=>{
+  const extra=['<w:pStyle w:val="Heading2"/>','<w:outlineLvl w:val="0"/>','<w:pStyle w:val="Normal"/>'].map((style,i)=>
+    '<w:p><w:pPr>'+style+'</w:pPr><w:r><w:t>Paragraph '+i+'</w:t></w:r></w:p>').join('')
+  const fixture=records.docx().map(([k,v])=>[k,v.replace('</w:body>',extra+'</w:body>')])
+  const result=await inspect('sample.docx',zipFixture(fixture))
+  expect(result.sections.map(s=>s.label)).toEqual(['正文','Paragraph 0','Paragraph 1'])
+  expect(result.sections[2].text).toBe('Paragraph 1\nParagraph 2')
+  expect(result.sections[0].text).toContain('Table cell')
+})

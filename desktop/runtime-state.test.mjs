@@ -110,3 +110,20 @@ test('cold interrupted dependency graph marks real pending members stopped witho
  markInterrupted(s,m,'interrupted')
  expect(m.graph.status).toBe('stopped');expect(m.team.map(t=>t.status)).toEqual(['已完成','已停止','已停止']);expect(m.team[0].result).toBe('report');expect(s.recovery).toEqual(['turn-graph'])
 })
+
+test('restart preserves saved outcome independently of worker receipt and leaves legacy records unchanged',()=>{
+  for(const receipt of [undefined,'unconfirmed','received']){
+    const s=session(),tool={name:'run_terminal',phase:'completed',status:'已完成',callId:1}
+    if(receipt)tool.resultReceipt=receipt
+    s.messages.push({role:'user',turnId:'r',text:'task'},{role:'assistant',turnId:'r',runState:'running',text:'',tools:[tool]})
+    const db=record(keyProfile(k1),k1,s)
+    normalizeStore(db)
+    expect(s.messages.at(-1).runState).toBe('interrupted')
+    expect(tool.phase).toBe('completed')
+    expect(tool.resultReceipt).toBe(receipt)
+    expect(Object.hasOwn(tool,'resultReceipt')).toBe(receipt!==undefined)
+    expect(s.recovery).toEqual(['r'])
+    normalizeStore(db)
+    expect(s.recovery).toEqual(['r'])
+  }
+})

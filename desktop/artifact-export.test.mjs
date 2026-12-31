@@ -1,10 +1,11 @@
 import fs from 'node:fs'
+import {createHash} from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {spawnSync} from 'node:child_process'
 import {describe,test,expect,beforeEach,afterEach} from 'bun:test'
-import {inspectExportDestination,writeArtifactExport} from './artifact-export.mjs'
+import {inspectRestore,inspectExportDestination,writeArtifactExport} from './artifact-export.mjs'
 
 describe.skipIf(process.platform!=='win32')('Windows native artifact export to a user-selected path',()=>{
   const check=(name,fn)=>test(name,fn,30000)
@@ -21,6 +22,21 @@ describe.skipIf(process.platform!=='win32')('Windows native artifact export to a
   afterEach(()=>{
     if(!root||path.dirname(root).toLowerCase()!==base.toLowerCase()||!/^manbo-native-export-[\w-]+$/.test(path.basename(root))||!fs.lstatSync(root).isDirectory()||fs.lstatSync(root).isSymbolicLink()||fs.realpathSync.native(root).toLowerCase()!==root.toLowerCase())throw Error('invalid fixture root')
     fs.rmSync(root,{recursive:true,force:true})
+  })
+  check('restore tickets bind both the snapshot and the original target, and cannot be replayed',()=>{
+    const bytes=Buffer.from('before'),hash=x=>createHash('sha256').update(x).digest('hex')
+    const inspect=()=>inspectRestore({destination:src,digest:hash(bytes)})
+    const t=inspect()
+    expect(t.currentHash).toBe(hash(notes))
+    expect(()=>writeArtifactExport(t,Buffer.from('other'))).toThrow()
+    expect(()=>writeArtifactExport(t,bytes)).toThrow()
+    expect(fs.readFileSync(src)).toEqual(notes)
+    const raced=inspect()
+    fs.writeFileSync(src,'outside')
+    expect(()=>writeArtifactExport(raced,bytes)).toThrow()
+    expect(fs.readFileSync(src,'utf8')).toBe('outside')
+    expect(()=>inspectRestore({destination:out,digest:hash(bytes)})).toThrow()
+    expect(()=>inspectRestore({destination:src,digest:hash(bytes),protectedRoots:[root]})).toThrow()
   })
   check('read-only inspection and cancellation; authentic one-use ticket writes original bytes, never path data from a caller',()=>{
     const cancelled=chosen();expect(cancelled.exists).toBe(false)

@@ -22,7 +22,10 @@ const receipt=JSON.stringify(hooks+'/'),gate=`if(input.model==='fixture-p74-back
       if(!await Bun.file(prefix+'.release').exists())throw Error('P74 controlled fixture export deadline')
       snapshot=native
     }else `+anchor
-fs.writeFileSync(wp,s.replace(anchor,gate))
+// Inject one duplicate IPC frame in the disposable delivery fixture.
+const toolFrame="emit({type:'tool',runId:a.input.runId,id,name,args})"
+assert.equal(s.split(toolFrame).length,2)
+fs.writeFileSync(wp,s.replace(anchor,gate).replace(toolFrame,toolFrame+";if(a.input.text==='P743_DELIVERY_FRESH')"+toolFrame))
 
 // Intercept only the final native OS shell/clipboard adapter in the disposable
 // stage. All gestures, main IPC checks, receipts, SDK and actual file IO stay real.
@@ -31,7 +34,7 @@ const routes="open:file=>shell.openPath(file),copy:file=>clipboard.writeText(fil
 assert.equal(main.split(routes).length,2,'ambiguous native delivery-test routes')
 const fullSuffix=JSON.stringify('-workspace-B'+path.sep+'外部 验收.md'),deliverySuffix=JSON.stringify('-workspace'+path.sep+'离线验收报告（详细版）.docx')
 const spy=(op,ret)=>"file=>{const phase=process.env.MANBO_V6_TEST_PHASE,full=phase==='p74-e2e-shell-full'&&file===store+"+fullSuffix+",delivery=['p74-e2e-shell-delivery','p74-e2e-shell-delivery-reopen'].includes(phase)&&file===store+"+deliverySuffix+";if(!full&&!delivery)throw Error('outside delivery fixture');fs.appendFileSync(path.join(store+'-evidence','delivery-actions.jsonl'),JSON.stringify(["+JSON.stringify(op)+",file])+"+JSON.stringify(String.fromCharCode(10))+");return "+ret+"}"
-fs.writeFileSync(mp,main.replace(routes,['open:'+spy('open',"''"),'openWith:'+spy('openWith','{cancelled:true}'),"copy:()=>{throw Error('not fixture clipboard')}","reveal:()=>{throw Error('not fixture folder')}"].join(',')))
+fs.writeFileSync(mp,main.replace(routes,['open:'+spy('open',"''"),'openWith:'+spy('openWith','{cancelled:true}'),'copy:'+spy('copy','undefined'),'reveal:'+spy('reveal','undefined')].join(',')))
 
 // A single known synthetic file deliberately holds only the isolated parser
 // in this disposable test stage. The host records its actual PID so the real

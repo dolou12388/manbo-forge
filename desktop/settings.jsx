@@ -10,9 +10,9 @@ import {engines} from './search-engines.mjs'
 import {Avatar} from './account-menu.jsx'
 import {UserRound,Search,ArrowLeft,SlidersHorizontal,RefreshCw,Users,Plug,Puzzle,Wallet,Monitor,Info,Bookmark,Archive} from 'lucide-react'
 
-const pages=[['profile','个人资料',UserRound,'账户'],['account','使用情况和计费',Wallet,'账户','余额 用量 兑换码 商城 奖励 赠送'],['archive','归档',Archive,'账户','归档 恢复 清空 删除 archive'],['general','常规',SlidersHorizontal,'应用','协议 Chat Responses 权限 模型 工作区 无项目会话 默认目录 文件夹 网页搜索 必应 百度 Bing Baidu DuckDuckGo 自动 会话 标题 摘要 任务 进度 弹窗 通知 提醒 图片 生图 图像 生成 编辑 image'],['context','上下文与记忆',Bookmark,'应用','上下文 压缩 token 预算 项目记忆 context memory'],['team','子代理',Users,'应用','多 Agent 多agent 协作 子任务 成员 角色 能力 分工 助手 调度 模型'],['interaction','浏览器与电脑',Monitor,'应用','浏览器 页面 导航 电脑操控 窗口 授权 browser computer use'],['updates','版本与更新',Info,'应用','关于 版本 更新日志 发行说明 安装 下载 自动升级 update version installer changelog release notes'], ['skills','技能与项目指令',Puzzle,'集成','skills agents.md'],['mcp','MCP 服务',Plug,'集成']]
+const pages=[['profile','个人资料',UserRound,'账户'],['account','使用情况和计费',Wallet,'账户','余额 用量 兑换码 商城 奖励 赠送'],['archive','归档',Archive,'账户','归档 恢复 清空 删除 archive'],['general','常规',SlidersHorizontal,'应用','协议 Chat Responses 权限 模型 工作区 无项目会话 默认目录 文件夹 网页链接 HTML 打开方式 系统默认浏览器 内置浏览器 网页搜索 必应 百度 Bing Baidu DuckDuckGo 自动 会话 标题 摘要 任务 进度 弹窗 通知 提醒 图片 生图 图像 生成 编辑 image'],['context','上下文与记忆',Bookmark,'应用','上下文 压缩 token 预算 项目记忆 context memory'],['team','子代理',Users,'应用','多 Agent 多agent 协作 子任务 成员 角色 能力 分工 助手 调度 模型'],['interaction','浏览器与电脑',Monitor,'应用','浏览器 页面 导航 电脑操控 窗口 授权 browser computer use'],['updates','版本与更新',Info,'应用','关于 版本 更新日志 发行说明 安装 下载 自动升级 update version installer changelog release notes'], ['skills','技能与项目指令',Puzzle,'集成','skills agents.md'],['mcp','MCP 服务',Plug,'集成']]
 export function SettingsPage({page,navigate,close,session,state,run,team,setTeam,onOpenBrowser,children}){
-  const [query,filter]=React.useState(''),[titleSaving,setTitleSaving]=React.useState(false),[noticeSaving,setNoticeSaving]=React.useState(false)
+  const [query,filter]=React.useState(''),[titleSaving,setTitleSaving]=React.useState(false),[noticeSaving,setNoticeSaving]=React.useState(false),[browserSaving,setBrowserSaving]=React.useState(false)
   async function toggleTitleGeneration(enabled){
     if(titleSaving)return
     setTitleSaving(true)
@@ -69,6 +69,12 @@ export function SettingsPage({page,navigate,close,session,state,run,team,setTeam
         <h1>常规</h1>
         <section className="pref-setting-group" aria-labelledby="pref-defaults">
           <h2 id="pref-defaults">默认设置</h2>
+          {state.browserOpenMode&&<div className="pref-row pref-setting-row">
+            <label htmlFor="browser-open-mode">HTML 与网页链接打开方式</label>
+            <select id="browser-open-mode" value={state.browserOpenMode} disabled={browserSaving} onChange={async e=>{if(browserSaving)return;setBrowserSaving(true);try{await run('browserOpenMode',e.target.value)}finally{setBrowserSaving(false)}}}>
+              <option value="embedded">内置浏览器（默认）</option><option value="system">系统默认浏览器</option>
+            </select>
+          </div>}
           {state.chatProtocol&&<div className="pref-row pref-setting-row"><div className="pref-setting-info"><label htmlFor="chat-protocol">对话协议</label>{state.chatProtocol.reason&&<small id="chat-protocol-reason">{state.chatProtocol.reason}</small>}</div><select id="chat-protocol" aria-describedby={state.chatProtocol.reason?'chat-protocol-reason':undefined} value={state.chatProtocol.mode} disabled={state.chatProtocol.busy} onChange={e=>run('chatProtocol',e.target.value)}><option value="chat">Chat Completions（默认）</option><option value="responses" disabled={!state.chatProtocol.available}>Responses</option></select></div>}
           {state.imageStudio&&<><div className="pref-row pref-setting-row">
             <label htmlFor="image-studio-enabled">允许 Agent 生成和编辑图片</label>

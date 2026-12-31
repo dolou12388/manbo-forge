@@ -1,10 +1,13 @@
+import {deliveryList} from './delivery-files.mjs'
+import {createArtifactBroker} from './artifact-broker.mjs'
+import {openExportVersion} from './artifact-presentation.mjs'
 import {test,expect,afterEach} from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
 import {syntheticPair} from '../scripts/p681-fixture-image.mjs'
-import {artifactCatalog,artifactLimits,captureAppliedArtifact,createPickedArtifact,readArtifactVersion,isArtifactVersionCurrent,stageStudioResult,studioMessageArtifacts,studioCapacity} from './artifact-registry.mjs'
+import {restoreVersions,artifactCatalog,artifactLimits,captureAppliedArtifact,createPickedArtifact,readArtifactVersion,isArtifactVersionCurrent,stageStudioResult,studioMessageArtifacts,studioCapacity} from './artifact-registry.mjs'
 import {applyFileChanges,undoFileChange} from './file-changes.mjs'
 import {storeChange} from './change-state.mjs'
 import {keyProfile,viewSession} from './runtime-state.mjs'
@@ -192,4 +195,132 @@ test('metadata check never substitutes for the initial byte read; picked edits e
   expect(isArtifactVersionCurrent(db,s,r,opts)).toBe(false)
   read(db,s,a,a.versions[0],opts);expect(isArtifactVersionCurrent(db,s,r,opts)).toBe(true)
   put(s,'local.txt','different');expect(isArtifactVersionCurrent(db,s,r,opts)).toBe(false)
+})
+
+test('export history opens the exact archived source and never substitutes latest, picked or foreign versions',async()=>{
+  const {db,s}=fixture()
+  await write(db,s,'report.md','first')
+  const old=list(db,s)[0].versions[0]
+  await write(db,s,'report.md','second')
+  const opened=[]
+  let items=list(db,s)
+  const broker={list:async()=>({items}),open:async(sid,id,versionId)=>{
+    expect(sid).toBe(s.id)
+    opened.push(readArtifactVersion(db,s,{id,versionId},options).bytes.toString())
+    return {ok:true}
+  }}
+  const open=(turn=old.turnId,active=true)=>openExportVersion(broker,s.id,turn,old.id,()=>active)
+  expect(await open()).toEqual({ok:true})
+  expect((await open('other')).error).toBeTruthy()
+  expect((await open(old.turnId,false)).error).toBeTruthy()
+  items=[{...items[0],source:'picked'}]
+  expect((await open()).error).toBeTruthy()
+  items=[]
+  expect((await open()).error).toBeTruthy()
+  expect(opened).toEqual(['first'])
+})
+
+test('restore requires two verified snapshots of the same scoped generated file',async()=>{
+  const {db,s}=fixture()
+  await write(db,s,'a.txt','first')
+  await write(db,s,'a.txt','second')
+  await write(db,s,'b.txt','other')
+  const items=list(db,s),a=items.find(x=>x.name==='a.txt'),b=items.find(x=>x.name==='b.txt')
+  const [latest,prior]=a.versions
+  const current=readArtifactVersion(db,s,{id:a.id,versionId:latest.id},options)
+  const inspect=(version=prior.id,digest=current.sha256)=>restoreVersions(db,s,a.id,version,digest,options)
+  const back=inspect()
+  expect(back.from).toBe(2)
+  expect(back.to).toBe(1)
+  expect(back.target.bytes.toString()).toBe('first')
+  expect(()=>inspect(latest.id)).toThrow()
+  expect(()=>inspect(b.latestVersionId)).toThrow()
+  expect(()=>inspect(prior.id,'0'.repeat(64))).toThrow()
+  const last=s.changes.find(r=>r.files.some(f=>f.path==='a.txt'&&f.after.sha256===current.sha256))
+  delete last.files[0].artifactCapture.data
+  expect(()=>inspect()).toThrow()
+})
+
+test.skipIf(process.platform!=='win32')('restore rechecks permission epoch, live job gate and owner after confirmation',async()=>{
+  const {db,s}=fixture()
+  await write(db,s,'note.txt','first')
+  await write(db,s,'note.txt','second')
+  const item=list(db,s)[0],p={id:item.id,versionId:item.versions[1].id}
+  let epoch=0,allowed=true,key='original',onConfirm
+  const broker=createArtifactBroker({
+    current:()=>({db,s,key,...options}),host:()=>null,protectedRoots:()=>[],
+    canRestore:()=>allowed,restoreEpoch:()=>epoch,
+    dialog:async()=>{onConfirm();return {response:1}}
+  })
+  for(const change of [()=>epoch++,()=>{allowed=false},()=>{key='other'}]){
+    allowed=true
+    onConfirm=change
+    await expect(broker.perform('restore',s.id,p)).rejects.toThrow()
+    expect(fs.readFileSync(path.join(s.root,'note.txt'),'utf8')).toBe('second')
+  }
+},30000)
+
+test('a generated HTML card pins only its own captured version and never matches by filename',async()=>{
+  const {db,s}=fixture()
+  await write(db,s,'report.html','<p>Original</p>')
+  const m=s.messages.at(-1)
+  m.tools[0].decision='allowed'
+  const original=list(db,s)[0].versions[0]
+  const card=()=>deliveryList(db,s,m.turnId,()=>true)[0]
+  expect(card().previewId).toBe(original.id)
+  expect(card().canOpen).toBe(false)
+  await write(db,s,'report.html','<p>Another turn</p>')
+  expect(card().previewId).toBe(original.id)
+  expect(card().previewId).not.toBe(list(db,s)[0].latestVersionId)
+  delete s.changes[0].files[0].artifactCapture.data
+  expect(card().previewId).toBeUndefined()
+  m.tools[0].decision='denied'
+  expect(card()).toBeUndefined()
+})
+
+test('paged reads recheck the exact picked version and scope on every request',async()=>{
+  const {db,s}=fixture()
+  put(s,'large.log','row\n'.repeat(42000)+'match772')
+  let live=true
+  const broker=createArtifactBroker({
+    current:()=>live?{db,s,key:'session',...options}:null,host:()=>null,
+    dialog:async()=>({canceled:false,filePaths:[path.join(s.root,'large.log')]})
+  })
+  const catalog=await broker.perform('pick',s.id)
+  const file=catalog.items.find(i=>i.id===catalog.selectedId)
+  const p={id:file.id,versionId:file.latestVersionId,page:1,query:'match772',hit:1}
+  const result=await broker.perform('text',s.id,p)
+  expect(result.preview.firstLine).toBe(42001)
+  expect(result.preview.text).toBe('match772')
+  await expect(broker.perform('text','other',p)).rejects.toThrow()
+  put(s,'large.log','different')
+  await expect(broker.perform('text',s.id,p)).rejects.toThrow()
+  live=false
+  await expect(broker.perform('text',s.id,p)).rejects.toThrow()
+})
+
+import {readSiteFile,resolveHtmlPath} from './artifact-registry.mjs'
+
+test('H live HTML capability follows same-name edits, not a moved file; only scoped site resources are readable',async()=>{
+  const {db,s}=fixture(),dir=path.join(s.root,'中文目录');fs.mkdirSync(dir)
+  const name='中文目录/工作台.html',file=path.join(dir,'工作台.html'),js=path.join(dir,'页面.js')
+  await write(db,s,name,'<!doctype html><title>原始页面</title>')
+  const item=list(db,s).find(v=>v.path===name),resolve=()=>resolveHtmlPath(db,s,item.id,options)
+  expect(resolve()).toBe(file);const readLive=(n='工作台.html',probe=false)=>readSiteFile(db,s,resolve(),n,options.secrets,{probe})
+  const first=readLive().revision,initial=read(db,s,item).toString()
+  fs.writeFileSync(js,'document.title="交互"')
+  expect(readLive('页面.js').mime).toBe('text/javascript')
+  fs.writeFileSync(path.join(dir,'字体.woff2'),Buffer.from('test font'))
+  expect(readLive('字体.woff2').mime).toBe('font/woff2')
+  expect(()=>readLive('../账户.html')).toThrow();expect(()=>readLive('不存在.css')).toThrow('找不到文件')
+  fs.writeFileSync(path.join(dir,'hidden.js'),db.key)
+  expect(()=>readLive('hidden.js')).toThrow()
+  fs.utimesSync(file,new Date(0),new Date(0));expect(readLive().revision).not.toBe(first)
+  fs.writeFileSync(file+'.new','<h1>当前</h1>');fs.renameSync(file+'.new',file)
+  expect(readLive().bytes.toString()).toContain('当前');expect(read(db,s,item).toString()).toBe(initial)
+  const picked=pick(db,s,name);fs.writeFileSync(file+'.new','<h1>另一个版本</h1>');fs.renameSync(file+'.new',file)
+  expect(resolveHtmlPath(db,s,picked.id,{...options,picked:[picked]})).toBe(file)
+  fs.renameSync(file,file+'.moved');expect(resolve).toThrow('找不到文件')
+  expect(list(db,s).find(v=>v.id===item.id)).toBeUndefined()
+  db.active=randomUUID();expect(resolve).toThrow()
 })

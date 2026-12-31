@@ -257,6 +257,23 @@ export function fixtureTransport(){
         expect(all.includes('P702_EDIT_APPEND_OK')&&all.includes('P702_EDIT_NEW_ANSWER')&&!all.includes('P702_EDIT_OLD_ANSWER'),'cold restart uses edited native checkpoint')
         return say('P702_EDIT_REOPEN_OK')
       }
+      if(current.includes('P772_FLOW_SEED')){
+        if(!calls.length)return tool('write_file',{path:'review772.md',content:'# Review\nStatus: Draft'})
+        expect(calls.length===1,'one draft write')
+        return say('P772_FLOW_READY')
+      }
+      if(current.includes('P772_FLOW_EDIT')){
+        const reference='MANBO_USER_REFERENCES_V1\n'+JSON.stringify([{kind:'file',path:'review772.md'}])
+        expect(messages.filter(m=>m.role==='user'&&parts(m.content).includes(reference)).length===1,'one explicit scoped file reference')
+        if(!calls.length)return tool('edit_file',{path:'review772.md',oldText:'Status: Draft',newText:'Status: Reviewed'})
+        expect(calls.length===1&&results.includes('已编辑'),'one approved edit')
+        return say('P772_FLOW_UPDATED')
+      }
+      if(current.includes('P772_DELIVERY_HTML')){
+        if(!calls.length)return tool('write_file',{path:'交付 预览 (1).html',content:'<h1>Original 772</h1><p>Static report</p><script>document.title="unexpected"</script>'})
+        expect(calls.length===1,'one HTML write')
+        return say('P772_DELIVERY_HTML_OK')
+      }
       if(current.includes('P70_RETRACT_SEED'))return say('P70_RETRACT_PRIOR_ANSWER')
       if(current.includes('P70_RETRACT_CHANGE')){
         if(calls.length===0)return tool('edit_file',{path:'a.txt',oldText:'A0',newText:'A1'})

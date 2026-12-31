@@ -3,6 +3,7 @@
 import {randomUUID} from 'node:crypto'
 import {publicBrowserURL} from './browser-runtime.mjs'
 import {createBrowserProxy} from './browser-proxy.mjs'
+import {webLink} from './web-link-policy.mjs'
 import {manboFamily,ownHomepageHost,isManboRequest,homeRequestAllowed,anonymousHomeHeaders,anonymousHomeResponseHeaders,manboHomeNotice,manboBlockedNotice} from './public-homepage-policy.mjs'
 
 const clean=(v,n)=>String(v??'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,n)
@@ -258,7 +259,11 @@ export function createLiveBrowserRuntime({BrowserWindow,WebContentsView,session,
   const state=scope=>{
     if(!live||live.scope!==scope)return empty()
     const a=active(live),w=a?.w.webContents,h=w?.navigationHistory
-    return {open:!!a,origin:a?safeOrigin(a.url):'',canBack:!!h?.canGoBack(),canForward:!!h?.canGoForward(),activeTab:live.active||'',takeover:live.takeover,publicHomepage:!!a?.homeHost,embedded:!!WebContentsView,visible:!!a&&live.present,nativeVisible:!!a&&!!a.w.isVisible?.(),hostObscured:obscured,viewportEpoch,
+    // Auth callbacks and manually visited sensitive queries stay in the guest;
+    // only display a full location when it meets the public navigation policy.
+    let address=''
+    if(a?.url){try{address=webLink(navigationURL(a.url,false).href)||''}catch{address=safeOrigin(a.url)}}
+    return {open:!!a,origin:a?safeOrigin(a.url):'',address,canBack:!!h?.canGoBack(),canForward:!!h?.canGoForward(),activeTab:live.active||'',takeover:live.takeover,publicHomepage:!!a?.homeHost,embedded:!!WebContentsView,visible:!!a&&live.present,nativeVisible:!!a&&!!a.w.isVisible?.(),hostObscured:obscured,viewportEpoch,
       tabs:[...live.tabs.values()].map(t=>({id:t.id,origin:safeOrigin(t.url),title:clean(t.title||safeOrigin(t.url)||'新标签',120),active:t.id===live.active}))}
   }
   function modelTabs(scope){return state(scope).tabs.map(({id,origin,active})=>({id,origin,active}))}
@@ -440,7 +445,21 @@ export function createLiveBrowserRuntime({BrowserWindow,WebContentsView,session,
     l.tabs.set(t.id,t)
     w.removeMenu();const wc=w.webContents
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
-    wc.setWindowOpenHandler(()=>({action:'deny'}))
+    // Never create an unmanaged BrowserWindow. Only the visible user-selected
+    // page may translate a recent, non-tool input into one normal HTTP(S) tab.
+    let popupInputAt=0
+    const canPopup=()=>live===l&&!l.closed&&!l.gate&&!obscured&&!l.userHidden&&l.present&&!t.homeHost&&active(l)===t&&!w.isDestroyed()&&w.isVisible()
+    wc.setWindowOpenHandler(details=>{
+      const now=Date.now(),stamp=popupInputAt;popupInputAt=0
+      const url=webLink(details.url)
+      if(!url||!stamp||now<stamp||now-stamp>900||!canPopup()||details.postBody||!['foreground-tab','background-tab','new-window','default'].includes(details.disposition)||l.tabs.size>=8)return {action:'deny'}
+      try{
+        const target=navigationURL(url,l.takeover).href
+        const tab=tabForURL(l,null,target)
+        void load(l,tab,target,{focus:details.disposition!=='background-tab'}).catch(()=>{if(live===l&&l.tabs.get(tab.id)===tab){tab.title='网页未能打开';notify()}})
+      }catch{}
+      return {action:'deny'}
+    })
     wc.on('will-attach-webview',e=>e.preventDefault())
     wc.on('login',(e,_d,authInfo,cb)=>{e.preventDefault();if(!l.proxy.authenticate(authInfo,cb))cb()})
     wc.on('page-title-updated',(e,title)=>{e.preventDefault();t.title=clean(title,120);notify()})
@@ -458,11 +477,12 @@ export function createLiveBrowserRuntime({BrowserWindow,WebContentsView,session,
     wc.on('did-navigate',(_e,url,status)=>{t.url=url;t.httpStatus=Number.isInteger(status)&&status>=100&&status<=599?status:null;setTitle(t);notify()})
     wc.on('did-finish-load',()=>{if(!wc.isDestroyed()){t.url=wc.getURL();t.title=clean(wc.getTitle(),120);setTitle(t);notify()}})
     wc.on('before-input-event',(e,input)=>{
+      if(input.type==='keyDown'&&input.key==='Enter'&&canPopup())popupInputAt=Date.now()
       if(t.homeHost&&!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End','Escape'].includes(input.key)){e.preventDefault();return}
       if(input.type==='keyDown'&&(input.control||input.meta)&&['o','s','p','u','r','l'].includes(input.key.toLowerCase()))e.preventDefault()
       if(!l.gate&&!l.takeover)invalidate(l)
     })
-    wc.on('before-mouse-event',(e,mouse)=>{if(t.homeHost&&['mouseDown','mouseUp'].includes(mouse?.type)){e.preventDefault();return}if(!l.gate&&!l.takeover)invalidate(l)})
+    wc.on('before-mouse-event',(e,mouse)=>{if(['mouseDown','mouseUp'].includes(mouse?.type)&&['left','middle'].includes(mouse?.button)&&canPopup())popupInputAt=Date.now();if(t.homeHost&&['mouseDown','mouseUp'].includes(mouse?.type)){e.preventDefault();return}if(!l.gate&&!l.takeover)invalidate(l)})
     wc.on('render-process-gone',()=>{if(live===l&&l.tabs.has(t.id))closeTab(l,t.id)})
     w.once('closed',()=>{if(live===l&&l.tabs.has(t.id))closeTab(l,t.id)})
     return t
@@ -506,6 +526,9 @@ export function createLiveBrowserRuntime({BrowserWindow,WebContentsView,session,
     if(action==='open'||action==='newTab'){
       const url=normalizeBrowserTarget(value,live?.scope===scope&&live.takeover),l=await ensure(scope)
       const t=tabForURL(l,action==='newTab'?null:active(l),url)
+      // A user explicitly following a link reopens the dock even if a
+      // prior document preview or panel switch hid the still-running guest.
+      l.userHidden=false
       return await load(l,t,url,{signal})
     }
     const l=live,t=active(l)

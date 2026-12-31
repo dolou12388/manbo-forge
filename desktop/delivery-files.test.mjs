@@ -36,7 +36,7 @@ test('original Unicode and spaces, multiple created or updated; incomplete/chang
   const prof=db.profile;db.profile='user-other';expect(get()).toEqual([]);db.profile=prof
   fs.renameSync(row.path,row.path+'.old');fs.writeFileSync(row.path,'one');expect(()=>deliveryTarget(db,s,q,alive)).toThrow()
 })
-test('left opens one inert exact target, right actions independently verified, no auto-launch for scripts; changed bytes fail',async()=>{
+test('left opens one inert exact target, right actions scoped, no auto-launch for scripts; same-path updated file opens',async()=>{
   await write('结果 复核.txt','ok');await write('run.cmd','echo demo')
   const calls=[],services={open:f=>{calls.push(['open',f]);return ''},copy:f=>calls.push(['copy',f]),reveal:f=>calls.push(['reveal',f]),openWith:f=>{calls.push(['choose',f]);return {cancelled:true}}}
   const q={id:get().find(x=>x.canOpen).id,turnId:id},unsafe={id:get().find(x=>!x.canOpen).id,turnId:id}
@@ -44,7 +44,7 @@ test('left opens one inert exact target, right actions independently verified, n
   expect(await performDelivery('openWith',q,live,services)).toEqual({cancelled:true});await performDelivery('copy',q,live,services);await performDelivery('reveal',q,live,services)
   expect(calls.map(a=>a[0])).toEqual(['open','choose','copy','reveal'])
   await expect(performDelivery('open',unsafe,live,services)).rejects.toThrow();await expect(performDelivery('openWith',unsafe,live,services)).rejects.toThrow()
-  await performDelivery('reveal',unsafe,live,services);fs.writeFileSync(p('结果 复核.txt'),'different');await expect(performDelivery('open',q,live,services)).rejects.toThrow();expect(calls.length).toBe(5)
+  await performDelivery('reveal',unsafe,live,services);fs.writeFileSync(p('结果 复核.txt'),'different');await performDelivery('open',q,live,services);expect(calls.at(-1)).toEqual(['open',p('结果 复核.txt')]);expect(()=>deliveryTarget(db,s,q,alive)).toThrow()
 })
 test('terminal needs explicit bounded newly-created actual files, no old documents/printed targets/failed or other call',()=>{
   fs.writeFileSync(p('old.csv'),'prior');const prove=planCommandOutputs(db,s,['old.csv','导出 项目.csv','missing.txt'],alive)
@@ -131,4 +131,151 @@ test('native Open With adapter passes pathname only as data; cancel never change
   expect(await windowsOpenWith(f,'0',fake)).toEqual({cancelled:true});const {exe,args,opt}=calls[0]
   expect(path.isAbsolute(exe)).toBe(true);expect(opt.shell).toBe(false);expect(Buffer.from(opt.env.FORGE_PICK_FILE,'base64').toString('utf16le')).toBe(f)
   expect(Buffer.from(args.at(-1),'base64').toString('utf16le')).not.toContain(f)
+})
+test('metadata drift preserves a scoped historical path without granting access to the live file',async()=>{
+  const name='磁盘清理 报告（详细版）.html',file=p(name)
+  const change=await write(name,'<p>ok</p>'),request={turnId:id,id:get()[0].id}
+  const copies=[],services={copy:file=>copies.push(file)}
+  change.files[0].after.identity.ctimeMs-=1
+  expect(get()[0]).toMatchObject({path:file,state:'metadata',canOpen:false})
+  await performDelivery('copy',request,live,services)
+  expect(copies).toEqual([file])
+  expect(()=>deliveryTarget(db,s,request,alive)).toThrow()
+  expect(await performDelivery('recheck',request,live,services)).toMatchObject({state:'metadata',sameContent:true})
+  fs.renameSync(file,file+'.moved')
+  expect(get()[0].state).toBe('missing')
+  await performDelivery('copy',request,live,services)
+  fs.writeFileSync(file,'<p>ok</p>')
+  expect(get()[0].state).toBe('replaced')
+  await expect(performDelivery('reveal',request,live,services)).rejects.toThrow()
+  m.tools[0].decision='denied'
+  await expect(performDelivery('copy',request,live,services)).rejects.toThrow()
+  m.tools[0].decision='allowed';db.active=randomUUID()
+  await expect(performDelivery('copy',request,live,services)).rejects.toThrow()
+  expect(copies).toEqual([file,file])
+})
+test('stale terminal and export receipts allow live paths but never verify changed bytes as history',async()=>{
+  const prove=planCommandOutputs(db,s,['result.txt'],alive)
+  fs.writeFileSync(p('result.txt'),'first')
+  m.tools=[{name:'run_terminal',callId:4,phase:'completed',decision:'allowed',status:'已完成',deliveryOutputs:prove(id,4)}]
+  const file=path.join(external,'export.txt')
+  fs.writeFileSync(file,'export')
+  recordExport(db,s,{path:file,turnId:id,versionId:hash('version'),source:'generated',sha256:hash('export'),bytes:6})
+  const initial=get()
+  expect(initial.length).toBe(2)
+  for(const item of initial){
+    fs.writeFileSync(item.path,'new content')
+    const q={turnId:id,id:item.id},copies=[]
+    await performDelivery('copy',q,live,{copy:x=>copies.push(x)})
+    expect(copies).toEqual([item.path])
+    expect(()=>deliveryTarget(db,s,q,alive)).toThrow()
+  }
+  expect(get().every(x=>x.state==='changed'&&x.canOpen)).toBe(true)
+})
+test('no historical path after grant loss or redirection',async()=>{
+  const f=path.join(external,'外部.txt')
+  await write(f,'file')
+  const q={turnId:id,id:get()[0].id}
+  fs.renameSync(f,f+'.was')
+  allowed=false
+  expect(get()).toEqual([])
+  await expect(performDelivery('copy',q,live,{copy:()=>{}})).rejects.toThrow()
+  allowed=true
+  fs.linkSync(f+'.was',f)
+  expect(get()).toEqual([])
+  await expect(performDelivery('copy',q,live,{copy:()=>{}})).rejects.toThrow()
+})
+test('a stale terminal receipt cannot hide a later verified write to the same path',async()=>{
+  const prove=planCommandOutputs(db,s,['result.txt'],alive)
+  fs.writeFileSync(p('result.txt'),'first')
+  m.tools=[{name:'run_terminal',callId:4,phase:'completed',decision:'allowed',status:'已完成',deliveryOutputs:prove(id,4)}]
+  const old=get()[0].id
+  await write('result.txt','second')
+  const rows=get()
+  expect(rows.length).toBe(1)
+  expect(rows[0].id).not.toBe(old)
+  expect(rows[0].state).toBeUndefined()
+  expect(()=>deliveryTarget(db,s,{turnId:id,id:old},alive)).toThrow()
+})
+test('same basename in two folders keeps exact receipt paths and refuses account switches',async()=>{
+  for(const dir of ['甲','乙']){
+    fs.mkdirSync(p(dir))
+    await write(path.join(dir,'报告 (1).html'),dir)
+  }
+  const rows=get(),copies=[]
+  expect(rows.length).toBe(2)
+  expect(rows[0].id).not.toBe(rows[1].id)
+  const copy=row=>performDelivery('copy',{id:row.id,turnId:id},live,{copy:value=>copies.push(value)})
+  for(const row of rows)await copy(row)
+  expect(copies.sort()).toEqual(['甲','乙'].map(dir=>p(path.join(dir,'报告 (1).html'))).sort())
+  db.key='offline-fixture-key-B'
+  db.profile=keyProfile(db.key)
+  expect(get()).toEqual([])
+  for(const row of rows)await expect(copy(row)).rejects.toThrow()
+  expect(copies.length).toBe(2)
+})
+
+test('exports to the same path retain separate version receipts without opening newer bytes as history',async()=>{
+  const file=path.join(external,'报告.txt')
+  const save=content=>{
+    fs.writeFileSync(file,content)
+    recordExport(db,s,{path:file,source:'generated',turnId:id,versionId:hash('v'+content),sha256:hash(content),bytes:content.length})
+  }
+  save('one')
+  const first=get()[0].id
+  save('second')
+  save('second')
+  const rows=get()
+  expect(rows.map(x=>x.versionId)).toEqual([hash('vsecond'),hash('vone')])
+  expect(rows[1].id).toBe(first)
+  expect(rows[1].canOpen).toBe(true)
+  expect(()=>deliveryTarget(db,s,{turnId:id,id:first},alive)).toThrow()
+  expect(deliveryTarget(db,s,{turnId:id,id:rows[0].id},alive).path).toBe(file)
+  expect(exportTurns(s)).toEqual([id])
+})
+
+test('media and archive delivery permits only verified explicit native actions, never a preview',async()=>{
+  const names=['icon.svg','chart.mmd','song.mp3','clip.mp4','items.zip','items.7z','items.rar','chart.drawio']
+  const prove=planCommandOutputs(db,s,names,alive)
+  for(const name of names)fs.writeFileSync(p(name),'fixture '+name)
+  m.tools=[{name:'run_terminal',callId:3,phase:'completed',decision:'allowed',status:'已完成',deliveryOutputs:prove(id,3)}]
+  const rows=get(),opened=[],revealed=[],copied=[]
+  const services={open:f=>{opened.push(f);return ''},reveal:f=>revealed.push(f),copy:f=>copied.push(f)}
+  expect(rows).toHaveLength(names.length)
+  for(const row of rows){
+    const q={turnId:id,id:row.id}
+    expect(row.previewId).toBeUndefined()
+    await performDelivery('copy',q,live,services)
+    await performDelivery('reveal',q,live,services)
+    if(['song.mp3','clip.mp4','items.zip'].includes(row.name))await performDelivery('open',q,live,services)
+    else await expect(performDelivery('open',q,live,services)).rejects.toThrow()
+  }
+  expect(opened.sort()).toEqual(['song.mp3','clip.mp4','items.zip'].map(n=>p(n)).sort())
+  expect(revealed.sort()).toEqual(names.map(n=>p(n)).sort())
+  expect(copied.sort()).toEqual(revealed)
+})
+
+test('only explicit recheck of unchanged bytes verifies content, never listing, copying or stale history',async()=>{
+  await write('review.md','before')
+  const row=get().find(r=>r.name==='review.md'),q={turnId:id,id:row.id}
+  expect(row.contentVerified).toBeUndefined()
+  expect((await performDelivery('copy',q,live,{copy:()=>{}})).contentVerified).toBeUndefined()
+  expect((await performDelivery('recheck',q,live,{})).contentVerified).toBe(true)
+  fs.writeFileSync(p('review.md'),'after edit')
+  const changed=await performDelivery('recheck',q,live,{})
+  expect(changed.state).toBe('changed')
+  expect(changed.contentVerified).toBeUndefined()
+})
+
+test('explicit current HTML opens same-path atomic replacement, rechecks OS handoff and copies a missing parent path only',async()=>{
+  fs.mkdirSync(p('网页目录'));await write('网页目录/工作台.html','<h1>old</h1>')
+  const file=p('网页目录/工作台.html'),q={turnId:id,id:get()[0].id}
+  fs.writeFileSync(file+'.new','<h1>new</h1>');fs.renameSync(file+'.new',file)
+  expect(await performDelivery('current',q,live,{})).toMatchObject({ok:true,item:{path:file,state:'replaced'}})
+  let handoff
+  await performDelivery('systemBrowser',q,live,{systemBrowser:(f,check)=>{expect(f).toBe(file);expect(check()).toBe(true);handoff=check}})
+  db.active=randomUUID();expect(()=>handoff()).toThrow();db.active=s.id
+  const old=p('移动后的目录');fs.renameSync(p('网页目录'),old)
+  await expect(performDelivery('current',q,live,{})).rejects.toThrow('找不到文件')
+  let copied;await performDelivery('copy',q,live,{copy:f=>{copied=f}});expect(copied).toBe(file)
 })

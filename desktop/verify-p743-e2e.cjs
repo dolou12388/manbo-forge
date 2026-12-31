@@ -190,10 +190,28 @@ module.exports=async({win,db,store,action,update,state,app})=>{
    // A same-byte rewrite may legitimately invalidate the old identity receipt.
    // Generate another verified change, leaving its exact hash/stamp intact for cold reopen.
    fs.writeFileSync(file,Buffer.from(fixture.first,'base64'))
-   await send('P743_DELIVERY_FRESH');await finished(owner,'P743_DELIVERY_FRESH_DONE')
+   await send('P743_DELIVERY_FRESH');await finished(owner,'P743_DELIVERY_FRESH_DONE [查看报告](<'+file+'>)')
    const last=owner.messages.at(-1),tr=last.tools.find(x=>x.name==='run_terminal'),r=tr.deliveryOutputs.find(x=>x.path===file)
+   assert.equal(tr.resultReceipt,'received')
+   assert.equal(last.tools.filter(t=>t.callId===tr.callId).length,1)
    assert.equal(r.outputKind,'updated');assert.equal(r.sha256,targetHash);assert.equal(r.beforeSha256,firstHash)
    await until(()=>js("!!("+buttonExpr(last.turnId)+")"),'fresh cold-reopen receipt')
+   const inline="document.querySelector("+J('[data-run="'+last.turnId+'"] .message-delivery-link')+")"
+   await until(()=>js("!!("+inline+")"),'verified Markdown path bound to receipt')
+   await nativeMouse(inline,'right')
+   await until(()=>js("!!document.querySelector('.delivery-options [data-delivery-action=openWith]')"),'inline file menu')
+   await nativeMouse("document.querySelector('[data-delivery-action=openWith]')")
+   await until(()=>actionRows().length===3,'inline open with')
+   await nativeMouse(inline)
+   await until(()=>actionRows().length===4,'inline default open')
+   assert.deepEqual(actionRows().slice(-2),[['openWith',file],['open',file]])
+   await nativeMouse(inline,'right')
+   await until(()=>js("!!document.querySelector('.delivery-options [data-delivery-action=reveal]:enabled')"),'inline reveal enabled')
+   await nativeMouse("document.querySelector('[data-delivery-action=reveal]')")
+   await until(()=>actionRows().length===5,'reveal exact path through IPC')
+   assert.deepEqual(actionRows().at(-1),['reveal',file])
+   await screenshot('verified-inline-link')
+   mark('Exact Markdown link and file card share verified native actions')
    fs.writeFileSync(proofFile,J({owner:owner.id,turn:last.turnId,receiptHash:targetHash,receiptBefore:firstHash,messageCount:owner.messages.length,actionsBefore:actionRows().length}))
    mark('Fresh exact host receipt prepared for real encrypted cold restart')
   }else{
@@ -201,6 +219,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
    assert.ok(owner);if(db.active!==owner.id)await apply('select',owner.id)
    assert.equal(owner.messages.length,saved.messageCount);assert.equal(owner.root,dir)
    const answer=owner.messages.find(x=>x.turnId===saved.turn&&x.role==='assistant'),r=answer.tools.find(t=>t.name==='run_terminal').deliveryOutputs.find(x=>x.path===file)
+   assert.equal(answer.tools.find(t=>t.name==='run_terminal').resultReceipt,'received')
    assert.equal(r.outputKind,'updated');assert.equal(r.beforeSha256,saved.receiptBefore);assert.equal(r.sha256,saved.receiptHash)
    assert.equal(hash(fs.readFileSync(file)),saved.receiptHash)
    await until(()=>js("!!("+buttonExpr(saved.turn)+")"),'real cold persisted Chinese card')
@@ -210,7 +229,18 @@ module.exports=async({win,db,store,action,update,state,app})=>{
    await nativeMouse(buttonExpr(saved.turn))
    await until(()=>js("!!document.querySelector("+J('[data-run="'+saved.turn+'"] .delivery-files small[role=status]')+")"),'stale exact target rejected')
    assert.equal(actionRows().length,saved.actionsBefore+1)
-   mark('Encrypted restart kept exact updated receipt without replay; changed bytes subsequently deny native open')
+   const stale='[data-run="'+saved.turn+'"] .delivery-status'
+   await until(()=>js("document.querySelector("+J(stale)+")?.textContent.includes('已修改')"),'history shows file change')
+   await nativeMouse("document.querySelector("+J(stale+' button:last-child')+")")
+   await until(()=>actionRows().length===saved.actionsBefore+2,'copy historical path through verified IPC')
+   assert.deepEqual(actionRows().at(-1),['copy',file])
+   await screenshot('delivery-changed-path')
+   fs.renameSync(file,file+'.moved')
+   await nativeMouse("document.querySelector("+J(stale+' button:first-child')+")")
+   await until(()=>js("document.querySelector("+J(stale)+")?.textContent.includes('已移走')"),'recheck detects moved output')
+   assert.equal(actionRows().length,saved.actionsBefore+2)
+   await screenshot('delivery-moved-path')
+   mark('Encrypted restart kept exact receipt; changed bytes deny open but retain scoped path copy')
   }
  }else if(phase.endsWith('-reopen')){
   const prior=JSON.parse(fs.readFileSync(saving,'utf8')),owner=db.sessions.find(x=>x.id===prior.owner),row=owner?.backgroundRuns?.find(x=>x.id===prior.id)
@@ -427,6 +457,23 @@ module.exports=async({win,db,store,action,update,state,app})=>{
    mark('Independent workspace created on demand and approved using normal terminal policy')
   }
   if(phase==='buildclock'){assert.equal(auth.detail,'npm.cmd test');assert.equal(auth.timeoutSeconds,130)}else assert.ok(auth.detail.includes('starts.txt'));assert.ok(!exists('starts.txt'));assert.equal(rows().length,0,'pre-approval started background work')
+  const draftProbe=async label=>{
+   const n=owner.messages.length,probe='P770_UNSENT_'+label
+   assert.ok(!state().backgroundQueueEligible&&!state().backgroundUserWaiting)
+   await js('(()=>{const e=document.querySelector(".composer textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+J(probe)+');e.dispatchEvent(new Event("input",{bubbles:true}))})()')
+   await sleep(150)
+   await js('document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))')
+   await sleep(250)
+   assert.equal(await js('document.querySelector(".composer textarea").value'),probe)
+   assert.equal(owner.messages.length,n)
+   assert.ok(!state().backgroundUserWaiting&&state().tasks.some(x=>x.id===original))
+   mark(label+' kept Enter as unsent draft without creating another turn')
+  }
+  if(phase==='denied'){
+   await draftProbe('APPROVAL')
+   assert.equal(state().approval?.id,auth.id)
+   assert.equal(exists('starts.txt'),false)
+  }
   await click(phase==='denied'?'#deny':'#allow')
   if(phase==='denied'){await finished(owner,'P743_ORIGIN_RETURNED');assert.equal(exists('starts.txt'),false);assert.equal(rows().length,0);mark('Denied real approval produced no process and no background task')}
   else{
@@ -445,7 +492,7 @@ module.exports=async({win,db,store,action,update,state,app})=>{
      mark('Completion after '+phase+' stayed foreground without relaunch or summary',{pid})
     }
    }
-   if(phase==='dependent'){await sleep(8600);assert.ok(state().tasks.some(x=>x.id===original));assert.equal(sugs().length,0);assert.equal(rows().filter(x=>x.source).length,0);release();await finished(owner,'P743_ORIGIN_RETURNED');onePid(pid,true);mark('Explicit result dependency forbids suggestion and background execution')}
+   if(phase==='dependent'){await draftProbe('DEPENDENCY');await sleep(8600);assert.ok(state().tasks.some(x=>x.id===original));assert.equal(sugs().length,0);assert.equal(rows().filter(x=>x.source).length,0);release();await finished(owner,'P743_ORIGIN_RETURNED');onePid(pid,true);mark('Explicit result dependency forbids suggestion and background execution')}
    if(!['dependent','decline','ignore','stale'].includes(phase)){
     row=await until(()=>rows().find(x=>x.kind==='terminal'&&x.source),'detached terminal receipt');const id=row.id
     assert.equal(row.source,sug?'system_suggestion':'model');if(sug)assert.equal(id,sug.id)

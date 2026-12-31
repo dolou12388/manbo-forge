@@ -176,3 +176,18 @@ test('bounded strict renderer shape and worker-only context validation',()=>{
   expect(()=>referenceContext(MARKER+'\n'+JSON.stringify([{kind:'file',path:'x'},{kind:'file',path:'x'}]),true,true)).toThrow()
   expect(()=>referenceContext(MARKER+'\n'+JSON.stringify([{kind:'skill',id:'project:abc'}]),true,false)).toThrow()
 })
+
+test('format references carry a checked project path, never file content or a preview grant',async()=>{
+  const x=fixture()
+  try{
+    for(const ext of 'html htm md txt log js json yaml xml toml pdf docx pptx xlsx csv tsv png jpg jpeg webp gif bmp avif svg mmd mp3 mp4 zip 7z rar psd ai sqlite bin'.split(' ')){
+      const name='matrix772.'+ext
+      write(x.root,name)
+      const row=(await query(x,name)).items.find(item=>item.detail===name)
+      expect(row?.kind).toBe('file')
+      const turn=resolve(x,[row.token])
+      expect(model(turn)).toEqual([{kind:'file',path:name}])
+      expect(JSON.stringify(turn)).not.toContain('PRIVATE_FILE_PAYLOAD')
+    }
+  }finally{clean(x)}
+},30000)

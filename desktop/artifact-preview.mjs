@@ -1,4 +1,5 @@
-import {documentTextExtensions,documentStructuredExtensions,validateDocumentOutput} from './attachments/document-limits.mjs'
+import {previewKind,imageTypes} from './artifact-formats.mjs'
+import {validateDocumentOutput} from './attachments/document-limits.mjs'
 import {inspectDocumentIsolated} from './attachments/document-client.mjs'
 import {inspectImage,limits as imageLimits} from './attachments/image-format.mjs'
 import {validatePngStream} from './attachments/png-stream.mjs'
@@ -6,15 +7,12 @@ import {chromiumNormalize} from './attachments/codec.mjs'
 import {projectStaticHtml} from './artifact-preview-html.mjs'
 
 export const artifactPreviewLimits=Object.freeze({bytes:16*1024*1024,textSourceBytes:2*1024*1024,textChars:131072,pdfPages:10000})
-const mimeByExt=Object.freeze({jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',png:'image/png'})
-const knownText=new Set(documentTextExtensions),plain=new Set(['txt','md','markdown','log','csv','tsv'])
-const office=new Set(documentStructuredExtensions.filter(x=>x!=='pdf'))
 const invalid=()=>{throw Error('文件名称、类型或内容不符合安全预览要求')}
 function displayExt(name){
   if(typeof name!=='string'||name.length<3||name.length>255||name.trim()!==name||/[<>:"/\\|?*\p{Cc}\p{Cf}]/u.test(name)||/[ .]$/.test(name)||!name.includes('.'))invalid()
   return name.slice(name.lastIndexOf('.')+1).toLowerCase()
 }
-function decode(bytes){
+export function decodeArtifactText(bytes){
   if(bytes.length>artifactPreviewLimits.textSourceBytes)throw Error('文本或 HTML 超过 2 MiB，请导出较小文件后预览')
   if(bytes.subarray(0,5).toString('latin1')==='%PDF-'||bytes.subarray(0,4).equals(Buffer.from([0x50,0x4b,3,4])))invalid()
   let enc='utf-8'
@@ -43,19 +41,20 @@ export async function buildArtifactPreview({name,bytes,page=1,signal,workerPath}
   const stopped=()=>{if(signal?.aborted)throw Error('预览已取消')}
   stopped()
   const base={name,format,truncated:false,warnings:[]}
-  if(knownText.has(format)){
-    const source=decode(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))
-    if(format==='html'||format==='htm'){
+  const kind=previewKind(format)
+  if(kind==='text'||kind==='code'||kind==='html'){
+    const source=decodeArtifactText(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))
+    if(kind==='html'){
       const {tree,blocks,truncated}=projectStaticHtml(source)
       return {...base,kind:'html',tree,blocks,truncated,warnings:['静态阅读视图仅保留文字和文档结构，不加载图片、链接、脚本或原网页样式。',...(truncated?['页面内容已按预览预算截断。']:[])]}
     }
     let text=source.slice(0,artifactPreviewLimits.textChars);if(/[\ud800-\udbff]$/.test(text))text=text.slice(0,-1)
     const truncated=text.length<source.length
-    return {...base,kind:plain.has(format)?'text':'code',text,truncated,warnings:truncated?['文本已按预览预算截断。']:[]}
+    return {...base,kind,text,truncated,warnings:truncated?['文本已按预览预算截断。']:[]}
   }
   if(!bytes.length)invalid()
-  if(Object.hasOwn(mimeByExt,format)){
-    const mime=mimeByExt[format],info=inspectImage(bytes,mime)
+  if(kind==='image'){
+    const mime=imageTypes[format],info=inspectImage(bytes,mime)
     if(mime==='image/png')await validatePngStream(info)
     stopped()
     const result=await (services.normalize||chromiumNormalize)(info,mime)
@@ -76,7 +75,7 @@ export async function buildArtifactPreview({name,bytes,page=1,signal,workerPath}
       page,pageCount:p.pageCount,text,truncated:p.truncated,warnings:['本页为静态图像：不运行脚本或表单，不显示批注和附件，不执行 OCR。部分特殊字体或图像编码可能无法显示。',
         ...(!text||p.textUnavailable?['本页未能提取可读文字，可查看上方页面图像。']:[]),...(p.truncated?['本页文字已按预览预算截断。']:[])]}
   }
-  if(office.has(format)){
+  if(kind==='document'){
     const magic=['doc','xls','ppt'].includes(format)?[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]:format==='rtf'?[0x7b,0x5c,0x72,0x74,0x66,0x31]:[0x50,0x4b,3,4]
     if(bytes.length<magic.length||!magic.every((n,i)=>bytes[i]===n))invalid()
     const p=validateDocumentOutput(await (services.inspectDocument||inspectDocumentIsolated)({name,bytes},{workerPath,signal}))

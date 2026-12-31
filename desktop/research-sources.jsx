@@ -1,4 +1,6 @@
 import React from 'react'
+import {webLink} from './web-link-policy.mjs'
+import {WebLinkButton} from './web-link-button.jsx'
 import {linkedDoi,webDepthLabel} from './research-citations.mjs'
 import {ChevronRight,ArrowUpRight,CornerDownLeft} from 'lucide-react'
 
@@ -16,10 +18,6 @@ export function turnSources(message,sessionId){
     ids.add(source.id);return true
   })
 }
-function publicLink(raw){
-  if(typeof raw!=='string'||!raw||raw.length>2048)return null
-  try{const u=new URL(raw);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null}catch{return null}
-}
 function formatDate(raw,withTime=false){
   if(typeof raw!=='string')return null
   const d=new Date(raw)
@@ -32,20 +30,20 @@ function RepositoryData({repo}){
     ['语言',repo.language],['许可证',repo.license],['最近推送',formatDate(repo.pushed)],['创建',formatDate(repo.created)]]
   return <dl className="source-metrics">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'未核实'}</dd></div>)}{repo.archived===true&&<div><dt>状态</dt><dd>已归档</dd></div>}</dl>
 }
-export function SourceList({sources,overflow,onBrowserLink,linkAllowed,onCandidate,draftLength,detailsRef}){
+export function SourceList({sources,overflow,onBrowserLink,linkAllowed,browserOpenMode,onCandidate,draftLength,detailsRef}){
   if(!sources.length)return null
   return <details className="research-sources" ref={detailsRef}>
     <summary><ChevronRight aria-hidden="true"/><span>来源 · {sources.length}</span>{overflow&&<small>另有结果未列出</small>}</summary>
     <p className="source-disclaimer">来源记录可核对，不代表所有结论已通过事实核验。</p>
     <ol className="source-list">{sources.map(source=>{
-      const {repo}=source, url=publicLink(source.url),date=formatDate(source.checkedAt,true)
+      const {repo}=source, url=webLink(source.url),date=formatDate(source.checkedAt,true)
       const doi=linkedDoi(source)
       const candidate=source.kind==='candidate'&&repoName.test(repo?.fullName||'')&&onCandidate
       const tooLong=candidate&&draftLength>0&&draftLength+1+repo.fullName.length>24000
       return <li key={source.id} className="source-card" data-source={source.id} tabIndex={-1}>
         <span className="source-index">{source.id}</span>
         <div className="source-content"><div className="source-heading">
-          {url&&onBrowserLink?<button type="button" className="source-open" title={source.title+' · '+(linkAllowed?'在内置浏览器打开':'浏览器不可用或正在等待审批')} disabled={!linkAllowed} onClick={()=>onBrowserLink(url)}><strong>{source.title}</strong><ArrowUpRight aria-hidden="true"/></button>:<strong className="source-title" title={source.title}>{source.title}</strong>}
+          {url&&onBrowserLink?<WebLinkButton className="source-open" url={url} label={source.title} mode={browserOpenMode} allowed={linkAllowed} open={onBrowserLink}><strong>{source.title}</strong><ArrowUpRight aria-hidden="true"/></WebLinkButton>:<strong className="source-title" title={source.title}>{source.title}</strong>}
         </div>
         <div className="source-origin"><span>{source.kind==='web'?(source.paper?webDepthLabel(source)+' · 未读取全文':source.excerpt?'搜索摘要 · 未读取全文':'仅有检索标题'):types[source.kind]}</span>{source.site&&<span>{source.site}</span>}{date?<time dateTime={source.checkedAt} title={source.checkedAt}>获取于 {date}</time>:<span>获取时间未核实</span>}</div>
         {source.titleChanged&&<p className="source-note">同一链接的检索标题有变化，已保留首次记录，请核对版本。</p>}

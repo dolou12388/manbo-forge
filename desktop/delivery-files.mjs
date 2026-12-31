@@ -1,3 +1,5 @@
+import {canOpenNative} from './artifact-formats.mjs'
+import {capturedVersionId} from './artifact-registry.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
@@ -10,9 +12,6 @@ const digest=x=>createHash('sha256').update(x).digest('hex'),token=(...v)=>diges
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x)
 const must=x=>{if(!x)throw Error('交付文件、会话或权限已变化，请重新核对')}
 const tools=new Set(['write_file','edit_file','apply_patch'])
-// Never hand scripts, shortcuts, HTML/SVG, executables or active documents to
-// ShellExecute based on model prose. Their safe actions are reveal/copy only.
-const nativeFormats=new Set('txt md markdown rst csv tsv json yaml yml toml log pdf docx xlsx pptx odt ods odp png jpg jpeg webp bmp gif tif tiff avif mp3 wav flac m4a mp4 mov webm mkv zip'.split(' '))
 const idPattern=/^[a-f0-9]{64}$/
 const maxItems=40,maxExports=80
 function owner(db,s){
@@ -45,10 +44,10 @@ function readHash(p,expected,max){
   }finally{fs.closeSync(fd)}
 }
 const rows=(s)=>Array.isArray(s.deliveryExports)&&s.deliveryExports.length<=maxExports?s.deliveryExports:[]
-export function exportTurns(s){return rows(s||{}).map(r=>r.turnId).filter(uuid)}
-function exportTarget(p){
+export function exportTurns(s){return [...new Set(rows(s||{}).map(r=>r.turnId).filter(uuid))]}
+function exportTarget(p,allowMissing=false){
   must(absoluteFileName(p)&&path.resolve(p)===p)
-  return safePath(path.parse(p).root,p.slice(3),{kind:'file'})
+  return safePath(path.parse(p).root,p.slice(3),{kind:'file',allowMissing})
 }
 const parentId=p=>{const s=fs.lstatSync(p,{bigint:true});must(s.isDirectory()&&s.ino);return [s.dev,s.ino,s.birthtimeNs].map(String).join(':')}
 function parentTrail(p){
@@ -61,13 +60,39 @@ export function recordExport(db,s,{path:output,source,turnId,versionId,sha256,by
   const sc=owner(db,s);pair(s,turnId);must(idPattern.test(versionId)&&idPattern.test(sha256)&&goodName(output,db))
   const t=exportTarget(output),stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(t.stat.size===bytes&&readHash(t.path,stamp,16*1024**2)===sha256)
   const ext={turnId,versionId,sha256,path:t.path,stamp,parents:parentTrail(t.path),scope:sc}
-  s.deliveryExports=[ext,...rows(s).filter(r=>r.path.toLowerCase()!==t.path.toLowerCase())].slice(0,maxExports)
+  s.deliveryExports=[ext,...rows(s).filter(r=>r.turnId!==turnId||r.versionId!==versionId||r.path.toLowerCase()!==t.path.toLowerCase())].slice(0,maxExports)
   return true
 }
-function candidates(db,s,turnId,checkExternal,id,writeId){
-  const sc=owner(db,s),m=pair(s,turnId,!!writeId),items=[],seen=new Set()
-  const add=(target,key,physical)=>{if(seen.has(target.toLowerCase())||!goodName(target,db)||id&&key!==id)return
-    const actual=physical();if(!actual)return;seen.add(target.toLowerCase());items.push({id:key,path:target,name:path.basename(target),canOpen:nativeFormats.has(path.extname(target).slice(1).toLowerCase()),...actual})
+// Keep live-path access separate from strict historical byte verification.
+function projectPath(root,relative,opts){
+  try{return safePath(root,relative,opts)}catch(e){
+    // safePath validated every segment and every existing ancestor. Returning
+    // a missing receipt is for display/clipboard only; it is never opened.
+    if(opts.allowMissing&&e.message==='工作区路径不存在')return {path:path.resolve(root,relative),stat:null,missingTree:true}
+    throw e
+  }
+}
+function historical(state){return state==='missing'?{state,canOpen:false}:{state}}
+function stampState(t,r){
+  must(typeof r.stamp==='string'&&r.stamp.split(':').length===8&&idPattern.test(r.sha256))
+  if(!t.stat)return historical('missing')
+  const stamp=identity(fs.lstatSync(t.path,{bigint:true}))
+  if(stamp===r.stamp)return null
+  const old=r.stamp.split(':'),now=stamp.split(':')
+  return historical([0,1,3].some(i=>old[i]!==now[i])?'replaced':'changed')
+}
+function candidates(db,s,turnId,checkExternal,id,writeId,mode='strict'){
+  const history=mode!=='strict',verify=!!id&&(mode==='strict'||mode==='recheck')
+  const sc=owner(db,s),m=pair(s,turnId,!!writeId),items=[],seen=new Map()
+  const add=(target,key,physical,versionId,previewId)=>{
+    const name=target.toLowerCase()+(versionId?":"+versionId:""),index=seen.get(name)
+    if(id&&key!==id||!goodName(target,db))return
+    if(index===undefined?items.length>=maxItems:!items[index].state)return
+    const actual=physical()
+    if(!actual||index!==undefined&&actual.state)return
+    const item={id:key,...(versionId?{versionId}:{}),...(previewId?{previewId}:{}),path:target,name:path.basename(target),canOpen:canOpenNative(path.extname(target).slice(1).toLowerCase()),...actual}
+    if(index!==undefined)items[index]=item
+    else{seen.set(name,items.length);items.push(item)}
   }
   for(const tool of m.tools||[]){
     if(writeId||tool?.name!=='run_terminal'||tool.phase!=='completed'||tool.status!=='已完成'||tool.decision!=='allowed'||!Array.isArray(tool.deliveryOutputs)||tool.deliveryOutputs.length>8)continue
@@ -77,11 +102,13 @@ function candidates(db,s,turnId,checkExternal,id,writeId){
       // keep actual before/after evidence tied to this successful exact call.
       if(r.outputKind!==undefined&&!['created','updated'].includes(r.outputKind)||r.outputKind==='updated'&&(!idPattern.test(r.beforeSha256)||r.beforeSha256===r.sha256||typeof r.beforeStamp!=='string'||!r.beforeStamp))continue
       try{add(r.path,token(sc,turnId,r.callId,r.path,r.stamp),()=>{
-        const get=()=>r.external?openFileAccess(s.root,[r.path],checkExternal)?.resolve(r.path,{kind:'file'}):safePath(s.root,path.relative(s.root,r.path),{kind:'file'})
+        const opts={kind:'file',allowMissing:history}
+        const get=()=>r.external?openFileAccess(s.root,[r.path],checkExternal)?.resolve(r.path,opts):projectPath(s.root,path.relative(s.root,r.path),opts)
         const t=get()
-        must(t&&t.path===r.path&&parentTrail(r.path)===r.parents)
-        const stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(stamp===r.stamp)
-        if(id){const checked=outputSnapshot({get,path:r.path,parents:r.parents},()=>true);must(checked.stamp===r.stamp&&checked.sha256===r.sha256)}
+        must(t&&t.path===r.path&&(history&&!r.external&&t.missingTree||parentTrail(r.path)===r.parents))
+        const stale=stampState(t,r)
+        if(stale){must(history);return stale}
+        if(verify){const checked=outputSnapshot({get,path:r.path,parents:r.parents},()=>true);must(checked.stamp===r.stamp&&checked.sha256===r.sha256)}
         return {}
       })}catch{}
       if(items.length>=maxItems)break
@@ -91,10 +118,12 @@ function candidates(db,s,turnId,checkExternal,id,writeId){
     if(items.length>=maxItems)break
     if(writeId||r.turnId!==turnId||r.scope!==sc)continue
     try{add(r.path,token(sc,turnId,r.versionId,r.path,r.stamp),()=>{
-      const t=exportTarget(r.path),stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(stamp===r.stamp&&r.parents===parentTrail(t.path))
-      if(id)must(readHash(t.path,stamp,16*1024**2)===r.sha256)
+      const t=exportTarget(r.path,history);must(t.path===r.path&&r.parents===parentTrail(t.path)&&idPattern.test(r.versionId))
+      const stale=stampState(t,r)
+      if(stale){must(history);return stale}
+      if(verify)must(readHash(t.path,r.stamp,16*1024**2)===r.sha256)
       return {}
-    })}catch{}
+    },r.versionId)}catch{}
     if(items.length===maxItems)break
   }
   if(!Array.isArray(s.changes)||s.changes.length>6000||!Array.isArray(m.tools)||m.tools.length>2048)return items
@@ -107,11 +136,28 @@ function candidates(db,s,turnId,checkExternal,id,writeId){
       try{
         const absolute=absoluteFileName(f.path),target=absolute?f.path:path.resolve(s.root,f.path),key=token(sc,turnId,r.id,f.path,f.after.sha256)
         add(target,key,()=>{
-          const t=absolute?receiptAccess(s.root,[{files:[f]}],checkExternal)?.resolve(f.path,{kind:'file'}):safePath(s.root,f.path,{kind:'file'})
-          must(t&&t.path===target&&sameInfo(t.stat,f.after))
-          if(id){const stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(readHash(t.path,stamp,96*1024)===f.after.sha256)}
+          const opts={kind:'file',allowMissing:history}
+          const t=absolute?receiptAccess(s.root,[{files:[f]}],checkExternal)?.resolve(f.path,opts):projectPath(s.root,f.path,opts)
+          const prior=f.after.identity
+          must(t&&t.path===target&&prior&&idPattern.test(f.after.sha256)&&Number.isSafeInteger(f.after.length)&&
+            ['dev','ino','mtimeMs','ctimeMs','mode'].every(k=>Number.isFinite(prior[k])))
+          if(!t.stat){must(history);return historical('missing')}
+          if(!sameInfo(t.stat,f.after)){
+            must(history)
+            if(prior.dev!==t.stat.dev||prior.ino!==t.stat.ino){const row=historical('replaced');if(verify&&f.after.length===t.stat.size)row.sameContent=readHash(t.path,identity(fs.lstatSync(t.path,{bigint:true})),96*1024)===f.after.sha256;return row}
+            if(f.after.length!==t.stat.size)return historical('changed')
+            if(prior.mtimeMs!==t.stat.mtimeMs&&!verify)return historical('changed')
+            const row=historical('metadata')
+            if(verify){
+              const stamp=identity(fs.lstatSync(t.path,{bigint:true}))
+              row.sameContent=readHash(t.path,stamp,96*1024)===f.after.sha256
+              if(!row.sameContent)return historical('changed')
+            }
+            return row
+          }
+          if(verify){const stamp=identity(fs.lstatSync(t.path,{bigint:true}));must(readHash(t.path,stamp,96*1024)===f.after.sha256)}
           return {}
-        })
+        },undefined,history&&!absolute?capturedVersionId(f,r.id,turnId):undefined)
       }catch{}
     }
   }
@@ -177,7 +223,24 @@ export function planCommandOutputs(db,s,paths,externalAlive){
   }
 }
 export function confirmedWritePaths(db,s,turnId,writeId,alive){try{return uuid(writeId)?candidates(db,s,turnId,alive,null,writeId).map(r=>r.path):[]}catch{return []}}
-export function deliveryList(db,s,turnId,alive){try{return candidates(db,s,turnId,alive)}catch{return []}}
+export function deliveryList(db,s,turnId,alive){try{return candidates(db,s,turnId,alive,null,null,'list')}catch{return []}}
+export function deliveryCard(db,s,{turnId,id}={},alive,mode){
+  must((mode==='copy'||mode==='recheck')&&typeof id==='string'&&idPattern.test(id))
+  const matches=candidates(db,s,turnId,alive,id,null,mode);must(matches.length===1)
+  const row=matches[0]
+  // List/copy check metadata only. Only recheck takes the bounded hash path.
+  return mode==='recheck'&&(!row.state||row.sameContent)?{...row,contentVerified:true}:row
+}
+// Foreground user actions resolve the originally granted path again, not the
+// old content identity. Strict provenance checks remain for tool receipts.
+export function currentDelivery(db,s,{turnId,id}={},alive){
+  must(typeof id==='string'&&idPattern.test(id))
+  let matches
+  try{matches=candidates(db,s,turnId,alive,id,null,'current')}catch{throw Error('文件访问权限已失效')}
+  if(matches.length!==1)throw Error('当前无权访问此交付文件')
+  const row=matches[0];if(row.state==='missing')throw Error('找不到文件')
+  return row
+}
 export function deliveryTarget(db,s,{turnId,id}={},alive){
   must(typeof id==='string'&&idPattern.test(id))
   const matches=candidates(db,s,turnId,alive,id);must(matches.length===1)
